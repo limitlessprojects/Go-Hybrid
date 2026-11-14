@@ -1310,7 +1310,15 @@ impl<'a> Checker<'a> {
         // TypeRef, so running the builtin-argument check here covers struct
         // fields, aliases, local annotations, literals and conversions.
         let empty_st = crate::model::FnState::default();
-        self.check_expr_builtin_args(st.unwrap_or(&empty_st), len);
+        let st_ref = st.unwrap_or(&empty_st);
+        // #3880: Declaration-level TypeExprs (`st.is_none()`: struct fields, type
+        // aliases, fn signatures, enum payloads, const types) are not visited by
+        // Pass B `check_stmt_recv_operands`; inside functions (`st.is_some()`),
+        // `recv.rs` already checks array lengths via `check_type_recv_operands`.
+        if st.is_none() {
+            self.check_expr_recv_operands(&empty_st, len);
+        }
+        self.check_expr_builtin_args(st_ref, len);
         let is_wrapped_ident_int_conv = matches!(
             unwrap_parens(len),
             Expr::Call { callee, args, .. }
