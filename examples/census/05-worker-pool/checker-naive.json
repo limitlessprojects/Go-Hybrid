@@ -1,0 +1,87 @@
+{
+  "diagnostics": [
+    {
+      "code": "HYB-E3001",
+      "name": "not-sendable-spawn",
+      "severity": "error",
+      "file": "naive.hy",
+      "span": {
+        "start": {
+          "line": 36,
+          "col": 3
+        },
+        "end": {
+          "line": 36,
+          "col": 37
+        }
+      },
+      "message": "`&wg` (*sync.wait_group) is not sendable across tasks",
+      "notes": [
+        "`&wg` lends the whole mutable foreign value — a live borrow of mutable shared state, which is not one of the sendable classes (O4)"
+      ],
+      "fixits": [
+        {
+          "description": "route updates through a channel instead of sharing the value"
+        },
+        {
+          "description": "copy the data the task needs and send the copy"
+        },
+        {
+          "description": "transfer ownership: `task worker(move counter)` — the binding (and every alias) must be unused afterward"
+        },
+        {
+          "description": "wrap the shared state in `managed(\"why this bypass is safe\", \"category\") { ... }` (unchecked: Go DRF-SC applies; audited by --report-managed; categories: mutex, atomic, actor, finalizer, interop, other)"
+        }
+      ],
+      "tier0_rule": "A1c"
+    },
+    {
+      "code": "HYB-E3001",
+      "name": "not-sendable-spawn",
+      "severity": "error",
+      "file": "naive.hy",
+      "span": {
+        "start": {
+          "line": 39,
+          "col": 2
+        },
+        "end": {
+          "line": 42,
+          "col": 5
+        }
+      },
+      "message": "`fn(...) {...}` (closure) is not sendable across tasks",
+      "notes": [
+        "the spawned callee is a closure: closures capture their environment, so spawning one shares every capture with the new task (A5) — spawn a declared top-level `fn` instead",
+        "if the closure is the design (an actor loop, a worker body), wrap the site in `managed(\"why this bypass is safe\", \"actor\") { ... }` — the explicit, auditable hatch (HYB-E8001, counted by --report-managed)"
+      ],
+      "fixits": [
+        {
+          "description": "route updates through a channel instead of sharing the value"
+        },
+        {
+          "description": "copy the data the task needs and send the copy"
+        },
+        {
+          "description": "transfer ownership: `task worker(move counter)` — the binding (and every alias) must be unused afterward"
+        },
+        {
+          "description": "wrap the shared state in `managed(\"why this bypass is safe\", \"category\") { ... }` (unchecked: Go DRF-SC applies; audited by --report-managed; categories: mutex, atomic, actor, finalizer, interop, other)"
+        }
+      ],
+      "tier0_rule": "A1c"
+    }
+  ],
+  "summary": {
+    "file": "naive.hy",
+    "verdict": "reject",
+    "errors": 2,
+    "warnings": 0,
+    "managed": {
+      "managed_blocks": 0,
+      "sites_via_managed": 0,
+      "total_sites": 4
+    }
+  },
+  "version": 1
+}

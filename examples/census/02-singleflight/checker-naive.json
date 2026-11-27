@@ -1,0 +1,445 @@
+{
+  "diagnostics": [
+    {
+      "code": "HYB-E3103",
+      "name": "borrow-in-field",
+      "severity": "error",
+      "file": "naive.hy",
+      "span": {
+        "start": {
+          "line": 14,
+          "col": 8
+        },
+        "end": {
+          "line": 14,
+          "col": 24
+        }
+      },
+      "message": "struct field `group.m` has pointer type `map[string]*call` — fields never hold borrows",
+      "notes": [
+        "a pointer field is a stored borrow (O12): store an id/index and re-borrow at the use site, or store the value"
+      ],
+      "fixits": [
+        {
+          "description": "store the index or an id and re-view through the handle at the use site"
+        },
+        {
+          "description": "process the element inside the loop body so the loan dies each iteration"
+        }
+      ],
+      "tier0_rule": "A6"
+    },
+    {
+      "code": "HYB-E3103",
+      "name": "borrow-in-field",
+      "severity": "error",
+      "file": "naive.hy",
+      "span": {
+        "start": {
+          "line": 20,
+          "col": 9
+        },
+        "end": {
+          "line": 20,
+          "col": 12
+        }
+      },
+      "message": "a borrow value cannot be stored in the field `g.m`",
+      "notes": [
+        "struct fields hold owned values, GC values, ids, or own-handles — never borrows (O12): a stored borrow is the shape that would force lifetime annotations",
+        "store the index or a copy and re-view through the handle at the use site (id discipline)"
+      ],
+      "fixits": [
+        {
+          "description": "store the index or an id and re-view through the handle at the use site"
+        },
+        {
+          "description": "process the element inside the loop body so the loan dies each iteration"
+        }
+      ],
+      "tier0_rule": "A6"
+    },
+    {
+      "code": "HYB-E3001",
+      "name": "not-sendable-spawn",
+      "severity": "error",
+      "file": "naive.hy",
+      "span": {
+        "start": {
+          "line": 81,
+          "col": 5
+        },
+        "end": {
+          "line": 81,
+          "col": 86
+        }
+      },
+      "message": "`&g` (*group) is not sendable across tasks",
+      "notes": [
+        "`g` is a mutable struct shared as a live borrow — mutation through it from several tasks is a data race",
+        "this struct is guarded by sync.mutex — race-free idiomatic Go, but Tier 0 does not credit locks at spawn sites (QUESTIONS.md Q1, reading (c))",
+        "an \"externally synchronized\" amendment (checker-verified exclusive access behind a lock) is under discussion for a later tier — this rejection is expected to be revisited; it is tracked, not silent (OQ2)"
+      ],
+      "fixits": [
+        {
+          "description": "route updates through a channel instead of sharing the value"
+        },
+        {
+          "description": "copy the data the task needs and send the copy"
+        },
+        {
+          "description": "transfer ownership: `task worker(move counter)` — the binding (and every alias) must be unused afterward"
+        },
+        {
+          "description": "wrap the shared state in `managed(\"why this bypass is safe\", \"category\") { ... }` (unchecked: Go DRF-SC applies; audited by --report-managed; categories: mutex, atomic, actor, finalizer, interop, other)"
+        }
+      ],
+      "tier0_rule": "A1c"
+    },
+    {
+      "code": "HYB-E3001",
+      "name": "not-sendable-spawn",
+      "severity": "error",
+      "file": "naive.hy",
+      "span": {
+        "start": {
+          "line": 82,
+          "col": 5
+        },
+        "end": {
+          "line": 82,
+          "col": 84
+        }
+      },
+      "message": "`&g` (*group) is not sendable across tasks",
+      "notes": [
+        "`g` is a mutable struct shared as a live borrow — mutation through it from several tasks is a data race",
+        "this struct is guarded by sync.mutex — race-free idiomatic Go, but Tier 0 does not credit locks at spawn sites (QUESTIONS.md Q1, reading (c))",
+        "an \"externally synchronized\" amendment (checker-verified exclusive access behind a lock) is under discussion for a later tier — this rejection is expected to be revisited; it is tracked, not silent (OQ2)"
+      ],
+      "fixits": [
+        {
+          "description": "route updates through a channel instead of sharing the value"
+        },
+        {
+          "description": "copy the data the task needs and send the copy"
+        },
+        {
+          "description": "transfer ownership: `task worker(move counter)` — the binding (and every alias) must be unused afterward"
+        },
+        {
+          "description": "wrap the shared state in `managed(\"why this bypass is safe\", \"category\") { ... }` (unchecked: Go DRF-SC applies; audited by --report-managed; categories: mutex, atomic, actor, finalizer, interop, other)"
+        }
+      ],
+      "tier0_rule": "A1c"
+    },
+    {
+      "code": "HYB-E3001",
+      "name": "not-sendable-spawn",
+      "severity": "error",
+      "file": "naive.hy",
+      "span": {
+        "start": {
+          "line": 83,
+          "col": 5
+        },
+        "end": {
+          "line": 83,
+          "col": 86
+        }
+      },
+      "message": "`&g` (*group) is not sendable across tasks",
+      "notes": [
+        "`g` is a mutable struct shared as a live borrow — mutation through it from several tasks is a data race",
+        "this struct is guarded by sync.mutex — race-free idiomatic Go, but Tier 0 does not credit locks at spawn sites (QUESTIONS.md Q1, reading (c))",
+        "an \"externally synchronized\" amendment (checker-verified exclusive access behind a lock) is under discussion for a later tier — this rejection is expected to be revisited; it is tracked, not silent (OQ2)"
+      ],
+      "fixits": [
+        {
+          "description": "route updates through a channel instead of sharing the value"
+        },
+        {
+          "description": "copy the data the task needs and send the copy"
+        },
+        {
+          "description": "transfer ownership: `task worker(move counter)` — the binding (and every alias) must be unused afterward"
+        },
+        {
+          "description": "wrap the shared state in `managed(\"why this bypass is safe\", \"category\") { ... }` (unchecked: Go DRF-SC applies; audited by --report-managed; categories: mutex, atomic, actor, finalizer, interop, other)"
+        }
+      ],
+      "tier0_rule": "A1c"
+    },
+    {
+      "code": "HYB-E3001",
+      "name": "not-sendable-spawn",
+      "severity": "error",
+      "file": "naive.hy",
+      "span": {
+        "start": {
+          "line": 84,
+          "col": 5
+        },
+        "end": {
+          "line": 84,
+          "col": 83
+        }
+      },
+      "message": "`&g` (*group) is not sendable across tasks",
+      "notes": [
+        "`g` is a mutable struct shared as a live borrow — mutation through it from several tasks is a data race",
+        "this struct is guarded by sync.mutex — race-free idiomatic Go, but Tier 0 does not credit locks at spawn sites (QUESTIONS.md Q1, reading (c))",
+        "an \"externally synchronized\" amendment (checker-verified exclusive access behind a lock) is under discussion for a later tier — this rejection is expected to be revisited; it is tracked, not silent (OQ2)"
+      ],
+      "fixits": [
+        {
+          "description": "route updates through a channel instead of sharing the value"
+        },
+        {
+          "description": "copy the data the task needs and send the copy"
+        },
+        {
+          "description": "transfer ownership: `task worker(move counter)` — the binding (and every alias) must be unused afterward"
+        },
+        {
+          "description": "wrap the shared state in `managed(\"why this bypass is safe\", \"category\") { ... }` (unchecked: Go DRF-SC applies; audited by --report-managed; categories: mutex, atomic, actor, finalizer, interop, other)"
+        }
+      ],
+      "tier0_rule": "A1c"
+    },
+    {
+      "code": "HYB-E3001",
+      "name": "not-sendable-spawn",
+      "severity": "error",
+      "file": "naive.hy",
+      "span": {
+        "start": {
+          "line": 90,
+          "col": 9
+        },
+        "end": {
+          "line": 90,
+          "col": 91
+        }
+      },
+      "message": "`&g` (*group) is not sendable across tasks",
+      "notes": [
+        "`g` is a mutable struct shared as a live borrow — mutation through it from several tasks is a data race",
+        "this struct is guarded by sync.mutex — race-free idiomatic Go, but Tier 0 does not credit locks at spawn sites (QUESTIONS.md Q1, reading (c))",
+        "an \"externally synchronized\" amendment (checker-verified exclusive access behind a lock) is under discussion for a later tier — this rejection is expected to be revisited; it is tracked, not silent (OQ2)"
+      ],
+      "fixits": [
+        {
+          "description": "route updates through a channel instead of sharing the value"
+        },
+        {
+          "description": "copy the data the task needs and send the copy"
+        },
+        {
+          "description": "transfer ownership: `task worker(move counter)` — the binding (and every alias) must be unused afterward"
+        },
+        {
+          "description": "wrap the shared state in `managed(\"why this bypass is safe\", \"category\") { ... }` (unchecked: Go DRF-SC applies; audited by --report-managed; categories: mutex, atomic, actor, finalizer, interop, other)"
+        }
+      ],
+      "tier0_rule": "A1c"
+    },
+    {
+      "code": "HYB-E3001",
+      "name": "not-sendable-spawn",
+      "severity": "error",
+      "file": "naive.hy",
+      "span": {
+        "start": {
+          "line": 93,
+          "col": 9
+        },
+        "end": {
+          "line": 93,
+          "col": 89
+        }
+      },
+      "message": "`&g` (*group) is not sendable across tasks",
+      "notes": [
+        "`g` is a mutable struct shared as a live borrow — mutation through it from several tasks is a data race",
+        "this struct is guarded by sync.mutex — race-free idiomatic Go, but Tier 0 does not credit locks at spawn sites (QUESTIONS.md Q1, reading (c))",
+        "an \"externally synchronized\" amendment (checker-verified exclusive access behind a lock) is under discussion for a later tier — this rejection is expected to be revisited; it is tracked, not silent (OQ2)"
+      ],
+      "fixits": [
+        {
+          "description": "route updates through a channel instead of sharing the value"
+        },
+        {
+          "description": "copy the data the task needs and send the copy"
+        },
+        {
+          "description": "transfer ownership: `task worker(move counter)` — the binding (and every alias) must be unused afterward"
+        },
+        {
+          "description": "wrap the shared state in `managed(\"why this bypass is safe\", \"category\") { ... }` (unchecked: Go DRF-SC applies; audited by --report-managed; categories: mutex, atomic, actor, finalizer, interop, other)"
+        }
+      ],
+      "tier0_rule": "A1c"
+    },
+    {
+      "code": "HYB-E3001",
+      "name": "not-sendable-spawn",
+      "severity": "error",
+      "file": "naive.hy",
+      "span": {
+        "start": {
+          "line": 95,
+          "col": 5
+        },
+        "end": {
+          "line": 95,
+          "col": 87
+        }
+      },
+      "message": "`&g` (*group) is not sendable across tasks",
+      "notes": [
+        "`g` is a mutable struct shared as a live borrow — mutation through it from several tasks is a data race",
+        "this struct is guarded by sync.mutex — race-free idiomatic Go, but Tier 0 does not credit locks at spawn sites (QUESTIONS.md Q1, reading (c))",
+        "an \"externally synchronized\" amendment (checker-verified exclusive access behind a lock) is under discussion for a later tier — this rejection is expected to be revisited; it is tracked, not silent (OQ2)"
+      ],
+      "fixits": [
+        {
+          "description": "route updates through a channel instead of sharing the value"
+        },
+        {
+          "description": "copy the data the task needs and send the copy"
+        },
+        {
+          "description": "transfer ownership: `task worker(move counter)` — the binding (and every alias) must be unused afterward"
+        },
+        {
+          "description": "wrap the shared state in `managed(\"why this bypass is safe\", \"category\") { ... }` (unchecked: Go DRF-SC applies; audited by --report-managed; categories: mutex, atomic, actor, finalizer, interop, other)"
+        }
+      ],
+      "tier0_rule": "A1c"
+    },
+    {
+      "code": "HYB-E3001",
+      "name": "not-sendable-spawn",
+      "severity": "error",
+      "file": "naive.hy",
+      "span": {
+        "start": {
+          "line": 96,
+          "col": 5
+        },
+        "end": {
+          "line": 96,
+          "col": 84
+        }
+      },
+      "message": "`&g` (*group) is not sendable across tasks",
+      "notes": [
+        "`g` is a mutable struct shared as a live borrow — mutation through it from several tasks is a data race",
+        "this struct is guarded by sync.mutex — race-free idiomatic Go, but Tier 0 does not credit locks at spawn sites (QUESTIONS.md Q1, reading (c))",
+        "an \"externally synchronized\" amendment (checker-verified exclusive access behind a lock) is under discussion for a later tier — this rejection is expected to be revisited; it is tracked, not silent (OQ2)"
+      ],
+      "fixits": [
+        {
+          "description": "route updates through a channel instead of sharing the value"
+        },
+        {
+          "description": "copy the data the task needs and send the copy"
+        },
+        {
+          "description": "transfer ownership: `task worker(move counter)` — the binding (and every alias) must be unused afterward"
+        },
+        {
+          "description": "wrap the shared state in `managed(\"why this bypass is safe\", \"category\") { ... }` (unchecked: Go DRF-SC applies; audited by --report-managed; categories: mutex, atomic, actor, finalizer, interop, other)"
+        }
+      ],
+      "tier0_rule": "A1c"
+    },
+    {
+      "code": "HYB-E3001",
+      "name": "not-sendable-spawn",
+      "severity": "error",
+      "file": "naive.hy",
+      "span": {
+        "start": {
+          "line": 119,
+          "col": 5
+        },
+        "end": {
+          "line": 119,
+          "col": 91
+        }
+      },
+      "message": "`&g` (*group) is not sendable across tasks",
+      "notes": [
+        "`g` is a mutable struct shared as a live borrow — mutation through it from several tasks is a data race",
+        "this struct is guarded by sync.mutex — race-free idiomatic Go, but Tier 0 does not credit locks at spawn sites (QUESTIONS.md Q1, reading (c))",
+        "an \"externally synchronized\" amendment (checker-verified exclusive access behind a lock) is under discussion for a later tier — this rejection is expected to be revisited; it is tracked, not silent (OQ2)"
+      ],
+      "fixits": [
+        {
+          "description": "route updates through a channel instead of sharing the value"
+        },
+        {
+          "description": "copy the data the task needs and send the copy"
+        },
+        {
+          "description": "transfer ownership: `task worker(move counter)` — the binding (and every alias) must be unused afterward"
+        },
+        {
+          "description": "wrap the shared state in `managed(\"why this bypass is safe\", \"category\") { ... }` (unchecked: Go DRF-SC applies; audited by --report-managed; categories: mutex, atomic, actor, finalizer, interop, other)"
+        }
+      ],
+      "tier0_rule": "A1c"
+    },
+    {
+      "code": "HYB-E3001",
+      "name": "not-sendable-spawn",
+      "severity": "error",
+      "file": "naive.hy",
+      "span": {
+        "start": {
+          "line": 120,
+          "col": 5
+        },
+        "end": {
+          "line": 120,
+          "col": 89
+        }
+      },
+      "message": "`&g` (*group) is not sendable across tasks",
+      "notes": [
+        "`g` is a mutable struct shared as a live borrow — mutation through it from several tasks is a data race",
+        "this struct is guarded by sync.mutex — race-free idiomatic Go, but Tier 0 does not credit locks at spawn sites (QUESTIONS.md Q1, reading (c))",
+        "an \"externally synchronized\" amendment (checker-verified exclusive access behind a lock) is under discussion for a later tier — this rejection is expected to be revisited; it is tracked, not silent (OQ2)"
+      ],
+      "fixits": [
+        {
+          "description": "route updates through a channel instead of sharing the value"
+        },
+        {
+          "description": "copy the data the task needs and send the copy"
+        },
+        {
+          "description": "transfer ownership: `task worker(move counter)` — the binding (and every alias) must be unused afterward"
+        },
+        {
+          "description": "wrap the shared state in `managed(\"why this bypass is safe\", \"category\") { ... }` (unchecked: Go DRF-SC applies; audited by --report-managed; categories: mutex, atomic, actor, finalizer, interop, other)"
+        }
+      ],
+      "tier0_rule": "A1c"
+    }
+  ],
+  "summary": {
+    "file": "naive.hy",
+    "verdict": "reject",
+    "errors": 12,
+    "warnings": 0,
+    "managed": {
+      "managed_blocks": 0,
+      "sites_via_managed": 0,
+      "total_sites": 12
+    }
+  },
+  "version": 1
+}

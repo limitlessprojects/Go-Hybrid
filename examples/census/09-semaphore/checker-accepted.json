@@ -1,0 +1,15 @@
+{
+  "diagnostics": [],
+  "summary": {
+    "file": "accepted.hy",
+    "verdict": "accept",
+    "errors": 0,
+    "warnings": 0,
+    "managed": {
+      "managed_blocks": 0,
+      "sites_via_managed": 0,
+      "total_sites": 3
+    }
+  },
+  "version": 1
+}

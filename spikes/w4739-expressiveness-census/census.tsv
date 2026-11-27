@@ -1,0 +1,10 @@
+program	orig_lines	naive_lines	acc_lines	naive_sha12	naive_rejects	cross_add	cross_del	cross_mod	cross_tax_pct	tier0_add	tier0_del	tier0_mod	tier0_tax_pct	managed_blocks	managed_cats	managed_sites	managed_per_100	go_api_escapes	constructs_deleted	go_test_race	hyb_build_race	verdict
+01-errgroup-fanout	92	89	82	740f1eb25972	HYB-E3001x2,HYB-E4001x1	41	51	31	133.7	9	16	16	46.1	0	none	0/2	0.0	0	see REVERT_LOG.md	PASS	PASS	REDESIGN
+02-singleflight	149	145	197	25548038e9a9	HYB-E3001x10,HYB-E3103x2	103	55	72	154.4	67	15	32	78.6	0	none	0/18	0.0	0	`struct call` and `group.m map[string]*call` — Tier-0 rule `O12` (`HYB-E3103`) forbids storing pointer types (`*call`) inside struct fields (`map[string]*call`). Storing per-waiter send-only result channels (`[]chan<- sf_result`) locally inside `coordinator` avoids pointer fields entirely.	PASS	PASS	REDESIGN
+03-sync-once-dialer	71	65	81	da9203029720	HYB-E3001x1,HYB-E3013x1	39	29	30	138.0	21	5	8	52.3	0	none	0/6	0.0	0	`sync.once` field and `d.once.do(fn() { ... })` call — `sync.once.Do` takes a Go callback closure that mutates captured `d`, triggering `HYB-E3013` (Tier-0 rule A5). Once `dialer` is owned exclusively by `dialer_actor`, single-task lazy initialization needs no `sync.once` synchronization.	PASS	PASS	REDESIGN
+04-fan-in	71	60	61	b15e907d2d03	HYB-E3001x2	3	13	43	83.1	3	2	6	18.3	0	none	0/6	0.0	0	see REVERT_LOG.md	PASS	PASS	REDESIGN
+05-worker-pool	63	61	65	72970b099e0a	HYB-E3001x2	4	2	30	57.1	4	0	7	18.0	2	actor:1,atomic:1	2/4	3.08	0	see REVERT_LOG.md	PASS	PASS	ESCAPED
+06-select-timeout	49	42	46	2d85361c994f	HYB-E3001x1	4	7	22	67.3	4	0	2	14.3	0	none	0/2	0.0	0	see REVERT_LOG.md	PASS	PASS	REDESIGN
+07-context-pipeline	90	88	92	e09b18b757a5	HYB-E1001x3,HYB-E3001x3,HYB-E3005x3	44	42	18	115.6	44	40	13	110.2	0	none	0/7	0.0	0	see REVERT_LOG.md	PASS	PASS	REDESIGN
+08-parallel-mapreduce	99	95	100	460cd33c5d16	HYB-E3001x3	9	8	77	94.9	8	3	7	18.9	0	none	0/2	0.0	0	`sync.WaitGroup` (`wg.Add`, `wg.Done`, `wg.Wait`) — replaced by counted channel fan-in.	PASS	PASS	REDESIGN
+09-semaphore	65	59	68	14d8d1940404	HYB-E3001x2	30	27	27	129.2	13	4	5	37.3	0	none	0/3	0.0	0	see REVERT_LOG.md	PASS	PASS	REDESIGN
