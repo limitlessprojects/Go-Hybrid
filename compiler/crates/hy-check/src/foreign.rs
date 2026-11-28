@@ -167,6 +167,49 @@ pub(crate) fn package_mutated_arg(pkg: &str, method: &str) -> Option<usize> {
     }
 }
 
+/// Is `pkg.member` a package-level VARIABLE of a curated package — mutable
+/// Go package state (`os.Args`, `io.EOF`, `http.DefaultClient`, ...), as
+/// opposed to a function, type, or constant the same table also names?
+/// Every entry is a real Go `var` AND a member of the curated surface
+/// (`is_curated_package_member`). A write rooted at one of these lowers to
+/// package-level state that every task body reaches ambiently, so the
+/// checker rejects it outside `managed(...)` with `HYB-E3014` (issue
+/// #4930 — the #37 class with a foreign root). Reads stay legal.
+/// The member is normalized like `is_curated_package_member`, so the Go
+/// spelling (`os.Args`, `http.DefaultClient`) resolves too.
+pub(crate) fn is_package_var(pkg: &str, member: &str) -> bool {
+    let norm = normalize_go_ident_to_snake(member);
+    matches!(
+        (pkg, norm.as_str()),
+        (
+            "os",
+            "args"
+                | "stdin"
+                | "stdout"
+                | "stderr"
+                | "err_invalid"
+                | "err_permission"
+                | "err_exist"
+                | "err_not_exist"
+                | "err_closed"
+                | "err_no_deadline"
+                | "err_deadline_exceeded"
+        ) | (
+            "io",
+            "eof"
+                | "err_closed_pipe"
+                | "err_no_progress"
+                | "err_short_buffer"
+                | "err_short_write"
+                | "err_unexpected_eof"
+                | "discard"
+        ) | ("http", "default_client" | "default_serve_mux" | "default_transport")
+            | ("time", "local" | "utc")
+            | ("net", "err_closed")
+            | ("strconv", "err_syntax" | "err_range")
+    )
+}
+
 /// Result shape of a package-level call (for defines / loop variables).
 pub(crate) fn package_result(pkg: &str, method: &str) -> TypeShape {
     match (pkg, method) {

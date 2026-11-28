@@ -6601,6 +6601,18 @@ impl<'a> Checker<'a> {
                     true
                 }
                 None => {
+                    // #4930: a write rooted at a curated package variable
+                    // (`os.args[0] = ...`, `io.eof = ...`,
+                    // `http.default_client.timeout = ...`) writes ambient
+                    // package-level state — HYB-E3014 outside `managed(...)`.
+                    // Inside the hatch the write is the block's auditable
+                    // decision and bookkeeping proceeds as for any write.
+                    if let Some(dotted) = self.package_var_write_root(st, t) {
+                        if !self.in_managed_at(t.span) {
+                            self.emit_package_var_write_error(&dotted, t.span);
+                            return true;
+                        }
+                    }
                     if let PlaceKind::Ident(name) = &t.kind {
                         if let Some(b) = self.lookup_binding(st, name) {
                             if b.is_let {
@@ -7213,6 +7225,86 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Resolve a write target to its curated-package-variable root
+    /// (issue #4930, HYB-E3014). A place rooted at `pkg.member` — element
+    /// store `os.args[0]`, field store `http.default_client.timeout`,
+    /// rebind `io.eof` — writes Go package-level state when `pkg` is not a
+    /// local binding (a shadowing local wins: its fields are the local's
+    /// own business) and `member` is a package-level variable of the
+    /// curated surface (`foreign::is_package_var`). Returns the dotted
+    /// name (`os.args`) for the diagnostic.
+    fn package_var_write_root(&self, st: &FnState, p: &Place) -> Option<String> {
+        match &p.kind {
+            PlaceKind::Field { base, name } => {
+                if let PlaceKind::Ident(pkg) = &base.kind {
+                    if self.lookup_binding(st, pkg).is_none() && self.known_package(pkg) {
+                        let head = name
+                            .split_once('[')
+                            .map(|(h, _)| h)
+                            .unwrap_or(name.as_str());
+                        if foreign::is_package_var(pkg, head) {
+                            return Some(format!("{}.{}", pkg, head));
+                        }
+                    }
+                }
+                self.package_var_write_root(st, base)
+            }
+            PlaceKind::Index { base, .. } | PlaceKind::AddrOf { base } => {
+                self.package_var_write_root(st, base)
+            }
+            _ => None,
+        }
+    }
+
+    /// The expression twin of `package_var_write_root`, for call arguments,
+    /// method receivers, and `&...` operands (issue #4930): unwraps
+    /// Field/Index/Slice/AddrOf/Move chains down to the `pkg.member` root.
+    fn package_var_expr_root(&self, st: &FnState, e: &Expr) -> Option<String> {
+        match crate::model::unwrap_parens(e) {
+            Expr::Field { base, name, .. } => {
+                if let Expr::Ident { name: pkg, .. } = crate::model::unwrap_parens(base) {
+                    if self.lookup_binding(st, pkg).is_none() && self.known_package(pkg) {
+                        let head = name
+                            .split_once('[')
+                            .map(|(h, _)| h)
+                            .unwrap_or(name.as_str());
+                        if foreign::is_package_var(pkg, head) {
+                            return Some(format!("{}.{}", pkg, head));
+                        }
+                    }
+                }
+                self.package_var_expr_root(st, base)
+            }
+            Expr::Index { base, .. } | Expr::Slice { base, .. } => {
+                self.package_var_expr_root(st, base)
+            }
+            Expr::AddrOf { operand, .. } | Expr::Move { operand, .. } => {
+                self.package_var_expr_root(st, operand)
+            }
+            _ => None,
+        }
+    }
+
+    /// HYB-E3014 — write to a curated package variable (issue #4930): the
+    /// write site's span, the resolved dotted variable in the message.
+    /// Call sites guard with `in_managed_at`: inside `managed(...)` the
+    /// write is the hatch's explicit, auditable decision.
+    fn emit_package_var_write_error(&mut self, dotted: &str, span: Span) {
+        let (pkg, _) = dotted.split_once('.').unwrap_or((dotted, ""));
+        let msg = format!(
+            "cannot write to `{}` — it is a package-level variable of curated package `{}`",
+            dotted, pkg
+        );
+        let notes = vec![
+            "a curated package variable lowers to Go package-level state that every task body reaches ambiently — an accepted write would be a data race with zero spawn-site evidence (issue #4930; the issue #37 class with a foreign root)".to_string(),
+            "reads stay legal — the ban is on the write, not the value: copy it into a local first and write to the copy, or pass the state explicitly as a parameter or through a channel".to_string(),
+            "if the write is genuinely synchronized or one-time setup, guard it with `managed(\"why this is safe\", \"mutex\"|\"interop\")` — the explicit, auditable hatch".to_string(),
+        ];
+        self.diags.push(
+            Diagnostic::error("HYB-E3014", self.path.clone(), span, msg).with_notes(notes),
+        );
+    }
+
     /// O8 slot/field loans (`&m[k]`, `&c.field`) lower in `hy-emit` to a copy
     /// plus an unconditional store-back (`m[k] = s`, `c.field = f`) at the end
     /// of the declaring block. Taking an index or field loan of a `const`
@@ -7240,6 +7332,13 @@ impl<'a> Checker<'a> {
             if let Some(const_name) = self.const_write_root(st, &place) {
                 self.emit_const_write_error(&const_name, val.span());
                 break;
+            }
+        }
+        // #4930: the same store-back writes through a curated package
+        // variable (`&os.args[0]`, `&http.default_client.timeout`).
+        if let Some(dotted) = self.package_var_expr_root(st, operand) {
+            if !self.in_managed_at(val.span()) {
+                self.emit_package_var_write_error(&dotted, val.span());
             }
         }
     }
@@ -7439,6 +7538,16 @@ impl<'a> Checker<'a> {
                                 true
                             }
                             None => {
+                                // #4930: package-variable write roots are
+                                // rejected inside closures too (HYB-E3014).
+                                if let Some(dotted) = self.package_var_write_root(&cst, t) {
+                                    if !self.in_managed_at(t.span) {
+                                        if check_writes {
+                                            self.emit_package_var_write_error(&dotted, t.span);
+                                        }
+                                        return true;
+                                    }
+                                }
                                 if let PlaceKind::Ident(name) = &t.kind {
                                     if let Some(b) = self.lookup_binding(&cst, name) {
                                         if b.is_let {
@@ -7855,6 +7964,13 @@ impl<'a> Checker<'a> {
         if let Some(hit) = self.const_arg_root(st, &first.value, declared) {
             self.emit_const_write_error(&hit, first.value.span());
         }
+        // #4930: `copy(os.args, src)` / `append(os.args, ...)` /
+        // `clear(os.args)` write into the package variable's backing store.
+        if let Some(dotted) = self.package_var_expr_root(st, &first.value) {
+            if !self.in_managed_at(first.value.span()) {
+                self.emit_package_var_write_error(&dotted, first.value.span());
+            }
+        }
     }
 
     /// `append(dst, ..)` on a `const` writes nothing back into the `const`
@@ -7985,6 +8101,9 @@ impl<'a> Checker<'a> {
             }
         }
         let mut hits: Vec<(String, Span)> = Vec::new();
+        // #4930: same call sites, foreign roots — package variables passed
+        // to a mutating parameter / foreign mutator (HYB-E3014).
+        let mut pkg_hits: Vec<(String, Span)> = Vec::new();
         if let Expr::Field {
             base,
             name: method_name,
@@ -8080,8 +8199,16 @@ impl<'a> Checker<'a> {
                                 self.const_write_root(st, &place)
                             })
                     });
+                let pkg_root = if recv_const.is_none() && !self.in_managed_at(base.span()) {
+                    self.package_var_expr_root(st, base)
+                } else {
+                    None
+                };
                 if let Some(const_name) = recv_const {
                     hits.push((const_name, base.span()));
+                }
+                if let Some(dotted) = pkg_root {
+                    pkg_hits.push((dotted, base.span()));
                 }
             }
         }
@@ -8246,16 +8373,29 @@ impl<'a> Checker<'a> {
                 }
             });
 
-            let Some(const_name) = const_name else {
-                continue;
-            };
-
-            if mutates {
-                hits.push((const_name, a.value.span()));
+            match const_name {
+                Some(const_name) => {
+                    if mutates {
+                        hits.push((const_name, a.value.span()));
+                    }
+                }
+                None => {
+                    // #4930: passing a curated package variable to a
+                    // parameter (or foreign call) that writes through it
+                    // is a write to ambient package state (HYB-E3014).
+                    if mutates && !self.in_managed_at(a.value.span()) {
+                        if let Some(dotted) = self.package_var_expr_root(st, &a.value) {
+                            pkg_hits.push((dotted, a.value.span()));
+                        }
+                    }
+                }
             }
         }
         for (const_name, span) in hits {
             self.emit_const_write_error(&const_name, span);
+        }
+        for (dotted, span) in pkg_hits {
+            self.emit_package_var_write_error(&dotted, span);
         }
     }
 

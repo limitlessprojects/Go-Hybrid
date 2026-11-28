@@ -34,6 +34,7 @@ this file is the human-normative record.
 | A8 | top-level `?` exit contract — NOT exercised by this corpus (noted so nobody mistakes absence for coverage) | — |
 | LOAN-ESCAPE | "loans never escape functions" (Tier-0 Layer-2 text; unambiguous, but has no A-number — flagged OQ4) | `HYB-E3104` family (SPEC O2) |
 | IMMUT | T22 deep immutability: a `const` binding is frozen — no rebind, no element/index write, no field store through it; reads stay legal (the file-level form lowers to package-level state every task body reaches ambiently) | `HYB-E3006` |
+| PKGVAR | writes to curated package variables: a write rooted at a package-level variable of a curated package (`os.args`, `io.eof`, `http.default_client`, ...) — element store, field store, rebind, or passing it to a parameter/foreign call that writes through it — is rejected outside `managed(...)`; reads stay legal (the variable lowers to the same ambient package-level state as IMMUT's file-level form, with a foreign root) | `HYB-E3014` |
 
 The code column exists so checker output, SPEC-LANGUAGE.md rules, and this
 table are joinable from day one (registry format `HYB-Exxxx`, decided
@@ -1112,3 +1113,15 @@ the move freeze reach the send path as well.
 | struct-chan-shared-map-send-reject | REJECT | A1b | `HYB-E3003` | the map field aliases the sender's `m`; moving the struct over the channel freezes that storage, so `m["after"] = 2` is a write through a live alias |
 
 With this registration the corpus is **139 programs — ACCEPT 45 · ACCEPT-MANAGED 2 · REJECT 92**.
+
+-------------------------------------------------------------------------------
+
+## Additive corpus registration — 2026-11-29: writes to curated package variables (issue #4930)
+
+One program (descriptive naming, per the #267 precedent):
+
+| case | verdict | rule | code | note |
+|------|---------|------|------|------|
+| foreign-package-var-write-at-task | REJECT | PKGVAR | `HYB-E3014` | five write forms rooted at curated package variables in one program — element store in a task body (`os.args[0] = id`), rebind (`io.eof = ...`), field store (`http.default_client.timeout = ...`), helper-parameter write (`set_first(os.args, v)`), foreign in-place mutator (`sort.strings(os.args)`) — all accepted with 0 diagnostics on main 762d806 while `go run -race` fired 10/10 on the minimal repro; nothing crosses a spawn site, so O4 never saw the state (the #37 class with a foreign root). The accept side (reads, `managed(...)` hatch, plain locals) is pinned in `compiler/crates/hy-check/tests/package_var_write.rs` |
+
+With this registration the corpus is **140 programs — ACCEPT 45 · ACCEPT-MANAGED 2 · REJECT 93**.
