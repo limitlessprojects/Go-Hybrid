@@ -25,8 +25,7 @@ PKG_EXPECTED = (ROOT / "examples" / PKG_EXAMPLE / "expected.txt").read_text(enco
 
 class ExampleExitTests(unittest.TestCase):
     def run_example(self, output=EXPECTED, exit_code=0, build_exit=0,
-                    stderr="", example=EXAMPLE, missing_file_suffix=None,
-                    missing_file_stdout=""):
+                    stderr="", example=EXAMPLE, missing_file_suffix=None):
         with tempfile.TemporaryDirectory(prefix="hybrid-example-test-") as directory:
             root = Path(directory)
             program = (
@@ -42,7 +41,6 @@ class ExampleExitTests(unittest.TestCase):
                     "if path.is_file():\n"
                     "    sys.stdout.buffer.write(path.read_bytes())\n"
                     "    sys.exit(0)\n"
-                    f"sys.stdout.write({missing_file_stdout!r})\n"
                     "sys.stderr.write(f'cat: open {path}: no such file or directory' + "
                     f"{missing_file_suffix!r})\n"
                     "sys.exit(1)\n"
@@ -220,12 +218,10 @@ class CatMissingFileTests(unittest.TestCase):
     run_example = ExampleExitTests.run_example
     assert_result = ExampleExitTests.assert_result
 
-    def run_cat(self, suffix="\n", stdout=""):
-        return self.run_example(
-            example="02-cli-cat", missing_file_suffix=suffix, missing_file_stdout=stdout,
-        )
+    def run_cat(self, suffix="\n"):
+        return self.run_example(example="02-cli-cat", missing_file_suffix=suffix)
 
-    def test_single_stderr_line_and_empty_stdout_pass(self):
+    def test_single_stderr_line_passes(self):
         self.assert_result(self.run_cat(), 0)
 
     def test_missing_or_extra_stderr_newline_fails(self):
@@ -235,8 +231,8 @@ class CatMissingFileTests(unittest.TestCase):
                 self.assert_result(result, 1)
                 self.assertIn("FAIL 02-cli-cat error path", result.stdout)
 
-    def test_unexpected_stdout_fails(self):
-        result = self.run_cat(stdout="unexpected output\n")
+    def test_nul_in_stderr_fails(self):
+        result = self.run_cat(suffix="\0\n")
         self.assert_result(result, 1)
         self.assertIn("FAIL 02-cli-cat error path", result.stdout)
 

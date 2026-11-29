@@ -59,8 +59,8 @@
 ## Contributor validation — cat missing-file output
 
 On base `612440cd`, example 02 reports success when its missing-file diagnostic
-has zero or two trailing newlines, or when the program writes to stdout.
-The runner now requires exit 1, empty stdout, and byte-exact stderr. The
+has zero or two trailing newlines, or contains a NUL before the newline.
+The runner now requires exit 1 and byte-exact stderr. The
 three malformed cases fail and the exact-output control passes.
 
 ## Environment

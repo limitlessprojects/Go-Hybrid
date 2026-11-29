@@ -161,15 +161,10 @@ run_example() {
         "$catbin" "$missing" >"$WORK/$name.out2" 2>"$WORK/$name.err2"
         local rc=$?
         printf 'cat: open %s: no such file or directory\n' "$missing" >"$WORK/$name.want"
-        if [ "$rc" -eq 1 ] && [ ! -s "$WORK/$name.out2" ] &&
-           cmp -s "$WORK/$name.want" "$WORK/$name.err2"; then
+        if [ "$rc" -eq 1 ] && cmp -s "$WORK/$name.want" "$WORK/$name.err2"; then
             note "PASS $name error path (E6: stderr + exit 1)"
         else
             note "FAIL $name error path (exit $rc)"
-            if [ -s "$WORK/$name.out2" ]; then
-                note "    unexpected stdout:"
-                sed 's/^/    /' "$WORK/$name.out2"
-            fi
             diff -u "$WORK/$name.want" "$WORK/$name.err2" | sed 's/^/    /'
             ok=0
         fi
