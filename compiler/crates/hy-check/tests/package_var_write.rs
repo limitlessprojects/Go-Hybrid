@@ -137,3 +137,177 @@ fn plain_local_writes_stay_accepted() {
         "element store and rebind of a plain local slice",
     );
 }
+
+// ---------------------------------------------------------------------------
+// Alias follow-up (PR #4931 falsifier): a local binding whose current value
+// resolves to a curated package variable carries the variable's write ban.
+// Provenance is recorded at define/rebind time from the value expression and
+// cleared by a rebind to a clean value, so it follows the binding's LATEST
+// value. Corpus twin: foreign-package-var-write-via-alias.hy.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn alias_element_store_is_e3014() {
+    assert_e3014(
+        "fn main() {\n    xs := os.args\n    xs[0] = \"x\"\n}\n",
+        "element store through alias xs := os.args (falsifier form C)",
+    );
+}
+
+#[test]
+fn alias_two_level_is_e3014() {
+    assert_e3014(
+        "fn main() {\n    xs := os.args\n    ys := xs\n    ys[0] = \"x\"\n}\n",
+        "two-level alias ys := xs := os.args (falsifier form E)",
+    );
+}
+
+#[test]
+fn alias_passed_to_writing_param_is_e3014() {
+    assert_e3014(
+        "fn set_first(xs []string, v string) {\n    xs[0] = v\n}\n\nfn main() {\n    xs := os.args\n    set_first(xs, \"x\")\n}\n",
+        "alias passed to a writing parameter (falsifier form B)",
+    );
+}
+
+#[test]
+fn alias_write_inside_closure_is_e3014() {
+    assert_e3014(
+        "fn main() {\n    xs := os.args\n    f := fn() { xs[0] = \"x\" }\n    f()\n}\n",
+        "alias captured by a writing closure (falsifier form F)",
+    );
+}
+
+#[test]
+fn alias_defined_inside_closure_is_e3014() {
+    assert_e3014(
+        "fn main() {\n    f := fn() {\n        ys := os.args\n        ys[0] = \"x\"\n    }\n    f()\n}\n",
+        "alias defined inside a closure body",
+    );
+}
+
+#[test]
+fn alias_field_store_is_e3014() {
+    assert_e3014(
+        "fn main() {\n    c := http.default_client\n    c.timeout = time.second\n}\n",
+        "field store through alias c := http.default_client (falsifier form G)",
+    );
+}
+
+#[test]
+fn alias_copy_into_is_e3014() {
+    assert_e3014(
+        "fn main() {\n    xs := os.args\n    src := []string{\"a\"}\n    copy(xs, src)\n}\n",
+        "copy into an alias of os.args",
+    );
+}
+
+#[test]
+fn alias_addr_of_element_is_e3014() {
+    assert_e3014(
+        "fn main() {\n    xs := os.args\n    p := &xs[0]\n    _ = p\n}\n",
+        "index loan of an alias element (store-back write)",
+    );
+}
+
+#[test]
+fn alias_passed_to_foreign_mutator_is_e3014() {
+    assert_e3014(
+        "fn main() {\n    xs := os.args\n    sort.strings(xs)\n}\n",
+        "alias passed to a foreign in-place mutator",
+    );
+}
+
+#[test]
+fn rebind_to_package_var_marks_alias() {
+    assert_e3014(
+        "fn main() {\n    xs := []string{\"a\"}\n    xs = os.args\n    xs[0] = \"x\"\n}\n",
+        "rebind to a package variable marks the binding",
+    );
+}
+
+#[test]
+fn write_after_append_on_alias_is_e3014() {
+    // `append` may write into the same backing array, so its result keeps
+    // the source's provenance; a later element store is still a write to
+    // the package variable's storage.
+    assert_e3014(
+        "fn main() {\n    xs := os.args\n    xs = append(xs, \"a\")\n    xs[0] = \"x\"\n}\n",
+        "element store after append on an alias",
+    );
+}
+
+#[test]
+fn outer_rebind_inside_block_marks_alias() {
+    assert_e3014(
+        "fn main() {\n    xs := []string{\"a\"}\n    if true {\n        xs = os.args\n    }\n    xs[0] = \"x\"\n}\n",
+        "rebind of an outer binding inside a block survives the block",
+    );
+}
+
+#[test]
+fn alias_reads_stay_accepted() {
+    assert_accept(
+        "fn count(xs []string) int {\n    return len(xs)\n}\n\nfn main() {\n    xs := os.args\n    n := count(xs)\n    first := xs[0]\n    _ = n\n    _ = first\n}\n",
+        "reads through an alias: len/index and a read-only helper",
+    );
+}
+
+#[test]
+fn alias_of_plain_local_stays_accepted() {
+    assert_accept(
+        "fn main() {\n    local := []string{\"a\", \"b\"}\n    ys := local\n    ys[0] = \"z\"\n    _ = ys\n}\n",
+        "alias of a plain local slice",
+    );
+}
+
+#[test]
+fn alias_write_inside_managed_is_accepted() {
+    assert_accept(
+        "fn main() {\n    xs := os.args\n    managed(\"one-time CLI setup before any task spawns\", \"interop\", \"SETUP-1\") {\n        xs[0] = \"x\"\n    }\n}\n",
+        "write through an alias inside the managed hatch",
+    );
+}
+
+#[test]
+fn rebind_to_clean_value_clears_alias() {
+    assert_accept(
+        "fn main() {\n    xs := os.args\n    xs = []string{\"a\"}\n    xs[0] = \"x\"\n}\n",
+        "rebind to a clean value clears the provenance",
+    );
+}
+
+#[test]
+fn outer_rebind_to_clean_inside_block_clears_alias() {
+    assert_accept(
+        "fn main() {\n    xs := os.args\n    if true {\n        xs = []string{\"a\"}\n    }\n    xs[0] = \"x\"\n    _ = xs\n}\n",
+        "rebind of an outer binding to a clean value inside a block survives the block",
+    );
+}
+
+#[test]
+fn append_on_bare_alias_stays_accepted() {
+    // The falsifier's form D: append on a bare local alias only rebinds
+    // the alias's slice header (measured race-clean) - not a write
+    // through to the package variable.
+    assert_accept(
+        "fn main() {\n    xs := os.args\n    xs = append(xs, \"x\")\n    _ = xs\n}\n",
+        "append on a bare alias rebinds its header only (falsifier form D)",
+    );
+}
+
+#[test]
+fn shadowed_alias_in_inner_block_stays_accepted_inside() {
+    // The inner `xs` is a fresh binding over a plain local: its element
+    // store is legal. The outer alias keeps its provenance after the
+    // block, so the final store is the program's single HYB-E3014.
+    let r = check(
+        "fn main() {\n    xs := os.args\n    if true {\n        xs := []string{\"a\"}\n        xs[0] = \"inner\"\n        _ = xs\n    }\n    xs[0] = \"outer\"\n}\n",
+    );
+    let hits = codes(&r).iter().filter(|c| *c == "HYB-E3014").count();
+    assert_eq!(
+        hits, 1,
+        "expected exactly one HYB-E3014 (the outer store), got {:?}",
+        codes(&r)
+    );
+}

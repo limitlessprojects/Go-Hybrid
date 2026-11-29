@@ -1125,3 +1125,11 @@ One program (descriptive naming, per the #267 precedent):
 | foreign-package-var-write-at-task | REJECT | PKGVAR | `HYB-E3014` | five write forms rooted at curated package variables in one program — element store in a task body (`os.args[0] = id`), rebind (`io.eof = ...`), field store (`http.default_client.timeout = ...`), helper-parameter write (`set_first(os.args, v)`), foreign in-place mutator (`sort.strings(os.args)`) — all accepted with 0 diagnostics on main 762d806 while `go run -race` fired 10/10 on the minimal repro; nothing crosses a spawn site, so O4 never saw the state (the #37 class with a foreign root). The accept side (reads, `managed(...)` hatch, plain locals) is pinned in `compiler/crates/hy-check/tests/package_var_write.rs` |
 
 With this registration the corpus is **140 programs — ACCEPT 45 · ACCEPT-MANAGED 2 · REJECT 93**.
+
+The alias follow-up on PR #4931 (a falsifier measured the direct-root fix still accepting every form below, with `go build -race` firing on the emitted Go) adds one more program in the same style:
+
+| case | verdict | rule | code | note |
+|------|---------|------|------|------|
+| foreign-package-var-write-via-alias | REJECT | PKGVAR | `HYB-E3014` | five write forms through a LOCAL ALIAS of a curated package variable — element store (`xs := os.args; xs[0] = ...`), two-level alias (`ys := xs; ys[0] = ...`), alias to a writing parameter (`set_first(xs, v)`), alias captured by a writing closure, field store (`c := http.default_client; c.timeout = ...`) — all accepted with 0 diagnostics by the direct-root fix. The checker now tracks package-variable provenance on bindings (set from the value at define/rebind, cleared by a rebind to a clean value). The accept side (reads through aliases, alias of a plain local, rebind-to-clean, `managed(...)` hatch, append on a bare alias — the falsifier's race-clean header-rebind form) is pinned in `compiler/crates/hy-check/tests/package_var_write.rs` |
+
+With this registration the corpus is **141 programs — ACCEPT 45 · ACCEPT-MANAGED 2 · REJECT 94**.

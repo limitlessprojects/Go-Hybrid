@@ -2469,6 +2469,24 @@ impl<'a> Checker<'a> {
         local: bool,
         multi: bool,
     ) {
+        // #4930 alias follow-up: package-variable provenance follows the
+        // binding's CURRENT value. A define/rebind whose value resolves
+        // to a curated package variable (directly, through another
+        // provenance binding, or through a re-slice of one) marks the
+        // binding; any other value clears the mark, so a rebind to a
+        // clean value makes later writes through the binding legal
+        // again. Recorded before the fresh-copy early return below: a
+        // fresh copy is precisely one of the clearing values.
+        if name != "_" {
+            match self.expr_package_var_provenance(pre_st, value) {
+                Some(dotted) => {
+                    st.pkg_var_origins.insert(name.to_string(), dotted);
+                }
+                None => {
+                    st.pkg_var_origins.remove(name);
+                }
+            }
+        }
         if name == "_" || self.call_returns_fresh_copy(pre_st, value) {
             return;
         }
@@ -6344,6 +6362,10 @@ impl<'a> Checker<'a> {
         self.preserve_peers_before_sever(st, name, shadows_outer);
         st.aliases.remove(name);
         st.share_clear(name);
+        // #4930: a fresh binding starts with no package-variable
+        // provenance; `record_storage_from_snapshot` re-records it from
+        // the initialiser right after this (when it runs at all).
+        st.pkg_var_origins.remove(name);
         for cp in closure_peers {
             st.share_edge(name, &cp);
         }
@@ -6922,7 +6944,7 @@ impl<'a> Checker<'a> {
                             st.share_edge(name, &peer);
                         }
                     }
-                    if !info.is_fresh_copy { self.record_storage_from_snapshot(st, &pre_st, name, v, &overwritten, false, false); }
+                    if !info.is_fresh_copy { self.record_storage_from_snapshot(st, &pre_st, name, v, &overwritten, false, false); } else { st.pkg_var_origins.remove(name); }
                     self.record_move_const_and_a3_loans(st, name, v, idx);
                     // rebind may create a fresh alias — ident copies AND
                     // call results that hand back argument storage (#38)
@@ -7225,6 +7247,66 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// The dotted package variable a local binding's current value may
+    /// alias (#4930 alias follow-up): its own recorded provenance, else
+    /// the provenance of the root of its alias chain — copies and call
+    /// results that hand back argument storage link bindings through
+    /// `st.aliases` (#38), so `ys := identity(xs)` still resolves to the
+    /// variable `xs` aliases.
+    fn binding_package_var_provenance(&self, st: &FnState, name: &str) -> Option<String> {
+        if let Some(dotted) = st.pkg_var_origins.get(name) {
+            return Some(dotted.clone());
+        }
+        let root = crate::freeze::resolve_alias(st, name);
+        if root != name {
+            return st.pkg_var_origins.get(&root).cloned();
+        }
+        None
+    }
+
+    /// The dotted curated package variable an expression's value may
+    /// alias (#4930 alias follow-up): the variable itself
+    /// (`xs := os.args`), a binding that already carries provenance
+    /// (`ys := xs`), a re-slice of either (`ys := xs[:]` — a re-slice
+    /// shares the backing array), or the result of `append` on one
+    /// (append may write into the same backing array, so its result
+    /// keeps the source's provenance — the checker cannot prove a
+    /// reallocation). Anything else — an element read, a field
+    /// projection, a fresh copy, another call — yields a value copy or
+    /// fresh storage: no provenance.
+    fn expr_package_var_provenance(&self, st: &FnState, e: &Expr) -> Option<String> {
+        match crate::model::unwrap_parens(e) {
+            Expr::Field { base, name, .. } => {
+                if let Expr::Ident { name: pkg, .. } = crate::model::unwrap_parens(base) {
+                    if self.lookup_binding(st, pkg).is_none() && self.known_package(pkg) {
+                        let head = name
+                            .split_once('[')
+                            .map(|(h, _)| h)
+                            .unwrap_or(name.as_str());
+                        if foreign::is_package_var(pkg, head) {
+                            return Some(format!("{}.{}", pkg, head));
+                        }
+                    }
+                }
+                None
+            }
+            Expr::Ident { name, .. } => self.binding_package_var_provenance(st, name),
+            Expr::Slice { base, .. } => self.expr_package_var_provenance(st, base),
+            Expr::Move { operand, .. } => self.expr_package_var_provenance(st, operand),
+            Expr::Call { callee, args, .. } => {
+                if let Expr::Ident { name, .. } = crate::model::unwrap_parens(callee) {
+                    if name.as_str() == "append" {
+                        if let Some(first) = args.first() {
+                            return self.expr_package_var_provenance(st, &first.value);
+                        }
+                    }
+                }
+                None
+            }
+            _ => None,
+        }
+    }
+
     /// Resolve a write target to its curated-package-variable root
     /// (issue #4930, HYB-E3014). A place rooted at `pkg.member` — element
     /// store `os.args[0]`, field store `http.default_client.timeout`,
@@ -7233,6 +7315,15 @@ impl<'a> Checker<'a> {
     /// own business) and `member` is a package-level variable of the
     /// curated surface (`foreign::is_package_var`). Returns the dotted
     /// name (`os.args`) for the diagnostic.
+    ///
+    /// Alias follow-up: a place rooted at a local binding whose current
+    /// value may alias a package variable (`xs[0]` / `c.timeout` after
+    /// `xs := os.args` / `c := http.default_client`) resolves to that
+    /// variable — writing through the alias writes the variable's
+    /// backing store. A BARE alias rebind (`xs = clean`) is not a write
+    /// through anything: the `Ident` arm stays `None` here, and the
+    /// rebind itself clears the binding's provenance (see
+    /// `record_storage_from_snapshot`).
     fn package_var_write_root(&self, st: &FnState, p: &Place) -> Option<String> {
         match &p.kind {
             PlaceKind::Field { base, name } => {
@@ -7246,10 +7337,18 @@ impl<'a> Checker<'a> {
                             return Some(format!("{}.{}", pkg, head));
                         }
                     }
+                    if let Some(dotted) = self.binding_package_var_provenance(st, pkg) {
+                        return Some(dotted);
+                    }
                 }
                 self.package_var_write_root(st, base)
             }
             PlaceKind::Index { base, .. } | PlaceKind::AddrOf { base } => {
+                if let PlaceKind::Ident(name) = &base.kind {
+                    if let Some(dotted) = self.binding_package_var_provenance(st, name) {
+                        return Some(dotted);
+                    }
+                }
                 self.package_var_write_root(st, base)
             }
             _ => None,
@@ -7259,6 +7358,10 @@ impl<'a> Checker<'a> {
     /// The expression twin of `package_var_write_root`, for call arguments,
     /// method receivers, and `&...` operands (issue #4930): unwraps
     /// Field/Index/Slice/AddrOf/Move chains down to the `pkg.member` root.
+    /// A bare local alias (`xs` after `xs := os.args`) also resolves —
+    /// in these positions the alias VALUE is handed to a write the
+    /// caller does not control (a mutating parameter, `copy`'s
+    /// destination, a `pop` receiver), which is a write through it.
     fn package_var_expr_root(&self, st: &FnState, e: &Expr) -> Option<String> {
         match crate::model::unwrap_parens(e) {
             Expr::Field { base, name, .. } => {
@@ -7275,6 +7378,7 @@ impl<'a> Checker<'a> {
                 }
                 self.package_var_expr_root(st, base)
             }
+            Expr::Ident { name, .. } => self.binding_package_var_provenance(st, name),
             Expr::Index { base, .. } | Expr::Slice { base, .. } => {
                 self.package_var_expr_root(st, base)
             }
@@ -7966,9 +8070,21 @@ impl<'a> Checker<'a> {
         }
         // #4930: `copy(os.args, src)` / `append(os.args, ...)` /
         // `clear(os.args)` write into the package variable's backing store.
-        if let Some(dotted) = self.package_var_expr_root(st, &first.value) {
-            if !self.in_managed_at(first.value.span()) {
-                self.emit_package_var_write_error(&dotted, first.value.span());
+        // Alias follow-up exception: `append(xs, ...)` on a BARE local
+        // alias only rebinds the alias's slice header (the falsifier's
+        // form D on PR #4931, measured race-clean) — the ban applies to
+        // appends rooted at the variable itself or at a projection of an
+        // alias, which follow the direct form.
+        let bare_alias_append = name.as_str() == "append"
+            && matches!(
+                crate::model::unwrap_parens(&first.value),
+                Expr::Ident { .. }
+            );
+        if !bare_alias_append {
+            if let Some(dotted) = self.package_var_expr_root(st, &first.value) {
+                if !self.in_managed_at(first.value.span()) {
+                    self.emit_package_var_write_error(&dotted, first.value.span());
+                }
             }
         }
     }
