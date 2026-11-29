@@ -56,6 +56,13 @@
 - State: MVP done; post-MVP queue open (rows in priority order)
 - Last session: 2026-10-13, summary: session 8 (G2/G3 review + ratification). Fresh sandbox recovery (clone + toolchain re-pins Go 1.26.9 / Rust 1.99.0, foreground installs). G2 evidence independently reproduced (make bench fast path 3.44 ns ≤ 5 ns, DeepPathCount path-proof). G3 claim-by-claim re-verification: cargo test 194/0, examples 10/10, differential 9/9+11/11, corpus 20/20, go vet/gofmt/clippy. Findings repaired: make bench wired (claimed at Batch J, never landed); Makefile tab regression from Batch I fixed + guards (make check + CI); gofmt over runtime/go + CI hygiene leg; hyrt clippy/unused-import/fmt. Post-MVP queue opened (6 rows). All work committed + pushed.
 
+## Contributor validation — cat missing-file output
+
+On base `612440cd`, example 02 reports success when its missing-file diagnostic
+has zero or two trailing newlines, or when the program writes to stdout.
+The runner now requires exit 1, empty stdout, and byte-exact stderr. The
+three malformed cases fail and the exact-output control passes.
+
 ## Environment
 - OS/arch: Debian 13 (trixie), x86_64, Linux 5.10
 - Go: **go1.26.9** pinned at /home/z/tools/go (do not float)
