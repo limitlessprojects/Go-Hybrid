@@ -82,6 +82,51 @@ python3 -m unittest discover -s spikes/w-4858-sendability-types/tests -v
 STEP A needs the `hyb` binary; it is skipped (not faked) if it is absent.
 STEP B is stdlib-only and always runs.
 
+## Before / After `GUARANTEES.md` row text (Rows 1 and 4)
+
+The proposal touches two rows of the Tier-0 table: **Row 1** (spawn arguments
+— the classification this proposal makes explicit) and **Row 4** (unresolvable
+types — the `Unproven` verdict this proposal turns into a *declaration to
+verify* instead of a dead end).
+
+Per the maintainer's review standard for the last window, here is the exact
+row text before and after. **Before** is verbatim from `GUARANTEES.md` at
+`main` @ `612440c`; **After** is this proposal's proposed wording.
+
+### Row 1 — `task` spawn arguments
+
+**Before (GUARANTEES.md today):**
+> | 1 | `task` spawn arguments | Every argument classified by the six sendable classes; shared mutable aliases rejected | **Guaranteed**: no value reaches a spawned task through an unproven path |
+
+**After (W-4858 proposed):**
+> | 1 | `task` spawn arguments | Every argument classified by its **declared** sendability contract (`sendable[T]` / `unsafe_sendable[T]`), verified at the call site; undeclared arguments keep today's six-class classification | **Guaranteed**: no value reaches a spawned task through an unproven path — and an explicitly declared contract is *verified*, not *inferred* |
+
+### Row 4 — Unknown / unresolvable types and names
+
+**Before (GUARANTEES.md today):**
+> | 4 | Unknown / unresolvable types and names | **Fail-closed**: unproven values are rejected (`HYB-E3005`) — never silently passed as safe. Fix-its: ascribe / route through a channel / take the hatch | **Guaranteed**: the checker never blesses what it cannot resolve |
+
+**After (W-4858 proposed):**
+> | 4 | Unknown / unresolvable types and names | **Fail-closed**: unproven values are rejected (`HYB-E3005`) — never silently passed as safe. A `sendable[T]` declaration is the **only** way to move a value whose type does not resolve, and it is checked against the declared type, not the inferred one | **Guaranteed**: the checker never blesses what it cannot resolve — and a declaration is a proof obligation, not an escape hatch |
+
+### What this changes, and what it does not
+
+- **Unannotated code is unchanged.** Every existing corpus program keeps its
+  verdict — the corpus does not move. The A-matrix above is measured on the
+  current checker; the proposal's gates are measured on the model.
+- **The claim is not weakened.** Row 4 keeps "fail-closed" and keeps
+  "the checker never blesses what it cannot resolve". What changes is that
+  the *programmer* can now state the contract, and the checker verifies that
+  statement — instead of the checker being unable to prove it and rejecting
+  a sound program.
+- **The permit stays checked.** `unsafe_sendable[T]` requires a reason and a
+  known type (F2). It is not a second `managed(...)`: `managed` switches
+  checking **off** for a region; `unsafe_sendable[T]` keeps checking on and
+  constrains *what* may cross.
+- **Not claimed:** that today's `Unproven` verdicts are wrong. A1 is a sound
+  program the checker cannot prove. The proposal is about the escape from
+  that dead end being a *contract* rather than a *string permit*.
+
 ## Milestone 1 acceptance criteria (proposal)
 
 1. `sendable[T]` / `unsafe_sendable[T]` as first-class annotations.
