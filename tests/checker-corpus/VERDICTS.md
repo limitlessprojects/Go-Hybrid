@@ -1143,3 +1143,11 @@ The second alias follow-up on PR #4931 (a falsifier measured the binding-level f
 | foreign-package-var-write-via-call-result | REJECT | PKGVAR | `HYB-E3014` | the variable handed back through a call result — `ys := identity(xs); ys[0] = ...` where `xs := os.args`, a plain copy of the result (`zs := ys`), and the pointer form (`pc := idp(c); pc.timeout = ...` through `http.default_client`). A call result inherits the provenance of its receiver or any argument (the provenance map needs no binding shape, unlike the alias link). Provably-fresh copy callees (#194) are exempt: their results are new storage by construction |
 
 With this registration the corpus is **144 programs — ACCEPT 45 · ACCEPT-MANAGED 2 · REJECT 97**.
+
+The third alias follow-up on PR #4931 (a falsifier measured the append carve-out still accepting the forms below, with `go build -race` firing 10/10 on the emitted Go) adds one more program in the same style:
+
+| case | verdict | rule | code | note |
+|------|---------|------|------|------|
+| foreign-package-var-write-via-append | REJECT | PKGVAR | `HYB-E3014` | the variable placed by a NON-SPREAD `append` — `v = append(v, xs); v[0][0] = ...` with `xs := os.args` (the append copies the slice header, so the new element IS the variable), and handed back through a call result whose callee returns it the same way (`fn get() [][]string { return append([][]string{}, os.args) }`). The append arm now confers the provenance of every non-spread argument; spread arguments (`append(v, xs...)`) copy the elements and confer nothing, and a file-local callee's return expressions are scanned for direct package-variable references with the same spread distinction. The accept side (spread placement, clean non-spread appends, spread-built callee returns) is pinned in `compiler/crates/hy-check/tests/package_var_write.rs` |
+
+With this registration the corpus is **145 programs — ACCEPT 45 · ACCEPT-MANAGED 2 · REJECT 98**.

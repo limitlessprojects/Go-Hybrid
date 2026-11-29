@@ -7328,6 +7328,21 @@ impl<'a> Checker<'a> {
     ///   that provably returns a fresh copy (#194) is the exception:
     ///   its result is new storage by construction.
     ///
+    /// Third follow-up (PR #4931 falsifier round 3): two more routes —
+    /// - a NON-SPREAD `append` argument (`v = append(v, xs)`): the
+    ///   appended value's slice header is copied into the result, so
+    ///   the new element IS the argument and shares its backing
+    ///   array; spread arguments keep the carve-out (their elements
+    ///   are copied into the destination). The same distinction
+    ///   governs returns built on `append([]T{}, src)`: only the
+    ///   spread spelling is a fresh copy;
+    /// - a file-local callee whose return expressions reference the
+    ///   variable directly (`fn get() [][]string { return
+    ///   append([][]string{}, os.args) }`, or the plain `return
+    ///   os.args`): a narrow binding-free scan of the callee's
+    ///   returns (`callee_return_package_var`); returns laundered
+    ///   through the callee's own locals stay outside it.
+    ///
     /// Anything else — a fresh copy, an arithmetic or comparison
     /// result, a receive — yields a value copy or fresh storage: no
     /// provenance.
@@ -7382,15 +7397,39 @@ impl<'a> Checker<'a> {
                 .iter()
                 .find_map(|(_, v)| self.expr_package_var_provenance(st, v)),
             Expr::Call { callee, args, .. } => {
-                // `append` keeps its dedicated arm: only its FIRST
-                // argument's storage flows into the result (spreading a
-                // provenance slice into a fresh destination copies the
-                // elements; the result shares the destination's
-                // backing, not the source's).
+                // `append` keeps its dedicated arm, with the spread /
+                // non-spread distinction the third falsifier round
+                // measured (PR #4931, forms P2-P4): the FIRST
+                // argument's storage flows into the result (append may
+                // write into the destination's backing array), and so
+                // does every NON-SPREAD later argument — `append(dst,
+                // xs)` copies the slice HEADER of `xs`, so the new
+                // element IS `xs` and shares its backing array. A
+                // SPREAD argument is different: `append(dst, xs...)`
+                // copies the ELEMENTS of `xs` into the destination's
+                // storage, so the result shares the destination's
+                // backing, not the source's — the case the original
+                // carve-out was written for, and race-clean as
+                // measured (form N1).
                 if let Expr::Ident { name, .. } = crate::model::unwrap_parens(callee) {
                     if name.as_str() == "append" {
-                        if let Some(first) = args.first() {
-                            return self.expr_package_var_provenance(st, &first.value);
+                        let mut iter = args.iter();
+                        if let Some(first) = iter.next() {
+                            if let Some(dotted) =
+                                self.expr_package_var_provenance(st, &first.value)
+                            {
+                                return Some(dotted);
+                            }
+                        }
+                        for a in iter {
+                            if a.spread {
+                                continue;
+                            }
+                            if let Some(dotted) =
+                                self.expr_package_var_provenance(st, &a.value)
+                            {
+                                return Some(dotted);
+                            }
                         }
                         return None;
                     }
@@ -7415,6 +7454,183 @@ impl<'a> Checker<'a> {
                 }
                 for a in args {
                     if let Some(dotted) = self.expr_package_var_provenance(st, &a.value) {
+                        return Some(dotted);
+                    }
+                }
+                // Third falsifier round (form G1): a file-local
+                // callee whose return expressions reference a package
+                // variable DIRECTLY — no argument crosses, the callee
+                // reads the variable in its own body (`fn get()
+                // [][]string { return append([][]string{}, os.args)
+                // }`, or the plain `return os.args`) — hands the
+                // variable's storage to the caller, so the result
+                // carries the provenance. This is a deliberately
+                // narrow scan (see `callee_return_package_var`):
+                // returns laundered through the callee's own local
+                // bindings stay outside it.
+                if let Expr::Ident { name, .. } = crate::model::unwrap_parens(callee) {
+                    if let Some(dotted) = self.callee_return_package_var(st, name) {
+                        return Some(dotted);
+                    }
+                }
+                None
+            }
+            _ => None,
+        }
+    }
+
+    /// The dotted package variable a file-local callee's return
+    /// expressions reference directly, if any (#4930 third follow-up,
+    /// form G1). The scan is binding-free by design: it evaluates the
+    /// return values with `return_expr_package_var`, in which local
+    /// names (the callee's parameters and locals) carry no provenance
+    /// — argument flow is the Call arm's job, and a value the callee
+    /// first parks in its own local (`tmp := os.args; return tmp`)
+    /// stays outside this scan, as do multi-hop returns through other
+    /// callees' bodies. The guards mirror `call_returns_fresh_copy`:
+    /// a plain file-local function with a single unnamed result and
+    /// no type parameters.
+    fn callee_return_package_var(&self, st: &FnState, name: &str) -> Option<String> {
+        if self.lookup_binding(st, name).is_some() {
+            return None;
+        }
+        let fdecl = self.fns.get(name)?;
+        if !fdecl.type_params.is_empty()
+            || fdecl.results.len() != 1
+            || fdecl.results[0].name.is_some()
+        {
+            return None;
+        }
+        let body = fdecl.body.as_ref()?;
+        self.block_return_package_var(body)
+    }
+
+    fn block_return_package_var(&self, block: &Block) -> Option<String> {
+        for stmt in &block.stmts {
+            if let Some(dotted) = self.stmt_return_package_var(stmt) {
+                return Some(dotted);
+            }
+        }
+        None
+    }
+
+    fn stmt_return_package_var(&self, stmt: &Stmt) -> Option<String> {
+        match stmt {
+            Stmt::Return { values, .. } => {
+                if values.len() == 1 {
+                    return self.return_expr_package_var(&values[0]);
+                }
+                None
+            }
+            Stmt::If {
+                init,
+                then,
+                otherwise,
+                ..
+            } => {
+                if let Some(i) = init {
+                    if let Some(dotted) = self.stmt_return_package_var(i) {
+                        return Some(dotted);
+                    }
+                }
+                if let Some(dotted) = self.block_return_package_var(then) {
+                    return Some(dotted);
+                }
+                if let Some(o) = otherwise {
+                    return self.stmt_return_package_var(o);
+                }
+                None
+            }
+            Stmt::For { body, .. } => self.block_return_package_var(body),
+            Stmt::Managed { body, .. } => self.block_return_package_var(body),
+            Stmt::Block { block, .. } => self.block_return_package_var(block),
+            Stmt::Match { arms, .. } => {
+                for arm in arms {
+                    if let Some(dotted) = self.block_return_package_var(&arm.body) {
+                        return Some(dotted);
+                    }
+                }
+                None
+            }
+            Stmt::Select { arms, .. } => {
+                for arm in arms {
+                    if let Some(dotted) = self.block_return_package_var(&arm.body) {
+                        return Some(dotted);
+                    }
+                }
+                None
+            }
+            _ => None,
+        }
+    }
+
+    /// The binding-free twin of `expr_package_var_provenance` for
+    /// return expressions inside a callee body: a bare identifier is
+    /// one of the callee's own names and carries nothing; a direct
+    /// `pkg.member` reference, a composite literal holding one, a
+    /// projection of one, or a call passing one (with the same
+    /// spread / non-spread `append` distinction as the Call arm)
+    /// carries the variable's provenance. Nested calls are not
+    /// entered — their argument flow is judged here, their bodies
+    /// are not.
+    fn return_expr_package_var(&self, e: &Expr) -> Option<String> {
+        match crate::model::unwrap_parens(e) {
+            Expr::Field { base, name, .. } => {
+                if let Expr::Ident { name: pkg, .. } = crate::model::unwrap_parens(base) {
+                    if self.known_package(pkg) {
+                        let head = name
+                            .split_once('[')
+                            .map(|(h, _)| h)
+                            .unwrap_or(name.as_str());
+                        if foreign::is_package_var(pkg, head) {
+                            return Some(format!("{}.{}", pkg, head));
+                        }
+                        return None;
+                    }
+                    return None;
+                }
+                self.return_expr_package_var(base)
+            }
+            Expr::Index { base, .. } | Expr::Slice { base, .. } => {
+                self.return_expr_package_var(base)
+            }
+            Expr::Move { operand, .. } => self.return_expr_package_var(operand),
+            Expr::SliceLit { items, .. } => items
+                .iter()
+                .find_map(|it| self.return_expr_package_var(it)),
+            Expr::StructLit { fields, .. } => fields
+                .iter()
+                .find_map(|f| self.return_expr_package_var(&f.value)),
+            Expr::MapLit { entries, .. } => entries
+                .iter()
+                .find_map(|(_, v)| self.return_expr_package_var(v)),
+            Expr::Call { callee, args, .. } => {
+                if let Expr::Ident { name, .. } = crate::model::unwrap_parens(callee) {
+                    if name.as_str() == "append" {
+                        let mut iter = args.iter();
+                        if let Some(first) = iter.next() {
+                            if let Some(dotted) = self.return_expr_package_var(&first.value) {
+                                return Some(dotted);
+                            }
+                        }
+                        for a in iter {
+                            if a.spread {
+                                continue;
+                            }
+                            if let Some(dotted) = self.return_expr_package_var(&a.value) {
+                                return Some(dotted);
+                            }
+                        }
+                        return None;
+                    }
+                }
+                if let Expr::Field { base, .. } = crate::model::unwrap_parens(callee) {
+                    if let Some(dotted) = self.return_expr_package_var(base) {
+                        return Some(dotted);
+                    }
+                }
+                for a in args {
+                    if let Some(dotted) = self.return_expr_package_var(&a.value) {
                         return Some(dotted);
                     }
                 }

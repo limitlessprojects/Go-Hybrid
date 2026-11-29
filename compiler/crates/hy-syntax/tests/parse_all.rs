@@ -51,7 +51,7 @@ fn must_parse(path: &PathBuf) {
 fn checker_corpus_all_parse() {
     let files = hy_files_under("tests/checker-corpus");
 
-    assert_eq!(files.len(), 144, "expected exactly 144 corpus programs",);
+    assert_eq!(files.len(), 145, "expected exactly 145 corpus programs",);
     // 61-string-escape-fail-closed.hy is the corpus's first PARSE-reject
     // fixture (a malformed LX7 string escape must be named by the lexer,
     // never silently accepted): it is excluded from the must-parse loop

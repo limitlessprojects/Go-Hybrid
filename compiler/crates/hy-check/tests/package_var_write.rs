@@ -496,3 +496,115 @@ fn shadowed_alias_in_inner_block_stays_accepted_inside() {
         codes(&r)
     );
 }
+
+// ---- Third follow-up (falsifier round 3): the append carve-out ----
+// A NON-SPREAD append copies the appended value's slice HEADER into
+// the destination, so the new element IS the appended slice and
+// shares its backing array; a SPREAD append copies the elements.
+// Before this round the append arm consulted only the destination
+// (first argument), so every placement form below checked OK while
+// the emitted Go raced 10/10 (the falsifier's measurements).
+
+#[test]
+fn append_nonspread_placement_is_e3014() {
+    // Form P2: the composite-literal placement (direction A) rejects;
+    // the same alias placed by a non-spread append must reject too.
+    assert_e3014(
+        "fn worker(id string, done chan<- bool) {\n    xs := os.args\n    v := [][]string{}\n    v = append(v, xs)\n    v[0][0] = id\n    done <- true\n}\n",
+        "package variable alias placed into a container by a non-spread append",
+    );
+}
+
+#[test]
+fn append_nonspread_into_fresh_literal_is_e3014() {
+    assert_e3014(
+        "fn worker(id string, done chan<- bool) {\n    xs := os.args\n    v := append([][]string{}, xs)\n    v[0][0] = id\n    done <- true\n}\n",
+        "non-spread append into a fresh empty literal at the define",
+    );
+}
+
+#[test]
+fn append_nonspread_struct_field_is_e3014() {
+    // Form P3: the append result stored into a struct field - the
+    // direction-B store path sees the append value's provenance.
+    assert_e3014(
+        "struct holder {\n    v [][]string\n}\n\nfn worker(id string, done chan<- bool) {\n    xs := os.args\n    h := holder{v: [][]string{}}\n    h.v = append(h.v, xs)\n    h.v[0][0] = id\n    done <- true\n}\n",
+        "non-spread append stored into a struct field, then written through",
+    );
+}
+
+#[test]
+fn append_nonspread_map_value_is_e3014() {
+    // Form P4: the same route through a map value.
+    assert_e3014(
+        "fn worker(id string, done chan<- bool) {\n    xs := os.args\n    m := map[string][][]string{}\n    m[\"k\"] = append(m[\"k\"], xs)\n    m[\"k\"][0][0] = id\n    done <- true\n}\n",
+        "non-spread append stored into a map value, then written through",
+    );
+}
+
+#[test]
+fn append_spread_placement_stays_accepted() {
+    // Form N1 (falsifier negative, race-clean 0/10): the spread copies
+    // the string elements into the destination's own storage, so the
+    // result does not alias the package variable.
+    assert_accept(
+        "fn worker(id string, done chan<- bool) {\n    xs := os.args\n    v := []string{}\n    v = append(v, xs...)\n    v[0] = id\n    done <- true\n}\n",
+        "spread append of a package variable alias into a fresh destination",
+    );
+}
+
+#[test]
+fn append_clean_value_stays_accepted() {
+    // Form N2 (falsifier negative): a clean non-spread append is
+    // accepted and race-clean - non-spread alone is not the signal,
+    // the appended value's provenance is.
+    assert_accept(
+        "fn worker(id string, done chan<- bool) {\n    v := [][]string{}\n    v = append(v, []string{\"a\"})\n    v[0][0] = id\n    done <- true\n}\n",
+        "non-spread append of a clean value",
+    );
+}
+
+#[test]
+fn callee_returning_append_nonspread_is_e3014() {
+    // Form G1: the callee reads the variable in its own body and
+    // returns it as element 0 of an append-built slice - the header
+    // copy means the result's element 0 IS the package variable, so
+    // the shape "every return builds append([]T{}, ...)" is NOT a
+    // fresh copy for the non-spread spelling.
+    assert_e3014(
+        "fn get() [][]string {\n    return append([][]string{}, os.args)\n}\n\nfn worker(id string, done chan<- bool) {\n    ys := get()\n    ys[0][0] = id\n    done <- true\n}\n",
+        "callee returning a non-spread append of the package variable",
+    );
+}
+
+#[test]
+fn callee_returning_package_var_directly_is_e3014() {
+    // The plain form of the same route: the return expression
+    // references the variable directly, no argument crosses.
+    assert_e3014(
+        "fn get() []string {\n    return os.args\n}\n\nfn worker(id string, done chan<- bool) {\n    ys := get()\n    ys[0] = id\n    done <- true\n}\n",
+        "callee returning the package variable directly",
+    );
+}
+
+#[test]
+fn callee_returning_append_spread_stays_accepted() {
+    // Form G2 (falsifier negative, race-clean 0/10): the spread
+    // spelling of the same return shape genuinely copies the
+    // elements - the result is new storage.
+    assert_accept(
+        "fn get() [][]string {\n    return append([][]string{}, os.args...)\n}\n\nfn worker(id string, done chan<- bool) {\n    ys := get()\n    ys[0][0] = id\n    done <- true\n}\n",
+        "callee returning a spread append of the package variable",
+    );
+}
+
+#[test]
+fn callee_returning_fresh_spread_copy_stays_accepted() {
+    // The #194 shape with the variable read directly in the callee:
+    // `append([]string{}, os.args...)` copies every string value, so
+    // writing the result writes the copy, never the variable.
+    assert_accept(
+        "fn get() []string {\n    return append([]string{}, os.args...)\n}\n\nfn worker(id string, done chan<- bool) {\n    ys := get()\n    ys[0] = id\n    done <- true\n}\n",
+        "callee returning a spread-built fresh copy of the package variable",
+    );
+}
