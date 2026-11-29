@@ -1,5 +1,9 @@
 # Hybrid Language: Development Plan
 
+## Contributor amendment — numeric alias widths (#3125)
+
+- On base `506609af`, 17 independently checked numeric-alias width mismatches pass with zero diagnostics, while the minimal assignment fails local Go compilation. Resolve numeric alias chains in the scalar-name lookup and conversion callees, preserving struct/enum and local-callee shadowing and bounding cycles by the alias count. Regression pin: `numeric_alias_widths_3125.rs`; T25 now states the existing T2 requirement for aliases. Final ARM64 Rust 1.99.0/Go 1.26.9 validation: workspace 3299 passed, 0 failed/ignored (all targets batched for disk); corpus 139/139; differential 47/47 build-and-run + 92/92 reject. Differential used TMPDIR under the real checkout because the sandbox has a placeholder /tmp/.git. Hosted CI/review and any award remain pending.
+
 ## Contributor validation — triage board target (2026-11-06)
 
 - Base `973453c5`: an offline `cmd_board` reproduction overwrote an unrelated issue that quoted the board marker and ranked first in search. Posting now validates the configured `board_issue` (940 for this repository), or requires one trusted exact-title/marker candidate from a complete search. Missing, closed, invalid and ambiguous targets fail before a write. Twelve offline tests pass; baseline produced 15 failed subtest assertions and three passing controls. No live GitHub writes or compiler tests were run; hosted CI, review and any bounty award remain pending.
