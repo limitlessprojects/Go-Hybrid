@@ -346,4 +346,7 @@ def main():
 
 
 if __name__ == "__main__":
+    # Keep the caller's encoding and escape characters the report pipe cannot write.
+    if sys.stdout.errors in ("strict", "surrogateescape"):
+        sys.stdout.reconfigure(errors="backslashreplace")
     sys.exit(main())

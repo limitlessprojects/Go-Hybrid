@@ -1,5 +1,9 @@
 # Hybrid Language: Development Plan
 
+## Contributor validation — corpus report encoding (#4893)
+
+- On base `612440cd`, a CP1252 stdout pipe raised `UnicodeEncodeError` for a Unicode fixture name, a verbose mismatch diagnostic, and an unregistered fixture. The CLI now escapes characters the report pipe cannot encode. The three regressions and the UTF-8 control pass within the 52 corpus tooling tests.
+
 ## Contributor validation — triage board target (2026-11-06)
 
 - Base `973453c5`: an offline `cmd_board` reproduction overwrote an unrelated issue that quoted the board marker and ranked first in search. Posting now validates the configured `board_issue` (940 for this repository), or requires one trusted exact-title/marker candidate from a complete search. Missing, closed, invalid and ambiguous targets fail before a write. Twelve offline tests pass; baseline produced 15 failed subtest assertions and three passing controls. No live GitHub writes or compiler tests were run; hosted CI, review and any bounty award remain pending.
