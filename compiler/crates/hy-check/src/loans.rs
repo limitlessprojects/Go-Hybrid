@@ -6964,6 +6964,39 @@ impl<'a> Checker<'a> {
                     self.record_closure_mutations(st, name, v);
                 } else {
                     let root = t.root();
+                    // #4930 second follow-up (PR #4931 falsifier,
+                    // direction B): a store INTO an element or field of
+                    // a local container (`m["k"] = os.args`,
+                    // `v[0] = xs`, `h.xs = os.args`) puts the package
+                    // variable's storage INSIDE the root binding's
+                    // value, so the root binding acquires the
+                    // provenance: a later write through any element or
+                    // field of the root (`m["k"][0] = ...`) resolves
+                    // through `package_var_write_root` exactly like a
+                    // write through a direct alias. The store itself
+                    // stays legal — it reads the value, it does not
+                    // write the variable.
+                    //
+                    // Granularity is the WHOLE root binding: the
+                    // checker keeps no per-element provenance map, so
+                    // one tainted element taints the container until
+                    // the root itself is rebound to a clean value (a
+                    // bare rebind clears, as for a binding-level
+                    // alias). Storing a clean value into one element
+                    // does NOT clear the mark — other elements may
+                    // still hold the variable's storage. The documented
+                    // false-positive surface is a write through a
+                    // DIFFERENT, clean element of a once-tainted
+                    // container; the alternative (per-element tracking)
+                    // has no home in the current FnState maps.
+                    if !root.is_empty()
+                        && root != "_"
+                        && self.lookup_binding(&pre_st, root).is_some()
+                    {
+                        if let Some(dotted) = self.expr_package_var_provenance(&pre_st, v) {
+                            st.pkg_var_origins.insert(root.to_string(), dotted);
+                        }
+                    }
                     if !info.is_fresh_copy {
                         self.record_place_store_from_snapshot(st, &pre_st, root, v, &overwritten);
                     }
@@ -7249,10 +7282,14 @@ impl<'a> Checker<'a> {
 
     /// The dotted package variable a local binding's current value may
     /// alias (#4930 alias follow-up): its own recorded provenance, else
-    /// the provenance of the root of its alias chain — copies and call
-    /// results that hand back argument storage link bindings through
-    /// `st.aliases` (#38), so `ys := identity(xs)` still resolves to the
-    /// variable `xs` aliases.
+    /// the provenance of the root of its alias chain. The recorded
+    /// entry is the primary path — `expr_package_var_provenance`
+    /// stamps it at define/rebind time for every value form that can
+    /// carry the variable's storage, including call results that hand
+    /// back argument storage (`ys := identity(xs)` records the
+    /// provenance of `xs` directly on `ys`). The alias-chain fallback
+    /// covers plain copies linked through `st.aliases` (#38) whose
+    /// recording predates or bypasses the stamp.
     fn binding_package_var_provenance(&self, st: &FnState, name: &str) -> Option<String> {
         if let Some(dotted) = st.pkg_var_origins.get(name) {
             return Some(dotted.clone());
@@ -7271,9 +7308,29 @@ impl<'a> Checker<'a> {
     /// shares the backing array), or the result of `append` on one
     /// (append may write into the same backing array, so its result
     /// keeps the source's provenance — the checker cannot prove a
-    /// reallocation). Anything else — an element read, a field
-    /// projection, a fresh copy, another call — yields a value copy or
-    /// fresh storage: no provenance.
+    /// reallocation).
+    ///
+    /// Second follow-up (PR #4931 falsifier, directions A and C): the
+    /// value may also carry the variable's storage inside a container
+    /// or across a call boundary —
+    /// - a composite literal holding the variable or a provenance
+    ///   binding at any nesting depth (`v := [][]string{os.args}`,
+    ///   `h := holder{xs: os.args}`, `v := [][]string{xs}`): the
+    ///   literal's value CONTAINS the variable's backing store, so the
+    ///   binding it lands in carries the provenance and a write
+    ///   through an element or field of it resolves at the write
+    ///   sites;
+    /// - a call result whose receiver or any argument carries
+    ///   provenance (`ys := identity(xs)`, `ys := idp(c)`): with no
+    ///   interprocedural summary the checker cannot rule out the
+    ///   result handing back argument storage — the same conservative
+    ///   stance `record_alias` takes for the #38 alias link. A call
+    ///   that provably returns a fresh copy (#194) is the exception:
+    ///   its result is new storage by construction.
+    ///
+    /// Anything else — a fresh copy, an arithmetic or comparison
+    /// result, a receive — yields a value copy or fresh storage: no
+    /// provenance.
     fn expr_package_var_provenance(&self, st: &FnState, e: &Expr) -> Option<String> {
         match crate::model::unwrap_parens(e) {
             Expr::Field { base, name, .. } => {
@@ -7286,19 +7343,79 @@ impl<'a> Checker<'a> {
                         if foreign::is_package_var(pkg, head) {
                             return Some(format!("{}.{}", pkg, head));
                         }
+                        // A non-variable member of a package (a
+                        // function or type name used as a value)
+                        // carries no storage.
+                        return None;
                     }
+                    // The base is a local binding (or an unresolved
+                    // name): the projection below handles it.
+                    return self.binding_package_var_provenance(st, pkg);
                 }
-                None
+                // The base is a composite expression (a literal, a
+                // call result, a nested projection): the projection
+                // carries the base's provenance.
+                self.expr_package_var_provenance(st, base)
             }
             Expr::Ident { name, .. } => self.binding_package_var_provenance(st, name),
             Expr::Slice { base, .. } => self.expr_package_var_provenance(st, base),
             Expr::Move { operand, .. } => self.expr_package_var_provenance(st, operand),
+            // Projections OUT of a provenance container (`s := h.xs`,
+            // `s := v[0]`, `t := c.transport`): a field or element
+            // read copies the field/element VALUE, and when that value
+            // is itself reference-typed storage (a slice, map or
+            // pointer field/element) the copy still points at the
+            // package variable's backing store — the projection
+            // carries the container's provenance. When the projected
+            // value is a plain scalar (a string element, a duration
+            // field) the recorded provenance is inert: no write can go
+            // through a scalar copy, so no legal program is rejected
+            // by the mark.
+            Expr::Index { base, .. } => self.expr_package_var_provenance(st, base),
+            Expr::SliceLit { items, .. } => items
+                .iter()
+                .find_map(|it| self.expr_package_var_provenance(st, it)),
+            Expr::StructLit { fields, .. } => fields
+                .iter()
+                .find_map(|f| self.expr_package_var_provenance(st, &f.value)),
+            Expr::MapLit { entries, .. } => entries
+                .iter()
+                .find_map(|(_, v)| self.expr_package_var_provenance(st, v)),
             Expr::Call { callee, args, .. } => {
+                // `append` keeps its dedicated arm: only its FIRST
+                // argument's storage flows into the result (spreading a
+                // provenance slice into a fresh destination copies the
+                // elements; the result shares the destination's
+                // backing, not the source's).
                 if let Expr::Ident { name, .. } = crate::model::unwrap_parens(callee) {
                     if name.as_str() == "append" {
                         if let Some(first) = args.first() {
                             return self.expr_package_var_provenance(st, &first.value);
                         }
+                        return None;
+                    }
+                }
+                // A call that provably returns a fresh copy (#194)
+                // cannot hand back argument storage.
+                if self.call_returns_fresh_copy(st, e) {
+                    return None;
+                }
+                // A method call's receiver is an implicit argument: a
+                // result handed back from a provenance receiver carries
+                // the receiver's provenance the same way.
+                if let Expr::Field { base, .. } = crate::model::unwrap_parens(callee) {
+                    if let Some(dotted) = self.expr_package_var_provenance(st, base) {
+                        return Some(dotted);
+                    }
+                    if let Expr::Ident { name, .. } = crate::model::unwrap_parens(base) {
+                        if let Some(dotted) = self.binding_package_var_provenance(st, name) {
+                            return Some(dotted);
+                        }
+                    }
+                }
+                for a in args {
+                    if let Some(dotted) = self.expr_package_var_provenance(st, &a.value) {
+                        return Some(dotted);
                     }
                 }
                 None

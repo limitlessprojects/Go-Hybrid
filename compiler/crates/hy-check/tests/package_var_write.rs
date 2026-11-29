@@ -296,6 +296,191 @@ fn append_on_bare_alias_stays_accepted() {
     );
 }
 
+// ---------------------------------------------------------------------------
+// Second alias follow-up (PR #4931 falsifier round 2): the alias family
+// is not closed at the binding level - the variable's storage can be
+// laundered through a composite literal, a container element store, or
+// a call result, and projected back out of a tainted container. All of
+// those value forms now carry provenance (directions A-C plus the
+// projection arms), so the write at the far end resolves to the
+// variable. Corpus twins: foreign-package-var-write-via-composite-
+// literal.hy / -via-map-element.hy / -via-call-result.hy.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn composite_literal_holding_package_var_is_e3014() {
+    // Falsifier gap 1, in the exact task shape that raced 10/10.
+    assert_e3014(
+        "fn worker(id string, done chan<- bool) {\n    v := [][]string{os.args}\n    v[0][0] = id\n    done <- true\n}\n\nfn main() {\n    done := make(chan bool, 2)\n    task worker(\"a\", done)\n    task worker(\"b\", done)\n    <-done\n    <-done\n}\n",
+        "package variable embedded in a composite literal (falsifier gap 1)",
+    );
+}
+
+#[test]
+fn composite_literal_struct_field_is_e3014() {
+    assert_e3014(
+        "struct holder {\n    xs []string\n}\n\nfn main() {\n    h := holder{xs: os.args}\n    h.xs[0] = \"x\"\n}\n",
+        "package variable in a struct literal field, written through the field",
+    );
+}
+
+#[test]
+fn composite_literal_holding_alias_is_e3014() {
+    assert_e3014(
+        "fn main() {\n    xs := os.args\n    v := [][]string{xs}\n    v[0][0] = \"x\"\n}\n",
+        "composite literal holding a direct alias binding (falsifier gap 4)",
+    );
+}
+
+#[test]
+fn map_element_store_is_e3014() {
+    assert_e3014(
+        "fn main() {\n    m := map[string][]string{}\n    m[\"k\"] = os.args\n    m[\"k\"][0] = \"x\"\n}\n",
+        "package variable stored into a map element, written through it (falsifier gap 2)",
+    );
+}
+
+#[test]
+fn slice_element_store_is_e3014() {
+    assert_e3014(
+        "fn main() {\n    v := [][]string{[]string{\"a\"}}\n    v[0] = os.args\n    v[0][0] = \"x\"\n}\n",
+        "package variable stored into a slice element, written through it",
+    );
+}
+
+#[test]
+fn struct_field_store_is_e3014() {
+    assert_e3014(
+        "struct holder {\n    xs []string\n}\n\nfn main() {\n    h := holder{xs: []string{\"a\"}}\n    h.xs = os.args\n    h.xs[0] = \"x\"\n}\n",
+        "package variable stored into a struct field, written through it",
+    );
+}
+
+#[test]
+fn call_result_is_e3014() {
+    assert_e3014(
+        "fn identity(xs []string) []string {\n    return xs\n}\n\nfn main() {\n    xs := os.args\n    ys := identity(xs)\n    ys[0] = \"x\"\n}\n",
+        "alias through a call result (falsifier gap 3)",
+    );
+}
+
+#[test]
+fn call_result_pointer_is_e3014() {
+    assert_e3014(
+        "fn idp(c *http.client) *http.client {\n    return c\n}\n\nfn main() {\n    c := http.default_client\n    ys := idp(c)\n    ys.timeout = time.second\n}\n",
+        "pointer alias through a call result, field store at the far end",
+    );
+}
+
+#[test]
+fn call_result_then_copy_is_e3014() {
+    // The falsifier's discriminating shape: the loss was in the link,
+    // not the walk - a plain copy of the call result keeps the ban.
+    assert_e3014(
+        "fn identity(xs []string) []string {\n    return xs\n}\n\nfn main() {\n    xs := os.args\n    ys := identity(xs)\n    zs := ys\n    zs[0] = \"x\"\n}\n",
+        "copy of a call result that handed back a package variable alias",
+    );
+}
+
+#[test]
+fn field_projection_of_tainted_container_is_e3014() {
+    assert_e3014(
+        "struct holder {\n    xs []string\n}\n\nfn main() {\n    h := holder{xs: os.args}\n    s := h.xs\n    s[0] = \"x\"\n}\n",
+        "field projected out of a tainted container, then written through",
+    );
+}
+
+#[test]
+fn index_projection_of_tainted_container_is_e3014() {
+    assert_e3014(
+        "fn main() {\n    v := [][]string{os.args}\n    s := v[0]\n    s[0] = \"x\"\n}\n",
+        "element projected out of a tainted container, then written through",
+    );
+}
+
+#[test]
+fn map_read_projection_is_e3014() {
+    assert_e3014(
+        "fn main() {\n    m := map[string][]string{}\n    m[\"k\"] = os.args\n    s := m[\"k\"]\n    s[0] = \"x\"\n}\n",
+        "element read out of a tainted map, then written through",
+    );
+}
+
+#[test]
+fn tainted_map_other_element_write_is_e3014() {
+    // Pins the documented granularity of direction B: provenance is
+    // recorded per root BINDING, not per element (the checker keeps no
+    // per-element provenance map), so a write through a different,
+    // clean element of a once-tainted map still resolves to the
+    // variable until the map binding itself is rebound clean.
+    assert_e3014(
+        "fn main() {\n    m := map[string][]string{}\n    m[\"k\"] = os.args\n    m[\"j\"] = []string{\"a\"}\n    m[\"j\"][0] = \"x\"\n}\n",
+        "whole-binding granularity: clean element of a once-tainted map",
+    );
+}
+
+#[test]
+fn clean_composite_literal_stays_accepted() {
+    assert_accept(
+        "fn main() {\n    v := [][]string{[]string{\"a\"}}\n    v[0][0] = \"x\"\n    _ = v\n}\n",
+        "composite literal of clean values",
+    );
+}
+
+#[test]
+fn clean_map_store_stays_accepted() {
+    assert_accept(
+        "fn main() {\n    m := map[string][]string{}\n    m[\"k\"] = []string{\"a\"}\n    m[\"k\"][0] = \"x\"\n    _ = m\n}\n",
+        "map holding only clean values",
+    );
+}
+
+#[test]
+fn map_store_alone_stays_accepted() {
+    // Direction B tracks the store; it does not ban it. Storing the
+    // variable into a container READS the value - only a later write
+    // THROUGH the container is HYB-E3014.
+    assert_accept(
+        "fn main() {\n    m := map[string][]string{}\n    m[\"k\"] = os.args\n    _ = m\n}\n",
+        "storing a package variable into a map element, never written through",
+    );
+}
+
+#[test]
+fn clean_call_result_stays_accepted() {
+    assert_accept(
+        "fn identity(xs []string) []string {\n    return xs\n}\n\nfn main() {\n    xs := []string{\"a\"}\n    ys := identity(xs)\n    ys[0] = \"x\"\n    _ = ys\n}\n",
+        "call result of a clean argument",
+    );
+}
+
+#[test]
+fn fresh_copy_call_result_stays_accepted() {
+    // A callee that provably returns a fresh copy (#194: every return
+    // builds `append([]T{}, ...)`) cannot hand back argument storage,
+    // so its result does NOT inherit the argument's provenance.
+    assert_accept(
+        "fn chunk_of(xs []string) []string {\n    return append([]string{}, xs...)\n}\n\nfn main() {\n    xs := os.args\n    ys := chunk_of(xs)\n    ys[0] = \"x\"\n    _ = ys\n}\n",
+        "provably-fresh call result of a package variable alias",
+    );
+}
+
+#[test]
+fn tainted_map_rebound_clean_stays_accepted() {
+    assert_accept(
+        "fn main() {\n    m := map[string][]string{}\n    m[\"k\"] = os.args\n    m = map[string][]string{}\n    m[\"k\"] = []string{\"a\"}\n    m[\"k\"][0] = \"x\"\n    _ = m\n}\n",
+        "rebinding the tainted container to a clean value clears the mark",
+    );
+}
+
+#[test]
+fn composite_write_inside_managed_is_accepted() {
+    assert_accept(
+        "fn main() {\n    v := [][]string{os.args}\n    managed(\"one-time CLI setup before any task spawns\", \"interop\", \"SETUP-1\") {\n        v[0][0] = \"x\"\n    }\n}\n",
+        "write through a composite literal inside the managed hatch",
+    );
+}
+
 #[test]
 fn shadowed_alias_in_inner_block_stays_accepted_inside() {
     // The inner `xs` is a fresh binding over a plain local: its element
