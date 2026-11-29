@@ -2,6 +2,7 @@
 import contextlib
 import importlib.util
 import io
+import os
 from pathlib import Path
 import subprocess
 import unittest
@@ -72,6 +73,22 @@ MISSING_MEMBER_DWARF_OUTPUT = """
 
 
 class ExtractOffsetsTests(unittest.TestCase):
+    def test_readelf_uses_c_locale_without_changing_caller_environment(self):
+        proc = subprocess.CompletedProcess(
+            ["readelf", "--debug-dump=info", "test_binary"],
+            returncode=0,
+            stdout=VALID_DWARF_OUTPUT,
+            stderr="",
+        )
+        with patch.dict(os.environ, {"LC_ALL": "fr_FR.UTF-8", "LANGUAGE": "fr"}):
+            with patch.object(extractor.subprocess, "run", return_value=proc) as run:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    extractor.main("test_binary")
+            child_env = run.call_args.kwargs.get("env", {})
+            self.assertEqual(child_env.get("LC_ALL"), "C")
+            self.assertEqual(child_env.get("LANGUAGE"), "fr")
+            self.assertEqual(os.environ["LC_ALL"], "fr_FR.UTF-8")
+
     def test_readelf_non_zero_fails(self):
         proc = subprocess.CompletedProcess(
             ["readelf", "--debug-dump=info", "bad_binary"],

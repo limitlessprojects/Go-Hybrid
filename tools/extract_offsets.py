@@ -13,14 +13,17 @@ whatever binary it is handed. Both arches pin 16; the toolchain's own
 arm64 stacksplit (cmd/internal/obj/arm64/obj7.go) independently emits
 2*PtrSize for the same field.
 """
+import os
 import re
 import subprocess
 import sys
 
 
 def main(binpath):
+    # The DIE header parser below matches readelf's English "Abbrev Number".
     proc = subprocess.run(["readelf", "--debug-dump=info", binpath],
-                          capture_output=True, text=True, timeout=600)
+                          capture_output=True, text=True, timeout=600,
+                          env={**os.environ, "LC_ALL": "C"})
     if proc.returncode != 0:
         err = proc.stderr.strip()
         msg = f"readelf failed with exit code {proc.returncode}"
