@@ -131,6 +131,50 @@ class WorkflowStructureTests(unittest.TestCase):
         })
         self.assertEqual(list(MOD.scan(str(root))), [])
 
+    def test_events_may_align_with_the_on_key(self):
+        for key in ("on", "'on'", '"on"'):
+            with self.subTest(key=key):
+                root = self._tree({
+                    ".github/workflows/ci.yml": (
+                        f"name: CI\n{key}: # triggers\n"
+                        "- push\n\n  # Include PR builds too\n"
+                        "- 'pull_request' # review builds\n"
+                        '- "workflow_dispatch"\n'
+                        "jobs:\n  build:\n    runs-on: ubuntu-latest\n"
+                        "    steps:\n      - run: echo ok\n"
+                    ),
+                })
+                self.assertEqual(list(MOD.scan(str(root))), [])
+
+    def test_event_like_lines_outside_the_event_list_are_reported(self):
+        for prefix in (
+            "",
+            "on: push\n",
+            "on:\n  push:\n",
+            "on:\n- push\njobs:\n",
+            "on:\n- push\n---\n",
+            "on:\n- push\n...\n",
+        ):
+            with self.subTest(prefix=prefix):
+                root = self._tree({".github/workflows/ci.yml": prefix + "- pull_request\n"})
+                hits = list(MOD.scan(str(root)))
+                self.assertEqual(
+                    [(line_no, line, kind) for _, line_no, line, kind in hits],
+                    [(prefix.count("\n") + 1, "- pull_request", "workflow")],
+                )
+
+    def test_misplaced_shell_line_in_event_list_is_reported(self):
+        for command in ("echo misplaced", "- echo misplaced"):
+            with self.subTest(command=command):
+                root = self._tree({
+                    ".github/workflows/ci.yml": f"on:\n- push\n{command}\n",
+                })
+                hits = list(MOD.scan(str(root)))
+                self.assertEqual(
+                    [(line_no, line, kind) for _, line_no, line, kind in hits],
+                    [(3, command, "workflow")],
+                )
+
     def test_document_marker_is_allowed(self):
         root = self._tree({".github/workflows/ci.yml": "---\nname: ci\non: push\n"})
         self.assertEqual(list(MOD.scan(str(root))), [])
