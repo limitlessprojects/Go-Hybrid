@@ -1,0 +1,160 @@
+{
+ "fixture": "laminar16",
+ "candidates": 16,
+ "classes": 16,
+ "tests": 15,
+ "pack": {
+  "status": "optimal",
+  "size": 15,
+  "tests": [
+   0,
+   1,
+   2,
+   3,
+   4,
+   5,
+   6,
+   7,
+   8,
+   9,
+   10,
+   11,
+   12,
+   13,
+   14
+  ]
+ },
+ "costs": {
+  "0": {
+   "serial": 4,
+   "pack": 15,
+   "policy": 4,
+   "policy_status": "optimal"
+  },
+  "1": {
+   "serial": 8,
+   "pack": 16,
+   "policy": 8,
+   "policy_status": "optimal"
+  },
+  "2": {
+   "serial": 12,
+   "pack": 17,
+   "policy": 10,
+   "policy_status": "optimal"
+  },
+  "4": {
+   "serial": 20,
+   "pack": 19,
+   "policy": 14,
+   "policy_status": "optimal"
+  },
+  "8": {
+   "serial": 36,
+   "pack": 23,
+   "policy": 22,
+   "policy_status": "optimal"
+  },
+  "16": {
+   "serial": 68,
+   "pack": 31,
+   "policy": 38,
+   "policy_status": "optimal"
+  }
+ },
+ "artifact_tree": {
+  "batch": [
+   0,
+   1,
+   8
+  ],
+  "branches": {
+   "000": {
+    "batch": [
+     12,
+     13,
+     14
+    ],
+    "branches": {
+     "000": {
+      "leaf": 15
+     },
+     "001": {
+      "leaf": 14
+     },
+     "100": {
+      "leaf": 13
+     },
+     "110": {
+      "leaf": 12
+     }
+    }
+   },
+   "001": {
+    "batch": [
+     9,
+     10,
+     11
+    ],
+    "branches": {
+     "000": {
+      "leaf": 11
+     },
+     "001": {
+      "leaf": 10
+     },
+     "100": {
+      "leaf": 9
+     },
+     "110": {
+      "leaf": 8
+     }
+    }
+   },
+   "100": {
+    "batch": [
+     5,
+     6,
+     7
+    ],
+    "branches": {
+     "000": {
+      "leaf": 7
+     },
+     "001": {
+      "leaf": 6
+     },
+     "100": {
+      "leaf": 5
+     },
+     "110": {
+      "leaf": 4
+     }
+    }
+   },
+   "110": {
+    "batch": [
+     2,
+     3,
+     4
+    ],
+    "branches": {
+     "000": {
+      "leaf": 3
+     },
+     "001": {
+      "leaf": 2
+     },
+     "100": {
+      "leaf": 1
+     },
+     "110": {
+      "leaf": 0
+     }
+    }
+   }
+  }
+ },
+ "artifact_status": "optimal",
+ "replay_ok": true
+}

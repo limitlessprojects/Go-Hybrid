@@ -1,0 +1,56 @@
+{
+ "name": "tags6",
+ "source": "PR #4877 RESULTS.md: tag-a..tag-d accept exactly one distinct one-byte tag; tag-base accepts none; tag-base-extra-state is language-equivalent to tag-base.",
+ "candidates": [
+  "tag-a",
+  "tag-b",
+  "tag-c",
+  "tag-d",
+  "tag-base",
+  "tag-base-extra-state"
+ ],
+ "tests": [
+  "tagA",
+  "tagB",
+  "tagC",
+  "tagD"
+ ],
+ "answers": [
+  [
+   1,
+   0,
+   0,
+   0
+  ],
+  [
+   0,
+   1,
+   0,
+   0
+  ],
+  [
+   0,
+   0,
+   1,
+   0
+  ],
+  [
+   0,
+   0,
+   0,
+   1
+  ],
+  [
+   0,
+   0,
+   0,
+   0
+  ],
+  [
+   0,
+   0,
+   0,
+   0
+  ]
+ ]
+}
