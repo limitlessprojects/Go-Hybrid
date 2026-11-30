@@ -608,3 +608,147 @@ fn callee_returning_fresh_spread_copy_stays_accepted() {
         "callee returning a spread-built fresh copy of the package variable",
     );
 }
+
+// ---- Fourth follow-up (falsifier round 4): the return scan's own ----
+// dispatch artifacts. The round-3 scan that judges a callee's return
+// expressions only dispatched on `Expr::Ident` callees and bailed on
+// any callee whose result count was not exactly one, so two shapes
+// still checked OK while the emitted Go raced 10/10 (the falsifier's
+// measurements): a METHOD whose body returns the variable (forms
+// F10/M1/M2), and a MULTI-RESULT callee returning it in one position
+// (form M4). The scan now resolves methods through `method_decls`
+// (keyed by (receiver base type, name) - the falsifier's note placed
+// methods in `fns` under the bare name; `lib.rs` routes them away
+// from `fns` precisely so they cannot impersonate top-level
+// functions), and a multi-value define/rebind judges each result
+// position against the callee's return expressions at that position,
+// so a clean sibling result stays clean. Corpus twins:
+// foreign-package-var-write-via-method-return.hy /
+// foreign-package-var-write-via-multi-result.hy.
+
+#[test]
+fn method_returning_package_var_is_e3014() {
+    // Form F10/M1, in the exact task shape that raced 10/10: the
+    // method's body is scanned just like a plain function's.
+    assert_e3014(
+        "struct cfg {\n    xs []string\n}\n\nfn (c cfg) get() []string {\n    return os.args\n}\n\nfn worker(id string, done chan<- bool) {\n    ys := cfg{}.get()\n    ys[0] = id\n    done <- true\n}\n",
+        "method returning the package variable directly (falsifier form F10)",
+    );
+}
+
+#[test]
+fn method_ptr_receiver_returning_package_var_is_e3014() {
+    // Form M2: a pointer receiver resolves through the same table.
+    assert_e3014(
+        "struct cfg {\n    xs []string\n}\n\nfn (c *cfg) get() []string {\n    return os.args\n}\n\nfn worker(id string, done chan<- bool) {\n    cl := cfg{}\n    ys := cl.get()\n    ys[0] = id\n    done <- true\n}\n",
+        "pointer-receiver method returning the package variable (falsifier form M2)",
+    );
+}
+
+#[test]
+fn method_returning_append_nonspread_is_e3014() {
+    // The method spelling of form G1: the return scan's append
+    // distinction (non-spread hands back the source) applies inside
+    // method bodies too.
+    assert_e3014(
+        "struct cfg {\n    xs []string\n}\n\nfn (c cfg) get() [][]string {\n    return append([][]string{}, os.args)\n}\n\nfn worker(id string, done chan<- bool) {\n    ys := cfg{}.get()\n    ys[0][0] = id\n    done <- true\n}\n",
+        "method returning a non-spread append of the package variable",
+    );
+}
+
+#[test]
+fn method_returning_clean_value_stays_accepted() {
+    // The F10 clean twin (falsifier-measured race-clean 0/10): the
+    // method returns fresh storage, so the write is the caller's own.
+    assert_accept(
+        "struct cfg {\n    xs []string\n}\n\nfn (c cfg) get() []string {\n    return []string{\"x\"}\n}\n\nfn worker(id string, done chan<- bool) {\n    ys := cfg{}.get()\n    ys[0] = id\n    done <- true\n}\n",
+        "method returning a clean value (falsifier form F10 twin)",
+    );
+}
+
+#[test]
+fn two_result_callee_first_position_is_e3014() {
+    // Form M4, the falsifier's exact shape: one extra result made
+    // the old scan skip the callee entirely.
+    assert_e3014(
+        "fn get() ([]string, bool) {\n    return os.args, true\n}\n\nfn worker(id string, done chan<- bool) {\n    ys, ok := get()\n    if ok {\n        ys[0] = id\n    }\n    done <- true\n}\n",
+        "two-result callee returning the package variable at position 0 (falsifier form M4)",
+    );
+}
+
+#[test]
+fn two_result_callee_second_position_is_e3014() {
+    // The taint can sit in ANY position: scanning only the first
+    // result (the falsifier's suggested patch) would miss this one.
+    assert_e3014(
+        "fn get() (bool, []string) {\n    return true, os.args\n}\n\nfn worker(id string, done chan<- bool) {\n    ok, ys := get()\n    if ok {\n        ys[0] = id\n    }\n    done <- true\n}\n",
+        "two-result callee returning the package variable at position 1",
+    );
+}
+
+#[test]
+fn three_result_callee_third_position_is_e3014() {
+    assert_e3014(
+        "fn get() (bool, int, []string) {\n    return true, 1, os.args\n}\n\nfn worker(id string, done chan<- bool) {\n    ok, n, ys := get()\n    if ok {\n        ys[0] = id\n    }\n    _ = n\n    done <- true\n}\n",
+        "three-result callee returning the package variable at position 2",
+    );
+}
+
+#[test]
+fn multi_result_write_through_tainted_position_is_e3014() {
+    assert_e3014(
+        "fn get() ([]string, []string) {\n    return os.args, []string{\"x\"}\n}\n\nfn worker(id string, done chan<- bool) {\n    a, b := get()\n    a[0] = id\n    _ = b\n    done <- true\n}\n",
+        "write through the tainted position of a mixed multi-result callee",
+    );
+}
+
+#[test]
+fn multi_result_write_through_clean_position_stays_accepted() {
+    // Pins the per-position precision of the fix: position 1 of the
+    // same callee returns fresh storage, so a write through THAT
+    // binding is legal even though its sibling carries the variable.
+    // A taint-every-result variant would reject this program.
+    assert_accept(
+        "fn get() ([]string, []string) {\n    return os.args, []string{\"x\"}\n}\n\nfn worker(id string, done chan<- bool) {\n    a, b := get()\n    b[0] = id\n    _ = a\n    done <- true\n}\n",
+        "write through the clean position of a mixed multi-result callee",
+    );
+}
+
+#[test]
+fn two_result_callee_clean_stays_accepted() {
+    // The M4 clean twin (falsifier-measured race-clean 0/10).
+    assert_accept(
+        "fn get() ([]string, bool) {\n    return []string{\"x\"}, true\n}\n\nfn worker(id string, done chan<- bool) {\n    ys, ok := get()\n    if ok {\n        ys[0] = id\n    }\n    done <- true\n}\n",
+        "two-result callee returning only clean values (falsifier form M4 twin)",
+    );
+}
+
+#[test]
+fn multi_result_assign_form_is_e3014() {
+    // The assign spelling of M4: a multi-value REBIND is judged at
+    // each target's own position too (the rebind branch previously
+    // recorded no provenance at all, so the target kept whatever
+    // mark it already had).
+    assert_e3014(
+        "fn get() ([]string, bool) {\n    return os.args, true\n}\n\nfn worker(id string, done chan<- bool) {\n    ys := []string{\"a\"}\n    ok := false\n    ys, ok = get()\n    if ok {\n        ys[0] = id\n    }\n    done <- true\n}\n",
+        "multi-result callee bound by assignment, not define",
+    );
+}
+
+#[test]
+fn method_multi_result_is_e3014() {
+    // Both dispatch fixes compose: a method callee with the variable
+    // at one result position of several.
+    assert_e3014(
+        "struct cfg {\n    xs []string\n}\n\nfn (c cfg) get() ([]string, bool) {\n    return os.args, true\n}\n\nfn worker(id string, done chan<- bool) {\n    ys, ok := cfg{}.get()\n    if ok {\n        ys[0] = id\n    }\n    done <- true\n}\n",
+        "method callee returning the package variable at one of two positions",
+    );
+}
+
+#[test]
+fn method_multi_result_clean_stays_accepted() {
+    assert_accept(
+        "struct cfg {\n    xs []string\n}\n\nfn (c cfg) get() ([]string, bool) {\n    return []string{\"x\"}, true\n}\n\nfn worker(id string, done chan<- bool) {\n    ys, ok := cfg{}.get()\n    if ok {\n        ys[0] = id\n    }\n    done <- true\n}\n",
+        "method callee returning only clean values at two positions",
+    );
+}

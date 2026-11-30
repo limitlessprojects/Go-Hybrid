@@ -1699,7 +1699,7 @@ impl<'a> Checker<'a> {
                 .collect();
             let pre_st = st.clone();
             let mut overwritten = Vec::new();
-            for info in resolved {
+            for (pos, info) in resolved.into_iter().enumerate() {
                 overwritten.push(info.name.clone());
                 let is_view = matches!(info.shape, TypeShape::BorrowHandle(_));
                 let carries = self.shape_may_share(&info.shape);
@@ -1732,7 +1732,7 @@ impl<'a> Checker<'a> {
                         st.share_edge(&info.name, &peer);
                     }
                 }
-                self.record_storage_from_snapshot(st, &pre_st, &info.name, &l.values[0], &overwritten, true, true);
+                self.record_storage_from_snapshot_at(st, &pre_st, &info.name, &l.values[0], &overwritten, true, true, Some(pos));
                 if let Some(origin) = info.shadowed_origin {
                     if let Some(b) = st.env_lookup_mut(&info.name) {
                         if b.non_owned_origin.is_none() {
@@ -2469,6 +2469,28 @@ impl<'a> Checker<'a> {
         local: bool,
         multi: bool,
     ) {
+        self.record_storage_from_snapshot_at(st, pre_st, name, value, overwritten, local, multi, None)
+    }
+
+    /// `record_storage_from_snapshot` for one binding of a multi-value
+    /// define (`a, b := f()`): `pos` is the binding's result position,
+    /// and the provenance judgment adds the per-position return scan
+    /// (`call_result_package_var_at`) to the whole-expression one, so
+    /// a binding whose own position hands back a package variable is
+    /// marked while a clean sibling position stays clean (#4930
+    /// fourth follow-up, form M4).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn record_storage_from_snapshot_at(
+        &self,
+        st: &mut FnState,
+        pre_st: &FnState,
+        name: &str,
+        value: &Expr,
+        overwritten: &[String],
+        local: bool,
+        multi: bool,
+        pos: Option<usize>,
+    ) {
         // #4930 alias follow-up: package-variable provenance follows the
         // binding's CURRENT value. A define/rebind whose value resolves
         // to a curated package variable (directly, through another
@@ -2478,7 +2500,10 @@ impl<'a> Checker<'a> {
         // again. Recorded before the fresh-copy early return below: a
         // fresh copy is precisely one of the clearing values.
         if name != "_" {
-            match self.expr_package_var_provenance(pre_st, value) {
+            match self
+                .expr_package_var_provenance(pre_st, value)
+                .or_else(|| pos.and_then(|p| self.call_result_package_var_at(pre_st, value, p)))
+            {
                 Some(dotted) => {
                     st.pkg_var_origins.insert(name.to_string(), dotted);
                 }
@@ -7007,6 +7032,7 @@ impl<'a> Checker<'a> {
             }
             self.record_parallel_assign_fanout(st, &pre_st, targets, values, &is_const_write);
         } else if values.len() == 1 && targets.len() > 1 {
+            let pre_st = st.clone();
             let moved_non_owned = self.moved_non_owned_origin_in_expr(st, &values[0]);
             let shapes = self.multi_value_shapes(st, &values[0], targets.len());
             let tys = self.multi_value_tys(st, &values[0], targets.len());
@@ -7130,6 +7156,27 @@ impl<'a> Checker<'a> {
                         }
                     }
                     self.record_multi_value_share_and_alias(st, name, &shape, &values[0]);
+                    // #4930 fourth follow-up: package-variable
+                    // provenance follows the binding's latest value on
+                    // a multi-value rebind too (this branch previously
+                    // never recorded it, so the assign spelling of the
+                    // multi-result route — `ys, ok = get()` — kept
+                    // whatever mark the binding already had). Judged
+                    // against the pre-assignment state at the target's
+                    // own result position, like the define path.
+                    if name != "_" {
+                        match self
+                            .expr_package_var_provenance(&pre_st, &values[0])
+                            .or_else(|| self.call_result_package_var_at(&pre_st, &values[0], i))
+                        {
+                            Some(dotted) => {
+                                st.pkg_var_origins.insert(name.clone(), dotted);
+                            }
+                            None => {
+                                st.pkg_var_origins.remove(name);
+                            }
+                        }
+                    }
                     if may_share {
                         for r in &ref_roots {
                             if r != name && self.binding_may_share(st, r) {
@@ -7343,6 +7390,20 @@ impl<'a> Checker<'a> {
     ///   returns (`callee_return_package_var`); returns laundered
     ///   through the callee's own locals stay outside it.
     ///
+    /// Fourth follow-up (PR #4931 falsifier round 4): two dispatch
+    /// artifacts of the third round's scan are closed —
+    /// - a METHOD callee (`fn (c cfg) get() []string { return
+    ///   os.args }`): the scan only dispatched on `Expr::Ident`
+    ///   callees, so a method body was never scanned; the dispatch
+    ///   now resolves methods through `method_decls` as well
+    ///   (`method_return_package_var`);
+    /// - a MULTI-RESULT callee (`fn get() ([]string, bool) { return
+    ///   os.args, true }`): the scan bailed unless the callee had
+    ///   exactly one result. A multi-value define/rebind now judges
+    ///   each result position against the callee's return expressions
+    ///   at that same position (`call_result_package_var_at`), so a
+    ///   clean sibling result stays clean.
+    ///
     /// Anything else — a fresh copy, an arithmetic or comparison
     /// result, a receive — yields a value copy or fresh storage: no
     /// provenance.
@@ -7470,6 +7531,21 @@ impl<'a> Checker<'a> {
                 // bindings stay outside it.
                 if let Expr::Ident { name, .. } = crate::model::unwrap_parens(callee) {
                     if let Some(dotted) = self.callee_return_package_var(st, name) {
+                        return Some(dotted);
+                    }
+                }
+                // Fourth falsifier round (forms F10/M1/M2): the same
+                // scan for a METHOD callee. A method call's callee is
+                // an `Expr::Field`, so the Ident dispatch above never
+                // fired for it and the method's body went unscanned —
+                // `fn (c cfg) get() []string { return os.args }` handed
+                // the variable to the caller with no diagnostic. The
+                // declaration is resolved through `method_decls` (the
+                // table keyed by (receiver base type, name) that
+                // `lib.rs` fills for receiver'd functions) and scanned
+                // by the same binding-free return scan.
+                if let Expr::Field { base, name, .. } = crate::model::unwrap_parens(callee) {
+                    if let Some(dotted) = self.method_return_package_var(st, base, name) {
                         return Some(dotted);
                     }
                 }
@@ -7635,6 +7711,168 @@ impl<'a> Checker<'a> {
                     }
                 }
                 None
+            }
+            _ => None,
+        }
+    }
+
+    /// Resolve a method callee at a call site to its declaration
+    /// (#4930 fourth follow-up): the receiver's base named type comes
+    /// from the call-site base expression — the same resolution
+    /// `call_receiver_is_pointer` uses (`ty_of_expr` first, the
+    /// struct/pointer shape as fallback, so a composite-literal
+    /// receiver like `cfg{}` resolves directly) — and the declaration
+    /// is the `method_decls` entry keyed by (base type, method name),
+    /// the table `lib.rs` fills for receiver'd functions (top-level
+    /// functions live in `fns` instead; the two never mix). A call on
+    /// a package name (`os.args` style bases, `pkg.Fn()`) is not a
+    /// method call. When the receiver's type does not resolve, the
+    /// scan fails open and the route stays unjudged — the same
+    /// posture the Ident scan takes for a shadowed callee name.
+    fn method_decl_for_call(&self, st: &FnState, base: &Expr, name: &str) -> Option<&FnDecl> {
+        if let Expr::Ident { name: pkg, .. } = crate::model::unwrap_parens(base) {
+            if self.lookup_binding(st, pkg).is_none() && self.known_package(pkg) {
+                return None;
+            }
+        }
+        let head = Self::base_named_type_str(name);
+        let recv_base = self
+            .ty_of_expr(st, base)
+            .map(|t| self.resolve_type_alias(&t))
+            .and_then(|t| Self::base_named_type(&t))
+            .or_else(|| match self.shape_of_expr(st, base) {
+                TypeShape::Struct(Some(s)) => Some(Self::base_named_type_str(&s).to_string()),
+                TypeShape::Pointer(inner) => match *inner {
+                    TypeShape::Struct(Some(s)) => Some(Self::base_named_type_str(&s).to_string()),
+                    _ => None,
+                },
+                _ => None,
+            })?;
+        self.method_decls.get(&(recv_base, head.to_string())).copied()
+    }
+
+    /// The return scan over one declaration at ONE result position
+    /// (#4930 fourth follow-up): the guards mirror
+    /// `callee_return_package_var` (no type parameters; a named
+    /// result anywhere takes the declaration out of the scan — a
+    /// bare `return` under named results has no per-position values
+    /// to judge), and each `return` statement contributes the
+    /// expression at `pos` when it returns a full result list.
+    fn decl_return_package_var_at(&self, fdecl: &FnDecl, pos: usize) -> Option<String> {
+        if !fdecl.type_params.is_empty()
+            || pos >= fdecl.results.len()
+            || fdecl.results.iter().any(|r| r.name.is_some())
+        {
+            return None;
+        }
+        let body = fdecl.body.as_ref()?;
+        self.block_return_package_var_at(body, pos, fdecl.results.len())
+    }
+
+    fn block_return_package_var_at(&self, block: &Block, pos: usize, nresults: usize) -> Option<String> {
+        for stmt in &block.stmts {
+            if let Some(dotted) = self.stmt_return_package_var_at(stmt, pos, nresults) {
+                return Some(dotted);
+            }
+        }
+        None
+    }
+
+    fn stmt_return_package_var_at(&self, stmt: &Stmt, pos: usize, nresults: usize) -> Option<String> {
+        match stmt {
+            Stmt::Return { values, .. } => {
+                if values.len() == nresults {
+                    return self.return_expr_package_var(&values[pos]);
+                }
+                None
+            }
+            Stmt::If {
+                init,
+                then,
+                otherwise,
+                ..
+            } => {
+                if let Some(i) = init {
+                    if let Some(dotted) = self.stmt_return_package_var_at(i, pos, nresults) {
+                        return Some(dotted);
+                    }
+                }
+                if let Some(dotted) = self.block_return_package_var_at(then, pos, nresults) {
+                    return Some(dotted);
+                }
+                if let Some(o) = otherwise {
+                    return self.stmt_return_package_var_at(o, pos, nresults);
+                }
+                None
+            }
+            Stmt::For { body, .. } => self.block_return_package_var_at(body, pos, nresults),
+            Stmt::Managed { body, .. } => self.block_return_package_var_at(body, pos, nresults),
+            Stmt::Block { block, .. } => self.block_return_package_var_at(block, pos, nresults),
+            Stmt::Match { arms, .. } => {
+                for arm in arms {
+                    if let Some(dotted) = self.block_return_package_var_at(&arm.body, pos, nresults) {
+                        return Some(dotted);
+                    }
+                }
+                None
+            }
+            Stmt::Select { arms, .. } => {
+                for arm in arms {
+                    if let Some(dotted) = self.block_return_package_var_at(&arm.body, pos, nresults) {
+                        return Some(dotted);
+                    }
+                }
+                None
+            }
+            _ => None,
+        }
+    }
+
+    /// The single-result method twin of `callee_return_package_var`
+    /// (#4930 fourth follow-up, forms F10/M1/M2): a method whose
+    /// return expressions reference a package variable directly hands
+    /// the variable's storage to the caller, exactly as a plain
+    /// function does — the third round's scan simply never dispatched
+    /// to method bodies.
+    fn method_return_package_var(&self, st: &FnState, base: &Expr, name: &str) -> Option<String> {
+        let fdecl = self.method_decl_for_call(st, base, name)?;
+        if fdecl.results.len() != 1 {
+            return None;
+        }
+        self.decl_return_package_var_at(fdecl, 0)
+    }
+
+    /// The dotted package variable a call result at position `pos`
+    /// may alias through the callee's OWN return expressions (#4930
+    /// fourth follow-up, form M4): `fn get() ([]string, bool) {
+    /// return os.args, true }` hands the variable back at position 0
+    /// and nothing at position 1, so a multi-value define judges each
+    /// binding against its own position instead of the third round's
+    /// whole-call bail on `results.len() != 1`. Argument flow is NOT
+    /// judged here — it cannot be attributed to a position, and the
+    /// whole-expression provenance (`expr_package_var_provenance`)
+    /// already confers it on every result binding. Plain functions
+    /// and methods are both resolved; a shadowed callee name is a
+    /// local value, not the file-level function.
+    fn call_result_package_var_at(&self, st: &FnState, value: &Expr, pos: usize) -> Option<String> {
+        let e = match crate::model::unwrap_parens(value) {
+            Expr::Try { operand, .. } => crate::model::unwrap_parens(operand),
+            other => other,
+        };
+        let Expr::Call { callee, .. } = e else {
+            return None;
+        };
+        match crate::model::unwrap_parens(callee) {
+            Expr::Ident { name, .. } => {
+                if self.lookup_binding(st, name).is_some() {
+                    return None;
+                }
+                let fdecl = self.fns.get(name)?;
+                self.decl_return_package_var_at(fdecl, pos)
+            }
+            Expr::Field { base, name, .. } => {
+                let fdecl = self.method_decl_for_call(st, base, name)?;
+                self.decl_return_package_var_at(fdecl, pos)
             }
             _ => None,
         }
@@ -8342,11 +8580,11 @@ impl<'a> Checker<'a> {
                     (name.clone(), shape, ty, immutable || shadowed_const)
                 })
                 .collect();
-            for (name, shape, ty, is_imm) in resolved {
+            for (pos, (name, shape, ty, is_imm)) in resolved.into_iter().enumerate() {
                 overwritten.push(name.clone());
                 self.define_binding(st, &name, shape.clone(), ty, is_imm, false, is_let);
                 if move_operand_ident(&l.values[0]).is_none() {
-                    self.record_storage_from_snapshot(st, &pre_st, &name, &l.values[0], &overwritten, true, true);
+                    self.record_storage_from_snapshot_at(st, &pre_st, &name, &l.values[0], &overwritten, true, true, Some(pos));
                 }
             }
             self.link_multi_value_return_aliases(st, &l.values[0], &l.names);
