@@ -4,7 +4,7 @@
 Deliberately shares no code with verifier.py's objdump parse. It
 reads the binary's .text section straight from the ELF section
 headers, takes function ranges from `go tool nm`, and scans the raw
-bytes for 0xE8 (CALL rel32) opcodes. For every function the verifier
+bytes for 0xE8/0xE9 (CALL/JMP rel32) opcodes. For every function the verifier
 reached while certifying the corpus entries, every direct edge the
 verifier recorded must appear among the raw scan's candidate targets
 (superset property). A miss means the objdump parse dropped a real
@@ -33,7 +33,7 @@ def text_section(path):
         data = fh.read()
     if data[:4] != b"\x7fELF" or data[4] != 2 or data[5] != 1:
         raise SystemExit("not a 64-bit little-endian ELF")
-    shoff = struct.unpack_from("<Q", data, 0x20)[0]
+    shoff = struct.unpack_from("<Q", data, 0x28)[0]
     shentsize = struct.unpack_from("<H", data, 0x3A)[0]
     shnum = struct.unpack_from("<H", data, 0x3C)[0]
     shstrndx = struct.unpack_from("<H", data, 0x3E)[0]
@@ -66,10 +66,16 @@ def nm_ranges(go, binary):
             except ValueError:
                 pass
     syms.sort()
-    ranges = {}
-    for i, (addr, name) in enumerate(syms):
-        end = syms[i + 1][0] if i + 1 < len(syms) else None
-        ranges[name] = (addr, end)
+    # Several symbols can share one address (a function plus the
+    # runtime.text section symbol at 0x401000, for instance). Every
+    # symbol at an address gets the range up to the next DISTINCT
+    # address; a naive addr->next-addr map would hand one of them an
+    # empty range and silently scan nothing.
+    distinct = sorted({a for a, _ in syms})
+    next_distinct = {a: (distinct[i + 1] if i + 1 < len(distinct)
+                         else None)
+                     for i, a in enumerate(distinct)}
+    ranges = {name: (addr, next_distinct[addr]) for addr, name in syms}
     return ranges, {a: n for a, n in syms}
 
 
@@ -82,12 +88,12 @@ def scan_function(text_addr, text, start, end):
     ff_candidates = 0
     for i in range(len(body) - 4):
         b = body[i]
-        if b == 0xE8:
+        if b in (0xE8, 0xE9):  # CALL rel32 / JMP rel32
             rel = struct.unpack_from("<i", body, i + 1)[0]
             direct_targets.add(start + i + 5 + rel)
         elif b == 0xFF and i + 1 < len(body):
             modrm = body[i + 1]
-            if (modrm >> 3) & 7 == 2:  # /2 = CALL r/m
+            if (modrm >> 3) & 7 in (2, 4):  # /2 CALL r/m, /4 JMP r/m
                 ff_candidates += 1
     return direct_targets, ff_candidates
 
@@ -106,9 +112,13 @@ def main():
         graph = json.load(fh)
 
     reached = set()
+    noteworthy = set()
     for v in verdicts:
         reached.update(v.get("reached", []))
         reached.add(v["entry"])
+        noteworthy.add(v["entry"])
+        if v["verdict"] == "CERTIFIED":
+            noteworthy.update(v.get("reached", []))
     text_addr, text = text_section(binary)
     ranges, addr_to_name = nm_ranges(args.go, binary)
 
@@ -132,10 +142,11 @@ def main():
         if objdump_indirect > 0 and ff == 0:
             violations.append(
                 f"{fn}: verifier reports {objdump_indirect} indirect "
-                f"edge(s) but raw scan finds no FF /2 candidate")
-        notes.append(f"{fn}: raw E8 targets={len(candidates)}, "
-                     f"FF/2 candidates={ff}, verifier indirect="
-                     f"{objdump_indirect}")
+                f"edge(s) but raw scan finds no FF candidate")
+        if fn in noteworthy:
+            notes.append(f"{fn}: raw E8/E9 targets={len(candidates)}, "
+                         f"FF candidates={ff}, verifier indirect="
+                         f"{objdump_indirect}")
     for n in notes:
         print(n)
     if violations:

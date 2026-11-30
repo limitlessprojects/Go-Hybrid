@@ -39,12 +39,14 @@ TRUSTED_STACK = {
 # Leaf family: trusted only while the recovered graph proves each is
 # closed inside this set (edges, if any, stay in the set), has no
 # indirect edges and no unknown jumps. Checked mechanically below.
+# Deliberately absent: runtime.memclrHasPointers, runtime.typedmemmove
+# and runtime.typedmemclr. The recovered graph shows all three calling
+# runtime.bulkBarrierPreWrite (the GC write barrier), so they are not
+# leaves and this rule set does not exempt them; a kernel that reaches
+# one is rejected, and RESULTS.md reports this as a finding.
 TRUSTED_LEAF = {
     "runtime.memmove",
     "runtime.memclrNoHeapPointers",
-    "runtime.memclrHasPointers",
-    "runtime.typedmemmove",
-    "runtime.typedmemclr",
     "runtime.duffzero",
     "runtime.duffcopy",
 }
@@ -92,7 +94,7 @@ def parse_nm(go, binary):
     return addrs
 
 
-def parse_objdump(go, binary, addr_to_func):
+def parse_objdump(go, binary, addrs):
     """Recover per-function edges from `go tool objdump`.
 
     Returns {name: {"direct": set(names), "indirect": [texts],
@@ -111,7 +113,11 @@ def parse_objdump(go, binary, addr_to_func):
       entry; otherwise an unknown jump
     - JMP <register/memory>     -> indirect/unresolved edge
     """
-    graph = {}
+    # Pass 1: collect raw instructions per function. Edges are only
+    # resolved in pass 2, once every function's full address range is
+    # known - a forward jump target cannot be classified against a
+    # half-read function body.
+    raw_fns = {}
     proc = subprocess.Popen([go, "tool", "objdump", binary],
                             stdout=subprocess.PIPE, text=True)
     cur = None
@@ -120,9 +126,7 @@ def parse_objdump(go, binary, addr_to_func):
         hdr = TEXT_HDR_RE.match(line)
         if hdr:
             cur = hdr.group(1)
-            graph[cur] = {"direct": set(), "indirect": [],
-                          "unknown_jmp": [], "addr_min": None,
-                          "addr_max": None}
+            raw_fns.setdefault(cur, [])
             continue
         if cur is None:
             continue
@@ -133,49 +137,62 @@ def parse_objdump(go, binary, addr_to_func):
             addr = int(parts[1], 16)
         except ValueError:
             continue
-        g = graph[cur]
-        if g["addr_min"] is None or addr < g["addr_min"]:
-            g["addr_min"] = addr
-        if g["addr_max"] is None or addr > g["addr_max"]:
-            g["addr_max"] = addr
         text = parts[3].strip()
         fields = text.split(None, 1)
         mnemonic = fields[0]
         operand = fields[1].strip() if len(fields) > 1 else ""
-        if mnemonic == "CALL":
-            m = SB_OPERAND_RE.match(operand)
-            if m:
-                g["direct"].add(m.group(1))
-            else:
-                g["indirect"].append(text)
-        elif mnemonic == "JMP" or (mnemonic.startswith("J") and
-                                   mnemonic not in ("JMP",)):
-            m = SB_OPERAND_RE.match(operand)
-            if m:
-                target = m.group(1)
-                if target != cur:
-                    g["direct"].add(target)
-                # JMP to self: morestack re-entry, not a call edge.
-                continue
-            if HEX_OPERAND_RE.match(operand):
-                tgt = int(operand, 16)
-                if g["addr_min"] <= tgt <= g["addr_max"]:
-                    continue  # local branch
-                owner = addr_to_func.get(tgt)
-                if owner is not None and owner != cur:
-                    g["direct"].add(owner)  # tail transfer
-                elif owner == cur:
-                    continue
-                else:
-                    g["unknown_jmp"].append(text)
-                continue
-            if mnemonic == "JMP":
-                g["indirect"].append(text)  # JMP <register/memory>
-            # A conditional jump with a non-numeric, non-symbol
-            # operand does not occur in Go output; ignore others.
+        raw_fns[cur].append((addr, mnemonic, operand, text))
     proc.wait()
     if proc.returncode != 0:
         raise SystemExit("go tool objdump failed")
+
+    # Pass 2: resolve edges with complete address ranges. Numeric
+    # jump targets are owned by the symbol at that address that has
+    # a real TEXT body - section symbols such as runtime.text share
+    # an address with the first function and own nothing.
+    addr_to_func = {}
+    for name, addr in addrs.items():
+        if name in raw_fns:
+            addr_to_func.setdefault(addr, name)
+    for name, addr in addrs.items():
+        addr_to_func.setdefault(addr, name)
+    graph = {}
+    for name, insns in raw_fns.items():
+        addrs = [a for a, _, _, _ in insns]
+        g = {"direct": set(), "indirect": [], "unknown_jmp": [],
+             "addr_min": min(addrs) if addrs else None,
+             "addr_max": max(addrs) if addrs else None}
+        graph[name] = g
+        for addr, mnemonic, operand, text in insns:
+            if mnemonic == "CALL":
+                m = SB_OPERAND_RE.match(operand)
+                if m:
+                    g["direct"].add(m.group(1))
+                else:
+                    g["indirect"].append(text)
+            elif mnemonic.startswith("J"):
+                m = SB_OPERAND_RE.match(operand)
+                if m:
+                    if m.group(1) != name:
+                        g["direct"].add(m.group(1))
+                    # JMP to self: morestack re-entry, not a call edge.
+                    continue
+                if HEX_OPERAND_RE.match(operand):
+                    tgt = int(operand, 16)
+                    if g["addr_min"] <= tgt <= g["addr_max"]:
+                        continue  # local branch
+                    owner = addr_to_func.get(tgt)
+                    if owner is not None and owner != name:
+                        g["direct"].add(owner)  # tail transfer
+                    elif owner == name:
+                        continue
+                    else:
+                        g["unknown_jmp"].append(text)
+                    continue
+                if mnemonic == "JMP":
+                    g["indirect"].append(text)  # JMP <register/memory>
+                # A conditional jump with a non-numeric, non-symbol
+                # operand does not occur in Go output; ignore others.
     return graph
 
 
@@ -309,62 +326,62 @@ def certify(graph, allocating, entry):
             n = parent.get(n)
         return list(reversed(path))
 
+    # Collect every rejection reason that applies, in the frozen
+    # priority order. A certificate is refused if the list is
+    # non-empty; reporting all reasons matters because a case can be
+    # refused on independent grounds (SumRecursive is: see RESULTS).
+    reasons = []
+
     # 1. Allocator reachability (witness: shortest path to a seed).
     seeds_hit = [f for f in visited if ALLOC_SEED_RE.match(f)]
     if seeds_hit:
         seed = min(seeds_hit, key=lambda s: len(path_to(s)))
-        return {"entry": entry, "verdict": "REJECTED",
-                "kind": "allocator reachable",
-                "witness": " -> ".join(path_to(seed)),
-                "reached": sorted(visited_set),
-                "trusted_used": sorted(trusted_used)}
-    alloc_hit = [f for f in visited if f in allocating]
-    if alloc_hit:  # defensive: seeds_hit should have caught this
-        f = min(alloc_hit, key=lambda s: len(path_to(s)))
-        return {"entry": entry, "verdict": "REJECTED",
-                "kind": "allocator reachable",
-                "witness": " -> ".join(path_to(f)),
-                "reached": sorted(visited_set),
-                "trusted_used": sorted(trusted_used)}
+        reasons.append({"kind": "allocator reachable",
+                        "witness": " -> ".join(path_to(seed))})
     # 2. Indirect / unresolved edges and unknown symbols.
     for f in visited:
         g = graph[f]
         if g["indirect"]:
-            return {"entry": entry, "verdict": "REJECTED",
-                    "kind": "indirect call edge",
-                    "witness": f"{f}: {g['indirect'][0]}",
-                    "reached": sorted(visited_set),
-                    "trusted_used": sorted(trusted_used)}
+            reasons.append({"kind": "indirect call edge",
+                            "witness": f"{f}: {g['indirect'][0]}"})
         if g["unknown_jmp"]:
-            return {"entry": entry, "verdict": "REJECTED",
-                    "kind": "unknown jump target",
-                    "witness": f"{f}: {g['unknown_jmp'][0]}",
-                    "reached": sorted(visited_set),
-                    "trusted_used": sorted(trusted_used)}
-        for t in g["direct"]:
+            reasons.append({"kind": "unknown jump target",
+                            "witness": f"{f}: {g['unknown_jmp'][0]}"})
+        for t in sorted(g["direct"]):
             if t not in TRUSTED and t not in graph:
-                return {"entry": entry, "verdict": "REJECTED",
-                        "kind": "unknown symbol",
-                        "witness": f"{f} -> {t} (no recovered body)",
-                        "reached": sorted(visited_set),
-                        "trusted_used": sorted(trusted_used)}
-    # 3. Cycle: stack growth no rule here can bound.
-    cycle = find_cycle(visited_set, graph)
-    if cycle:
+                reasons.append({"kind": "unknown symbol",
+                                "witness": f"{f} -> {t} "
+                                           f"(no recovered body)"})
+    # 3. Cycle: stack growth no rule here can bound. Self-calls are
+    # reported individually; any other SCC follows.
+    self_cycles = [f for f in visited if f in graph[f]["direct"]]
+    for f in self_cycles:
+        reasons.append({"kind": "cycle in reachable set",
+                        "witness": f"{f} -> {f}"})
+    if not self_cycles:
+        cycle = find_cycle(visited_set, graph)
+        if cycle:
+            reasons.append({"kind": "cycle in reachable set",
+                            "witness": " -> ".join(cycle)})
+    # 4. Unreviewed non-corpus symbols (first few, plus the count).
+    unreviewed = [f for f in visited
+                  if f != entry and not f.startswith("main.")]
+    for f in unreviewed[:3]:
+        reasons.append({"kind": "unreviewed symbol", "witness": f})
+    if len(unreviewed) > 3:
+        reasons.append({"kind": "unreviewed symbol",
+                        "witness": f"... and {len(unreviewed) - 3} "
+                                   f"more non-corpus symbols"})
+
+    if reasons:
         return {"entry": entry, "verdict": "REJECTED",
-                "kind": "cycle in reachable set",
-                "witness": " -> ".join(cycle),
+                "kind": reasons[0]["kind"],
+                "witness": reasons[0]["witness"],
+                "reasons": reasons,
                 "reached": sorted(visited_set),
                 "trusted_used": sorted(trusted_used)}
-    # 4. Unreviewed non-corpus symbol.
-    for f in visited:
-        if f != entry and not f.startswith("main."):
-            return {"entry": entry, "verdict": "REJECTED",
-                    "kind": "unreviewed symbol",
-                    "witness": f,
-                    "reached": sorted(visited_set),
-                    "trusted_used": sorted(trusted_used)}
     return {"entry": entry, "verdict": "CERTIFIED",
+            "reasons": [],
             "reached": sorted(visited_set),
             "trusted_used": sorted(trusted_used)}
 
@@ -401,8 +418,7 @@ def main():
         return 2
 
     addrs = parse_nm(args.go, bin1)
-    addr_to_func = {a: n for n, a in addrs.items()}
-    graph = parse_objdump(args.go, bin1, addr_to_func)
+    graph = parse_objdump(args.go, bin1, addrs)
     print(f"recovered {len(graph)} function bodies")
 
     problems = validate_trusted(graph)
@@ -427,6 +443,8 @@ def main():
                      f"{', '.join(v['trusted_used']) or 'none'})")
         else:
             line += f" [{v['kind']}] witness: {v['witness']}"
+            if len(v["reasons"]) > 1:
+                line += f" (+{len(v['reasons']) - 1} more reason(s))"
         print(line)
 
     with open(os.path.join(args.out, "verdicts.json"), "w") as fh:

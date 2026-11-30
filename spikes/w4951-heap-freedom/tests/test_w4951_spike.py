@@ -112,10 +112,18 @@ class SpikeRun(unittest.TestCase):
             self.assertEqual(self.verdicts[entry]["kind"],
                              "indirect call edge", entry)
 
-    def test_recursion_witness_is_cycle(self):
+    def test_recursion_witness_includes_cycle(self):
+        # Pre-registered witness: the self-call cycle. The run found
+        # a second, independent reason (the bounds-check panic path
+        # reaches the allocator); both must be reported - see
+        # RESULTS.md. This test asserts the cycle is among the
+        # reasons, not that it is the only one.
         v = self.verdicts["main.SumRecursive"]
-        self.assertEqual(v["kind"], "cycle in reachable set")
-        self.assertIn("main.SumRecursive", v["witness"])
+        self.assertEqual(v["verdict"], "REJECTED")
+        cycle_reasons = [r for r in v["reasons"]
+                         if r["kind"] == "cycle in reachable set"]
+        self.assertTrue(cycle_reasons, v["reasons"])
+        self.assertIn("main.SumRecursive", cycle_reasons[0]["witness"])
 
     def test_certified_cases_measure_zero(self):
         names = {"main.FillFixed": "FillFixed",
