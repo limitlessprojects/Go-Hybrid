@@ -364,6 +364,16 @@ impl<'a> Checker<'a> {
                     }
                     _ => {}
                 }
+                // #4948: if the foreign method retains an argument as internal storage
+                // (e.g. `sc.buffer(buf, n)`), link receiver and argument in the share graph
+                // so subsequent `move` of one freezes the other (HYB-E3003).
+                if let Some(arg_idx) = foreign::method_retained_arg(&tname, &method) {
+                    if let Some(arg) = cr.args.get(arg_idx) {
+                        if let Some(arg_root) = arg.value.root_ident() {
+                            st.share_edge(&root, arg_root);
+                        }
+                    }
+                }
             }
             Resolved::Fn { name } => {
                 // `copy(dst, src)` (#178): an element-wise slice copy
@@ -2759,15 +2769,40 @@ impl<'a> Checker<'a> {
                         continue;
                     }
                     if let Some(b) = self.lookup_binding(st, &root) {
-                        if b.shape.is_handle()
+                        let is_foreign_opaque = matches!(b.shape, TypeShape::ForeignOpaque(_));
+                        if (b.shape.is_handle() || is_foreign_opaque)
                             && !self.shape_carries_handle(&result)
                             && !matches!(result, TypeShape::Unknown)
                         {
-                            // O9: boundary calls on a handle that return a pure
-                            // Go value (e.g. `out := enc.finish()?` returning
-                            // `[]byte`) produce a fresh Go copy, not an alias
-                            // of the handle.
-                            continue;
+                            let returns_storage = match unwrap_parens(value) {
+                                Expr::Call { callee, .. } => {
+                                    if let Expr::Field { base, name: mname, .. } = unwrap_parens(callee) {
+                                        if let Some(recv_root) = base.root_ident() {
+                                            if recv_root == root {
+                                                if let Some(tname) = receiver_type_name(&b.shape) {
+                                                    foreign::method_returns_receiver_storage(&tname, mname)
+                                                } else {
+                                                    false
+                                                }
+                                            } else {
+                                                false
+                                            }
+                                        } else {
+                                            false
+                                        }
+                                    } else {
+                                        false
+                                    }
+                                }
+                                _ => false,
+                            };
+                            if !returns_storage {
+                                // O9: boundary calls on a handle that return a pure
+                                // Go value (e.g. `out := enc.finish()?` returning
+                                // `[]byte`) produce a fresh Go copy, not an alias
+                                // of the handle.
+                                continue;
+                            }
                         }
                         // pr-319 (#318): a slice of an ADDRESSABLE ARRAY
                         // views the array's storage even when the element
