@@ -9466,6 +9466,17 @@ impl<'a> Collector<'a> {
                     return;
                 }
                 let slice_arg = &args[0].value;
+                // Untyped nil is Unknown, but unlike an unresolved slice it
+                // is known to be invalid here, including through parentheses.
+                if !self.ck.fns.contains_key(name) && Checker::is_nil_literal(slice_arg) {
+                    self.emit_e2005(
+                        span,
+                        "first argument to `append` must be a slice; have untyped nil (HYB-E2005)"
+                            .to_string(),
+                        "pass a typed slice as the first argument to `append(xs, ...)`",
+                    );
+                    return;
+                }
                 if let Some(tp) = self.expr_type_param(slice_arg) {
                     self.emit_e2005(
                         span,

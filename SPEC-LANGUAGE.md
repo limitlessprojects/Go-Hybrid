@@ -485,6 +485,9 @@ the last element; panics with `HY-PANIC/pop-empty` on empty — example 08). Zer
 `append` works, `for` iterates zero times); the nil/empty distinction is not
 observable in Hybrid (N4). Slices are GC values; reads of elements are
 copies (O9); a slice passed to a call is a call-scoped view (O3).
+The first argument to builtin `append` must be a typed slice; an untyped
+`nil` literal (including parenthesized `nil`) is rejected with HYB-E2005.
+A zero-valued variable of slice type remains a valid first argument.
 
 **T8 — Maps `map[K]V`.** GC hash maps, Go semantics for iteration order
 (unspecified), `delete`, comma-ok read (`v, ok := m[k]`), `len`. Zero value
