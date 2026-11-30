@@ -46,7 +46,7 @@ own gate structure rewards:
   corpus idiom: wrong mutex held (fx1), escaped reference mutated
   after exit (fx2), actor state touched by two task tokens (fx3).
   Only the mutex category is wired, so fx3's expected verdict is
-    DECLINED (not measured) - reported as such, never as passed.
+  DECLINED (not measured) - reported as such, never as passed.
 - **Gate 3 falsification matrix** (`interop_matrix.py`): 12
   idiomatic Go interop shapes that could cross a
   `managed(..., "interop")` frontier, each classified SEALED /
