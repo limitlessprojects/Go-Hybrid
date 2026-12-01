@@ -146,11 +146,13 @@ run_example() {
             FAIL=1
             return
         fi
-        printf 'hello from the file\nsecond line\n' >"$WORK/in.txt"
+        # NUL, invalid UTF-8, mixed line endings and an unterminated last line
+        # distinguish byte copying from text decoding or line-based copying.
+        printf 'hello from the file\nsecond line\r\n\000\377end' >"$WORK/in.txt"
         local ok=1
         # happy path: stdout == input bytes verbatim, exit 0
         if "$catbin" "$WORK/in.txt" >"$WORK/$name.out" 2>"$WORK/$name.err" && \
-           diff -u "$WORK/in.txt" "$WORK/$name.out" >/dev/null; then
+           cmp -s "$WORK/in.txt" "$WORK/$name.out"; then
             note "PASS $name happy path (bytes verbatim, exit 0)"
         else
             note "FAIL $name happy path"

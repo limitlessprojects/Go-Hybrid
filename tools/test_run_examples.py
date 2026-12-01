@@ -25,7 +25,7 @@ PKG_EXPECTED = (ROOT / "examples" / PKG_EXAMPLE / "expected.txt").read_text(enco
 
 class ExampleExitTests(unittest.TestCase):
     def run_example(self, output=EXPECTED, exit_code=0, build_exit=0,
-                    stderr="", example=EXAMPLE):
+                    stderr="", example=EXAMPLE, program_body=None):
         with tempfile.TemporaryDirectory(prefix="hybrid-example-test-") as directory:
             root = Path(directory)
             program = (
@@ -34,6 +34,8 @@ class ExampleExitTests(unittest.TestCase):
                 f"sys.stderr.write({stderr!r})\n"
                 f"sys.exit({exit_code})\n"
             )
+            if program_body is not None:
+                program = f"#!{sys.executable}\n" + program_body
             builder = root / "hyb"
             builder.write_text(
                 f"#!{sys.executable}\nfrom pathlib import Path\nimport sys\n"
@@ -121,6 +123,39 @@ class ExampleExitTests(unittest.TestCase):
 
     def test_timing_example_compares_only_stdout(self):
         self.check_streams([EXAMPLE])
+
+
+class CatByteFidelityTests(unittest.TestCase):
+    run_example = ExampleExitTests.run_example
+    assert_result = ExampleExitTests.assert_result
+
+    def run_cat(self, transform):
+        program = (
+            "import sys\n"
+            "from pathlib import Path\n"
+            "path = Path(sys.argv[1])\n"
+            "if not path.exists():\n"
+            "    print(f'cat: open {path}: no such file or directory', file=sys.stderr)\n"
+            "    sys.exit(1)\n"
+            "data = path.read_bytes()\n"
+            f"sys.stdout.buffer.write({transform})\n"
+        )
+        return self.run_example(example="02-cli-cat", program_body=program)
+
+    def test_byte_preserving_cat_passes(self):
+        self.assert_result(self.run_cat("data"), 0)
+
+    def test_byte_corruption_is_detected(self):
+        for transform in (
+            r"data.split(b'\x00', 1)[0]",
+            "data.decode('utf-8', 'replace').encode('utf-8')",
+            r"data.replace(b'\r\n', b'\n')",
+            r"data if data.endswith(b'\n') else data + b'\n'",
+        ):
+            with self.subTest(transform=transform):
+                result = self.run_cat(transform)
+                self.assert_result(result, 1)
+                self.assertIn("FAIL 02-cli-cat happy path", result.stdout)
 
 
 class StandardExampleExitTests(unittest.TestCase):
