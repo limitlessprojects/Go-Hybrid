@@ -1941,7 +1941,9 @@ fn update_pre_defer_peers(
                 for r in refs {
                     let may_share = ck
                         .lookup_binding(st, &r)
-                        .map(|b| ck.shape_may_share(&b.shape))
+                        .map(|b| {
+                            ck.shape_may_share(&b.shape) || matches!(b.shape, TypeShape::Unknown)
+                        })
                         .unwrap_or(true);
                     if may_share {
                         link_peer_nodes(peers, target, &r);
@@ -1979,7 +1981,10 @@ fn update_pre_defer_peers(
                     for r in refs {
                         let may_share = ck
                             .lookup_binding(st, &r)
-                            .map(|b| ck.shape_may_share(&b.shape))
+                            .map(|b| {
+                                ck.shape_may_share(&b.shape)
+                                    || matches!(b.shape, TypeShape::Unknown)
+                            })
                             .unwrap_or(true);
                         if may_share {
                             link_peer_nodes(peers, target, &r);
@@ -2021,7 +2026,10 @@ fn update_pre_defer_peers(
                         for r in &refs {
                             let may_share = ck
                                 .lookup_binding(st, r)
-                                .map(|b| ck.shape_may_share(&b.shape))
+                                .map(|b| {
+                                    ck.shape_may_share(&b.shape)
+                                        || matches!(b.shape, TypeShape::Unknown)
+                                })
                                 .unwrap_or(true);
                             if may_share {
                                 link_peer_nodes(peers, target, r);

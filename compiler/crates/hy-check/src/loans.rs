@@ -2720,7 +2720,10 @@ impl<'a> Checker<'a> {
                     if self.binding_may_share(st, &id)
                         || self
                             .lookup_binding(st, &id)
-                            .map(|b| !b.immutable && matches!(b.shape, TypeShape::Array(_)))
+                            .map(|b| {
+                                matches!(b.shape, TypeShape::Unknown)
+                                    || (!b.immutable && matches!(b.shape, TypeShape::Array(_)))
+                            })
                             .unwrap_or(false)
                     {
                         st.share_edge(name, &id);
@@ -2773,7 +2776,13 @@ impl<'a> Checker<'a> {
                         // views the array's storage even when the element
                         // type is primitive - link it so a later move
                         // freezes the array too.
+                        // #4982: an `Unknown` binding (e.g. unmodeled Go stdlib
+                        // constructors such as `bufio.new_reader`) may own
+                        // mutable backing storage returned via a typed method
+                        // call — link it conservatively so moving the returned
+                        // slice/map freezes the receiver.
                         if self.shape_may_share(&b.shape)
+                            || matches!(b.shape, TypeShape::Unknown)
                             || self.expr_slices_addressable_array(st, value, &root)
                         {
                             st.share_edge(name, &root);
@@ -4639,6 +4648,7 @@ impl<'a> Checker<'a> {
                         .or_else(|| st.env.get(name))
                         .map(|b| {
                             self.shape_may_share(&b.shape)
+                                || matches!(b.shape, TypeShape::Unknown)
                                 || self.expr_slices_addressable_array(st, value, root)
                         })
                         .unwrap_or(false);
@@ -4655,6 +4665,7 @@ impl<'a> Checker<'a> {
                     continue;
                 }
                 if self.shape_may_share(&b.shape)
+                    || matches!(b.shape, TypeShape::Unknown)
                     || self.expr_slices_addressable_array(st, value, root)
                 {
                     st.share_edge(name, root);
@@ -5498,7 +5509,8 @@ impl<'a> Checker<'a> {
                     out.extend(os.iter().cloned());
                 } else if !shadowed.contains(name) {
                     if let Some(b) = self.lookup_binding(cst, name) {
-                        if self.shape_may_share(&b.shape) || matches!(b.shape, TypeShape::Array(_))
+                        if self.shape_may_share(&b.shape)
+                            || matches!(b.shape, TypeShape::Unknown | TypeShape::Array(_))
                         {
                             out.insert(format!("ident:{name}"));
                         }
