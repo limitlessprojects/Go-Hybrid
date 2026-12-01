@@ -29,9 +29,7 @@ INLINE_CORPUS_RE = re.compile(r"`(\d{2}-[a-z0-9][a-z0-9-]*(?:\.hy)?)`")
 CORPUS_NUM_RE = re.compile(r"\bcorpus\s+(\d{1,3})\b")
 MARKER_RE = re.compile(r"^\s*\((reject|accept|managed)\)", re.IGNORECASE)
 VERDICT_RE = re.compile(r"EXPECTED-VERDICT:\s*([A-Za-z-]+)")
-CHECKED_SUFFIXES = {
-    ".md", ".py", ".rs", ".go", ".hy", ".yml", ".yaml", ".json", ".txt", ".toml",
-}
+EXTERNAL_DESTINATION_RE = re.compile(r"^(?:[A-Za-z][A-Za-z0-9+.-]*:|//)")
 
 
 def table_rows(text):
@@ -54,13 +52,11 @@ def table_rows(text):
         yield int(match.group(1)), "|".join(cells[5:-1]).strip()
 
 
-def is_checkable(target):
-    if not target or target.startswith(("#", "http://", "https://", "mailto:")):
-        return False
-    path = target.split("#", 1)[0]
-    if not path:
-        return False
-    return "/" in path or Path(path).suffix.lower() in CHECKED_SUFFIXES
+def local_link_path(target):
+    """Return the file component of a local Markdown destination, if any."""
+    if EXTERNAL_DESTINATION_RE.match(target):
+        return ""
+    return target.partition("#")[0].partition("?")[0]
 
 
 def verdict_of(path):
@@ -101,10 +97,10 @@ def check(root):
             # Angle-delimited Markdown destinations may contain spaces or parentheses.
             if target.startswith("<") and target.endswith(">"):
                 target = target[1:-1]
-            if not is_checkable(target):
+            path = local_link_path(target)
+            if not path:
                 continue
             links += 1
-            path = target.split("#", 1)[0]
             resolved = root / path
             if not resolved.is_file():
                 issues.append({"row": row_number, "kind": "missing", "target": path})
