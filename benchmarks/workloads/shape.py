@@ -402,7 +402,7 @@ def main() -> int:
                 drift.append(rel)
         else:
             p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text(content, encoding="utf-8", newline="\n")
+            p.write_bytes(content.encode("utf-8"))
             print(f"wrote {rel}")
     if check:
         if drift:
