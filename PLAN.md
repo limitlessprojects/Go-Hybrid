@@ -4,6 +4,10 @@
 
 - Base `973453c5`: an offline `cmd_board` reproduction overwrote an unrelated issue that quoted the board marker and ranked first in search. Posting now validates the configured `board_issue` (940 for this repository), or requires one trusted exact-title/marker candidate from a complete search. Missing, closed, invalid and ambiguous targets fail before a write. Twelve offline tests pass; baseline produced 15 failed subtest assertions and three passing controls. No live GitHub writes or compiler tests were run; hosted CI, review and any bounty award remain pending.
 
+## Contributor validation — deliberate-close review windows (2026-12-01)
+
+- On `e2cfb94e`, a dry run selected a PR one second before the five-day age cutoff and treated a conflict one second short of ten idle days as eligible. The runner now compares and sorts the elapsed times derived from the survey timestamps. Offline CLI tests exercise the boundaries, fractional settings, oldest-first batching and report formatting.
+
 ## Contributor validation — installer upgrade rollback (2026-11-06)
 
 - On base `c3c78c0`, a valid candidate followed by a payload `cp` failure removed the installed runtime and CLI before the copy. New offline regressions fail on baseline for runtime/CLI copy and promotion failures. The installer stages both payloads on the install filesystem, backs up existing paths, restores them if promotion fails, and retains rollback data if restoration itself fails. `test_install_checksums.py`: 9/9, including old launcher execution and file/mode snapshots after injected failures. Shell installer change; compiler suite not run. Hosted CI, review, and any bounty award remain pending.
