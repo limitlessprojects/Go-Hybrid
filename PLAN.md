@@ -1,5 +1,10 @@
 # Hybrid Language: Development Plan
 
+## Contributor validation — pre-close queue refresh (2026-12-03)
+
+- On base `c5677fb6`, a PR selected from the initial unprotected snapshot was still patched closed after a protection label was visible in its latest metadata. The sweep now refreshes each candidate before writing, rechecks labels/state/reopen history, and keeps unverifiable candidates open. This narrows the snapshot race; it is not an atomic GitHub compare-and-close operation.
+- Offline API fixtures only: existing queue suite 15/15 passed; expanded baseline 23 tests produced 17 failing assertions/subcases; patched 23/23 passed. The two-candidate test protects the placement of each refresh inside the write loop. Independent review found no Critical/Important issue. Registration, conflict-marker and whitespace guards pass. No external PR was changed by these tests. Compiler/workspace/corpus/differential suites and hosted CI have not run; Go and Rust are unavailable locally. Maintainer review, CI and any bounty award/payment remain pending.
+
 ## Contributor validation — triage board target (2026-11-06)
 
 - Base `973453c5`: an offline `cmd_board` reproduction overwrote an unrelated issue that quoted the board marker and ranked first in search. Posting now validates the configured `board_issue` (940 for this repository), or requires one trusted exact-title/marker candidate from a complete search. Missing, closed, invalid and ambiguous targets fail before a write. Twelve offline tests pass; baseline produced 15 failed subtest assertions and three passing controls. No live GitHub writes or compiler tests were run; hosted CI, review and any bounty award remain pending.
