@@ -128,6 +128,7 @@ make examples     # all ten target programs, byte-exact vs expected.txt
 make test-quick   # workspace tests + checker corpus (109/109) + differential (36/36 + 73/73)
 make bench        # G2 call-overhead bench on the LIVE bridge
 
+hyb check --json - < examples/01-hello/program.hy  # check UTF-8 source from stdin
 hyb build examples/01-hello/program.hy -o hello && ./hello
 hyb build --package mypkg --out-dir out --binding-prefix example.com/mypkg
 ```

@@ -1,9 +1,10 @@
-//! `check` accepts one file and exactly the documented boolean switches.
+//! `check` accepts one source and the documented boolean switches.
 //! A malformed invocation must not report success for only part of its input.
 
 use std::fs;
+use std::io::Write;
 use std::path::PathBuf;
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
@@ -21,6 +22,20 @@ impl Inputs {
         fs::write(root.join("good.hy"), "fn main() {}\n").unwrap();
         fs::write(root.join("bad.hy"), "fn main( {\n").unwrap();
         Self(root)
+    }
+
+    fn check_stdin(&self, args: &[&str], source: &[u8]) -> Output {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_hyb"))
+            .arg("check")
+            .args(args)
+            .current_dir(&self.0)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(source).unwrap();
+        child.wait_with_output().unwrap()
     }
 
     fn check(&self, args: &[&str]) -> Output {
@@ -65,6 +80,9 @@ fn rejects_extra_operands_before_checking_any_file() {
         vec!["bad.hy", "good.hy"],
         vec!["missing.hy", "good.hy"],
         vec!["good.hy", "good.hy"],
+        vec!["-", "good.hy"],
+        vec!["good.hy", "-"],
+        vec!["-", "-"],
         vec!["--json", "good.hy", "--report-managed", "bad.hy"],
     ] {
         usage_error(inputs.check(&args), "exactly one input file");
@@ -145,7 +163,7 @@ fn valid_single_missing_file_keeps_read_error() {
 #[test]
 fn end_of_options_allows_literal_dash_prefixed_paths() {
     let inputs = Inputs::new();
-    for name in ["-leading.hy", "--json", "--"] {
+    for name in ["-leading.hy", "--json", "--", "-"] {
         fs::write(inputs.0.join(name), "fn main() {}\n").unwrap();
         let output = inputs.check(&["--json", "--", name]);
         assert!(output.status.success(), "{output:?}");
@@ -171,4 +189,31 @@ fn end_of_options_still_requires_exactly_one_file() {
     }
     usage_error(inputs.check(&["--"]), "usage: hyb check");
     usage_error(inputs.check(&["--json", "--"]), "usage: hyb check");
+}
+
+#[test]
+fn piped_source_has_the_same_json_verdict_and_diagnostics_as_a_file() {
+    let inputs = Inputs::new();
+    for (name, status) in [("good.hy", 0), ("bad.hy", 1)] {
+        let source = fs::read(inputs.0.join(name)).unwrap();
+        let file = inputs.check(&[name, "--json", "--report-managed"]);
+        let piped = inputs.check_stdin(&["--json", "-", "--report-managed"], &source);
+        assert_eq!(file.status.code(), Some(status));
+        assert_eq!(piped.status.code(), Some(status), "{piped:?}");
+        assert!(piped.stderr.is_empty());
+        let expected = String::from_utf8(file.stdout)
+            .unwrap()
+            .replace(name, "<stdin>");
+        assert_eq!(String::from_utf8(piped.stdout).unwrap(), expected);
+    }
+}
+
+#[test]
+fn invalid_utf8_on_stdin_is_an_input_error() {
+    let output = Inputs::new().check_stdin(&["-", "--json"], &[0xff]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8(output.stderr)
+        .unwrap()
+        .contains("error reading <stdin>"));
 }
