@@ -16,8 +16,15 @@ const SPEC: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../SPEC-LANGUAGE.
 fn t3_block(spec: &str) -> &str {
     let rule = spec.find("**T3 —").expect("SPEC-LANGUAGE.md has a T3 rule");
     let rest = &spec[rule..];
-    let open = rest.find("```hy\n").expect("T3 has a hy code block") + "```hy\n".len();
-    let body = &rest[open..];
+    let body = rest
+        .match_indices("```hy")
+        .find_map(|(offset, fence)| {
+            let after = &rest[offset + fence.len()..];
+            after
+                .strip_prefix("\r\n")
+                .or_else(|| after.strip_prefix('\n'))
+        })
+        .expect("T3 has a hy code block");
     let close = body.find("```").expect("T3 code block is closed");
     &body[..close]
 }
@@ -76,6 +83,25 @@ fn t3_expect_claims_match_hyb_build_output() {
         got, want,
         "SPEC-LANGUAGE.md T3 expect claims disagree with the compiled program"
     );
+}
+
+#[test]
+fn t3_fence_accepts_lf_and_crlf() {
+    for newline in ["\n", "\r\n"] {
+        let spec = [
+            "**T3 — Strings**",
+            "```hybrid",
+            "unrelated",
+            "```",
+            "```hy",
+            "fmt.println(1) // expect: 1",
+            "```",
+        ]
+        .join(newline);
+        let block = t3_block(&spec);
+        assert_eq!(block, format!("fmt.println(1) // expect: 1{newline}"));
+        assert_eq!(expected_lines(block), ["1"]);
+    }
 }
 
 #[test]
