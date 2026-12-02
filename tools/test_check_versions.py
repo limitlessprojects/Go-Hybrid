@@ -67,6 +67,15 @@ class CheckVersionsTests(unittest.TestCase):
         self.edit("README.md", "Rust 1.99.0", "Rust 1.99.01")
         self.assertDrift("README.md does not name Rust 1.99.0")
 
+    def test_readme_rust_version_suffix_is_drift(self):
+        readme = self.root / "README.md"
+        original = readme.read_text(encoding="utf-8")
+        for suffix in ("-nightly", "-beta.1", "+local"):
+            with self.subTest(suffix=suffix):
+                readme.write_text(original, encoding="utf-8")
+                self.edit("README.md", "Rust 1.99.0", f"Rust 1.99.0{suffix}")
+                self.assertDrift("README.md does not name Rust 1.99.0")
+
     def test_readme_dots_are_literal(self):
         self.edit("README.md", "Go 1.26.9", "Go 1x26x9")
         self.assertDrift("README.md does not name Go 1.26.9")
