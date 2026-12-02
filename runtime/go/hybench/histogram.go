@@ -21,6 +21,7 @@ package hybench
 import (
 	"fmt"
 	"math"
+	"math/bits"
 )
 
 // SubHalf is the sub-bucket half-count: 2^10 linear sub-buckets per
@@ -29,14 +30,14 @@ const SubHalf = 1024
 
 // Histogram is an HDR-style fixed-memory latency histogram (ns units).
 type Histogram struct {
-	counts   [64 * SubHalf]int64 // [exponent][sub-bucket]
-	subMask  int64
-	loShift  [64]int // per-exponent right-shift keeping the top sub-bucket bit
-	maxVal   int64
-	minVal   int64
-	count    int64
-	total    int64 // sum of recorded values (for the mean)
-	overflow int64
+	counts       [64 * SubHalf]int64 // [exponent][sub-bucket]
+	bucketCounts [64]int64           // total samples at each exponent
+	subMask      int64
+	loShift      [64]int // per-exponent right-shift keeping the top sub-bucket bit
+	maxVal       int64
+	minVal       int64
+	count        int64
+	total        int64 // sum of recorded values (for the mean)
 }
 
 // New allocates a histogram. The zero value is NOT usable; always New.
@@ -77,15 +78,13 @@ func (h *Histogram) Record(ns int64) {
 	}
 	if ns == 0 {
 		h.counts[0]++ // the dedicated zero bucket (e=0, sub=0)
+		h.bucketCounts[0]++
 		return
 	}
-	e := 63 - leadingZeros(uint64(ns)) // magnitude exponent
-	if e >= 64 {
-		h.overflow++
-		return
-	}
+	e := bits.Len64(uint64(ns)) - 1 // magnitude exponent
 	sub := (ns >> uint(h.loShift[e])) & h.subMask
 	h.counts[e*SubHalf+int(sub)]++
+	h.bucketCounts[e]++
 }
 
 // Count is the number of recorded samples.
@@ -119,9 +118,13 @@ func (h *Histogram) ValueAt(fraction float64) int64 {
 		rank = h.count
 	}
 	var seen int64
-	for e := 0; e < 64; e++ {
-		for sub := 0; sub < SubHalf; sub++ {
-			seen += h.counts[e*SubHalf+sub]
+	for e, count := range h.bucketCounts[:] {
+		if count < rank-seen {
+			seen += count
+			continue
+		}
+		for sub, count := range h.counts[e*SubHalf : (e+1)*SubHalf] {
+			seen += count
 			if seen >= rank {
 				if e < 10 {
 					// exact regime: the sub-bucket index IS the value
@@ -161,18 +164,4 @@ func (h *Histogram) Summary() string {
 // shape the bench harnesses emit.
 func (h *Histogram) SummaryPrefixed(name string) string {
 	return name + " " + h.Summary()
-}
-
-func leadingZeros(x uint64) int {
-	if x == 0 {
-		return 64
-	}
-	n := 0
-	for i := 63; i >= 0; i-- {
-		if x&(1<<uint(i)) != 0 {
-			break
-		}
-		n++
-	}
-	return n
 }
