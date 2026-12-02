@@ -38,6 +38,48 @@ use super::Emitter;
 /// contain itself by value), so this only bounds pathological inputs.
 const MAX_DEPTH: usize = 16;
 
+fn split_top_level_type_args(s: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut depth = 0usize;
+    let mut start = 0usize;
+    for (idx, ch) in s.char_indices() {
+        match ch {
+            '[' | '(' | '{' => depth += 1,
+            ']' | ')' | '}' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                parts.push(&s[start..idx]);
+                start = idx + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(&s[start..]);
+    parts
+}
+
+fn parse_type_arg_list(args_str: &str) -> Option<Vec<TypeExpr>> {
+    let parts: Vec<&str> = split_top_level_type_args(args_str)
+        .into_iter()
+        .map(str::trim)
+        .collect();
+    if parts.is_empty() || parts.iter().any(|p| p.is_empty()) {
+        return None;
+    }
+    let src = format!(
+        "fn _f({}) {{}}\n",
+        parts
+            .iter()
+            .enumerate()
+            .map(|(idx, a)| format!("_p{idx} {a}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    let Decl::Fn(func) = parse_file("n5.hy", &src).ok()?.decls.into_iter().next()? else {
+        return None;
+    };
+    (func.params.len() == parts.len()).then(|| func.params.into_iter().map(|p| p.ty).collect())
+}
+
 impl Emitter {
     /// The Go initializer that gives a zero value of `ty` allocated maps
     /// (N5), or None when Go's zero value already is the Hybrid one.
@@ -116,14 +158,57 @@ impl Emitter {
         args: &[TypeExpr],
     ) -> TypeExpr {
         match ty {
-            TypeExpr::Named { name, .. } => params.iter().zip(args.iter()).find_map(|(p, a)| (p.name == *name).then(|| a.clone())).unwrap_or_else(|| ty.clone()),
+            TypeExpr::Named { name, span } => {
+                if let Some(repl) = params
+                    .iter()
+                    .zip(args.iter())
+                    .find_map(|(p, a)| (p.name == *name).then(|| a.clone()))
+                {
+                    return repl;
+                }
+                if let Some(open) = name.find('[') {
+                    if let Some(inner) = name[open + 1..].strip_suffix(']') {
+                        if let Some(parsed) = parse_type_arg_list(inner) {
+                            let head = &name[..open];
+                            let substituted = parsed
+                                .iter()
+                                .map(|a| Self::n5_substitute_type_params(a, params, args).render())
+                                .collect::<Vec<_>>()
+                                .join(", ");
+                            return TypeExpr::Named {
+                                name: format!("{head}[{substituted}]"),
+                                span: *span,
+                            };
+                        }
+                    }
+                }
+                ty.clone()
+            }
             TypeExpr::Pointer { to, span } => TypeExpr::Pointer { to: Box::new(Self::n5_substitute_type_params(to, params, args)), span: *span },
             TypeExpr::Slice { elem, span } => TypeExpr::Slice { elem: Box::new(Self::n5_substitute_type_params(elem, params, args)), span: *span },
             TypeExpr::Array { len, elem, span } => TypeExpr::Array { len: len.clone(), elem: Box::new(Self::n5_substitute_type_params(elem, params, args)), span: *span },
             TypeExpr::Map { key, value, span } => TypeExpr::Map { key: Box::new(Self::n5_substitute_type_params(key, params, args)), value: Box::new(Self::n5_substitute_type_params(value, params, args)), span: *span },
             TypeExpr::Chan { dir, elem, span } => TypeExpr::Chan { dir: *dir, elem: Box::new(Self::n5_substitute_type_params(elem, params, args)), span: *span },
             TypeExpr::Option { elem, span } => TypeExpr::Option { elem: Box::new(Self::n5_substitute_type_params(elem, params, args)), span: *span },
-            TypeExpr::Fn { .. } => ty.clone(),
+            TypeExpr::Fn {
+                params: fn_params,
+                results,
+                span,
+            } => TypeExpr::Fn {
+                params: fn_params
+                    .iter()
+                    .map(|p| Param {
+                        name: p.name.clone(),
+                        ty: Self::n5_substitute_type_params(&p.ty, params, args),
+                        span: p.span,
+                    })
+                    .collect(),
+                results: results
+                    .iter()
+                    .map(|r| Self::n5_substitute_type_params(r, params, args))
+                    .collect(),
+                span: *span,
+            },
         }
     }
 
@@ -138,11 +223,16 @@ impl Emitter {
         }
         let (params, fields) = self.n5_generic_structs.get(head)?;
         let args_str = name.strip_prefix(head)?.strip_prefix('[')?.strip_suffix(']')?;
-        let src = format!("fn _f({}) {{}}\n", args_str.split(',').enumerate().map(|(idx, a)| format!("_p{idx} {}", a.trim())).collect::<Vec<_>>().join(", "));
-        let Decl::Fn(func) = parse_file("n5.hy", &src).ok()?.decls.into_iter().next()? else { return None };
-        (func.params.len() == params.len()).then(|| {
-            let arg_tys: Vec<TypeExpr> = func.params.into_iter().map(|p| p.ty).collect();
-            fields.iter().map(|fd| FieldDecl { name: fd.name.clone(), ty: Self::n5_substitute_type_params(&fd.ty, params, &arg_tys), span: fd.span }).collect()
+        let arg_tys = parse_type_arg_list(args_str)?;
+        (arg_tys.len() == params.len()).then(|| {
+            fields
+                .iter()
+                .map(|fd| FieldDecl {
+                    name: fd.name.clone(),
+                    ty: Self::n5_substitute_type_params(&fd.ty, params, &arg_tys),
+                    span: fd.span,
+                })
+                .collect()
         })
     }
 
