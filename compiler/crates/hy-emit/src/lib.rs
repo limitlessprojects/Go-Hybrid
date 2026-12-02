@@ -1481,7 +1481,8 @@ impl Emitter {
                 if (body.is_empty() || body.starts_with([' ', '\t']))
                     && body.split_whitespace().next() != Some("+build")
                 {
-                    self.push(comment);
+                    // Go's scanner rejects NUL and embedded BOM even inside comments.
+                    self.push(&comment.replace(['\0', '\u{feff}'], ""));
                 }
             }
             to_go_name(&f.name)

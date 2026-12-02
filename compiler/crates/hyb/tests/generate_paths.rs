@@ -99,7 +99,7 @@ fn go_doc_reads_exported_hybrid_function_comments() {
 fn private_helper() {} // trailing comment
     // SumPair returns the sum of two integers.
     //
-    // Both arguments use the same unit.
+    // Both arguments use the same\0 unit\u{feff}.
     //go:noinline
     // +build ignore
 pub fn sum_pair(a int, b int) int { return a + b }
