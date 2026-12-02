@@ -9,7 +9,7 @@
 
 use hy_diag::{Diagnostic, Span};
 use hy_syntax::*;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChannelTypestate {
@@ -33,14 +33,13 @@ pub struct PipeInfo {
 pub struct ScopeState {
     pub pipes: Vec<PipeInfo>,
     pub moved_caps: HashSet<String>,
+    pub shadowed_vars: HashSet<String>,
 }
 
 pub struct ChannelLivenessChecker {
     file_path: String,
     diags: Vec<Diagnostic>,
     scope_stack: Vec<ScopeState>,
-    cap_to_pipe: HashMap<String, usize>,
-    pipes_all: Vec<PipeInfo>,
 }
 
 impl ChannelLivenessChecker {
@@ -49,8 +48,6 @@ impl ChannelLivenessChecker {
             file_path,
             diags: Vec::new(),
             scope_stack: vec![ScopeState::default()],
-            cap_to_pipe: HashMap::new(),
-            pipes_all: Vec::new(),
         }
     }
 
@@ -71,7 +68,12 @@ impl ChannelLivenessChecker {
         if let Some(scope) = self.scope_stack.pop() {
             self.check_terminal_invariants(&scope);
             if let Some(parent) = self.scope_stack.last_mut() {
-                parent.moved_caps.extend(scope.moved_caps);
+                for m in scope.moved_caps {
+                    let owned_locally = scope.pipes.iter().any(|p| p.tx == m || p.rx == m);
+                    if !scope.shadowed_vars.contains(&m) && !owned_locally {
+                        parent.moved_caps.insert(m);
+                    }
+                }
             }
         }
     }
@@ -85,12 +87,9 @@ impl ChannelLivenessChecker {
             def_span,
         };
 
-        let p_idx = self.pipes_all.len();
-        self.pipes_all.push(pipe.clone());
-        self.cap_to_pipe.insert(tx_name, p_idx);
-        self.cap_to_pipe.insert(rx_name, p_idx);
-
         if let Some(cur) = self.scope_stack.last_mut() {
+            cur.shadowed_vars.remove(&tx_name);
+            cur.shadowed_vars.remove(&rx_name);
             cur.pipes.push(pipe);
         }
     }
@@ -128,6 +127,11 @@ impl ChannelLivenessChecker {
 
     fn check_fn(&mut self, f: &FnDecl) {
         self.push_scope();
+        if let Some(scope) = self.scope_stack.last_mut() {
+            for p in &f.params {
+                scope.shadowed_vars.insert(p.name.clone());
+            }
+        }
         if let Some(body) = &f.body {
             for stmt in &body.stmts {
                 self.check_stmt(stmt);
@@ -139,14 +143,15 @@ impl ChannelLivenessChecker {
     fn check_stmt(&mut self, stmt: &Stmt) {
         match stmt {
             Stmt::Local(decl) => {
-                if decl.names.len() == 2 && decl.values.len() == 1 {
-                    if self.is_pipe_call(&decl.values[0]) {
-                        self.register_pipe(decl.names[0].clone(), decl.names[1].clone(), decl.span);
-                        return;
-                    }
-                }
                 for v in &decl.values {
                     self.check_expr(v);
+                }
+                if decl.names.len() == 2 && decl.values.len() == 1 && self.is_pipe_call(&decl.values[0]) {
+                    self.register_pipe(decl.names[0].clone(), decl.names[1].clone(), decl.span);
+                } else if let Some(cur) = self.scope_stack.last_mut() {
+                    for name in &decl.names {
+                        cur.shadowed_vars.insert(name.clone());
+                    }
                 }
             }
             Stmt::Assign { targets, values, span, .. } => {
@@ -187,6 +192,19 @@ impl ChannelLivenessChecker {
                     ForKind::Infinite => {}
                 }
                 self.push_scope();
+                if let Some(scope) = self.scope_stack.last_mut() {
+                    match kind {
+                        ForKind::Range { var, .. } => {
+                            scope.shadowed_vars.insert(var.clone());
+                        }
+                        ForKind::Iterate { vars, .. } => {
+                            for v in vars {
+                                scope.shadowed_vars.insert(v.clone());
+                            }
+                        }
+                        _ => {}
+                    }
+                }
                 for s in &body.stmts {
                     self.check_stmt(s);
                 }
@@ -208,6 +226,7 @@ impl ChannelLivenessChecker {
                 otherwise,
                 ..
             } => {
+                self.push_scope();
                 if let Some(i) = init {
                     self.check_stmt(i);
                 }
@@ -222,6 +241,7 @@ impl ChannelLivenessChecker {
                     self.check_stmt(eb);
                     self.pop_scope();
                 }
+                self.pop_scope();
             }
             Stmt::Block { block, .. } => {
                 self.push_scope();
@@ -233,10 +253,18 @@ impl ChannelLivenessChecker {
             Stmt::Match { subject, arms, .. } => {
                 self.check_expr(subject);
                 for arm in arms {
+                    self.push_scope();
+                    if let MatchPattern::Path {
+                        binding: Some(b), ..
+                    } = &arm.pattern
+                    {
+                        if let Some(scope) = self.scope_stack.last_mut() {
+                            scope.shadowed_vars.insert(b.clone());
+                        }
+                    }
                     if let Some(guard) = &arm.guard {
                         self.check_expr(guard);
                     }
-                    self.push_scope();
                     for s in &arm.body.stmts {
                         self.check_stmt(s);
                     }
@@ -306,6 +334,13 @@ impl ChannelLivenessChecker {
                         SelectArmKind::Default => {}
                     }
                     self.push_scope();
+                    if let SelectArmKind::Recv { names, .. } = &arm.kind {
+                        if let Some(scope) = self.scope_stack.last_mut() {
+                            for n in names {
+                                scope.shadowed_vars.insert(n.clone());
+                            }
+                        }
+                    }
                     for s in &arm.body.stmts {
                         self.check_stmt(s);
                     }
@@ -396,8 +431,13 @@ impl ChannelLivenessChecker {
             Expr::Try { operand, .. } => {
                 self.check_expr(operand);
             }
-            Expr::FnLit { body, .. } => {
+            Expr::FnLit { params, body, .. } => {
                 self.push_scope();
+                if let Some(scope) = self.scope_stack.last_mut() {
+                    for p in params {
+                        scope.shadowed_vars.insert(p.name.clone());
+                    }
+                }
                 for s in &body.stmts {
                     self.check_stmt(s);
                 }
@@ -438,13 +478,6 @@ impl ChannelLivenessChecker {
                     self.check_expr(&a.value);
                 }
             }
-            Expr::FnLit { body, .. } => {
-                self.push_scope();
-                for s in &body.stmts {
-                    self.check_stmt(s);
-                }
-                self.pop_scope();
-            }
             Expr::Receive { chan, span } => {
                 if let Some(cap) = self.get_cap_name(chan) {
                     if self.is_moved(&cap) {
@@ -482,6 +515,41 @@ impl ChannelLivenessChecker {
             Expr::Index { base, index, .. } => {
                 self.check_expr(base);
                 self.check_expr(index);
+            }
+            Expr::AddrOf { operand, .. } => {
+                self.check_expr(operand);
+            }
+            Expr::Slice { base, lo, hi, .. } => {
+                self.check_expr(base);
+                if let Some(lo) = lo {
+                    self.check_expr(lo);
+                }
+                if let Some(hi) = hi {
+                    self.check_expr(hi);
+                }
+            }
+            Expr::StructLit { fields, .. } => {
+                for f in fields {
+                    self.check_expr(&f.value);
+                }
+            }
+            Expr::SliceLit { items, .. } => {
+                for it in items {
+                    self.check_expr(it);
+                }
+            }
+            Expr::MapLit { entries, .. } => {
+                for (k, v) in entries {
+                    self.check_expr(k);
+                    self.check_expr(v);
+                }
+            }
+            Expr::Interp { parts, .. } => {
+                for part in parts {
+                    if let InterpPart::Expr(e) = part {
+                        self.check_expr(e);
+                    }
+                }
             }
             _ => {}
         }
@@ -540,13 +608,31 @@ impl ChannelLivenessChecker {
     }
 
     fn is_cap(&self, name: &str) -> bool {
-        self.cap_to_pipe.contains_key(name)
+        for scope in self.scope_stack.iter().rev() {
+            if scope.shadowed_vars.contains(name) {
+                return false;
+            }
+            for p in &scope.pipes {
+                if p.tx == name || p.rx == name {
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     fn is_moved(&self, name: &str) -> bool {
         for scope in self.scope_stack.iter().rev() {
+            if scope.shadowed_vars.contains(name) {
+                return false;
+            }
             if scope.moved_caps.contains(name) {
                 return true;
+            }
+            for p in &scope.pipes {
+                if p.tx == name || p.rx == name {
+                    return false;
+                }
             }
         }
         false
@@ -556,10 +642,24 @@ impl ChannelLivenessChecker {
         if let Some(scope) = self.scope_stack.last_mut() {
             scope.moved_caps.insert(name.to_string());
         }
+        for scope in self.scope_stack.iter_mut().rev() {
+            if scope.shadowed_vars.contains(name) {
+                return;
+            }
+            for p in &scope.pipes {
+                if p.tx == name || p.rx == name {
+                    scope.moved_caps.insert(name.to_string());
+                    return;
+                }
+            }
+        }
     }
 
     fn mark_tx_closed(&mut self, name: &str) {
         for scope in self.scope_stack.iter_mut().rev() {
+            if scope.shadowed_vars.contains(name) {
+                return;
+            }
             for p in &mut scope.pipes {
                 if p.tx == name {
                     p.tx_state = ChannelTypestate::Closed;
@@ -571,6 +671,9 @@ impl ChannelLivenessChecker {
 
     fn mark_tx_active(&mut self, name: &str) {
         for scope in self.scope_stack.iter_mut().rev() {
+            if scope.shadowed_vars.contains(name) {
+                return;
+            }
             for p in &mut scope.pipes {
                 if p.tx == name && p.tx_state == ChannelTypestate::Fresh {
                     p.tx_state = ChannelTypestate::Active;
@@ -582,6 +685,9 @@ impl ChannelLivenessChecker {
 
     fn mark_rx_drained(&mut self, name: &str) {
         for scope in self.scope_stack.iter_mut().rev() {
+            if scope.shadowed_vars.contains(name) {
+                return;
+            }
             for p in &mut scope.pipes {
                 if p.rx == name {
                     p.rx_state = ChannelTypestate::Drained;
@@ -593,6 +699,9 @@ impl ChannelLivenessChecker {
 
     fn mark_rx_active(&mut self, name: &str) {
         for scope in self.scope_stack.iter_mut().rev() {
+            if scope.shadowed_vars.contains(name) {
+                return;
+            }
             for p in &mut scope.pipes {
                 if p.rx == name && p.rx_state == ChannelTypestate::Fresh {
                     p.rx_state = ChannelTypestate::Active;
