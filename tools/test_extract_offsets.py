@@ -81,13 +81,13 @@ class ExtractOffsetsTests(unittest.TestCase):
             stderr="",
         )
         with patch.dict(os.environ, {"LC_ALL": "fr_FR.UTF-8", "LANGUAGE": "fr"}):
+            caller_env = os.environ.copy()
             with patch.object(extractor.subprocess, "run", return_value=proc) as run:
                 with contextlib.redirect_stdout(io.StringIO()):
                     extractor.main("test_binary")
             child_env = run.call_args.kwargs.get("env", {})
-            self.assertEqual(child_env.get("LC_ALL"), "C")
-            self.assertEqual(child_env.get("LANGUAGE"), "fr")
-            self.assertEqual(os.environ["LC_ALL"], "fr_FR.UTF-8")
+            self.assertEqual(child_env, {**caller_env, "LC_ALL": "C"})
+            self.assertEqual(os.environ.copy(), caller_env)
 
     def test_readelf_non_zero_fails(self):
         proc = subprocess.CompletedProcess(
