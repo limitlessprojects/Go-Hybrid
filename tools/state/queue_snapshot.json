@@ -8,8 +8,8 @@
   "author": {
    "login": "openotas"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -48,8 +48,8 @@
   "author": {
    "login": "timatym1"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": []
   },
@@ -82,8 +82,8 @@
   "author": {
    "login": "timatym1"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": []
   },
@@ -116,8 +116,8 @@
   "author": {
    "login": "myttttttt"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": []
   },
@@ -190,8 +190,8 @@
   "author": {
    "login": "Hugo-ui-cell"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": []
   },
@@ -224,8 +224,8 @@
   "author": {
    "login": "Urius-beta"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -264,8 +264,8 @@
   "author": {
    "login": "baysozautodev-gif"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": []
   },
@@ -298,8 +298,8 @@
   "author": {
    "login": "OssamaStar53"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -338,8 +338,8 @@
   "author": {
    "login": "rhys-mor"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": []
   },
@@ -372,8 +372,8 @@
   "author": {
    "login": "danielabrantes"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": []
   },
@@ -406,8 +406,8 @@
   "author": {
    "login": "Urius-beta"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": []
   },
@@ -440,8 +440,8 @@
   "author": {
    "login": "nathaniel360brock-prog"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": []
   },
@@ -474,8 +474,8 @@
   "author": {
    "login": "Urius-beta"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": []
   },
@@ -508,8 +508,8 @@
   "author": {
    "login": "duongtuan6598"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": []
   },
@@ -542,8 +542,8 @@
   "author": {
    "login": "tranhoangtu-it"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": []
   },
@@ -576,8 +576,8 @@
   "author": {
    "login": "rhys-mor"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": []
   },
@@ -610,8 +610,8 @@
   "author": {
    "login": "gr-peng"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": []
   },
@@ -644,8 +644,8 @@
   "author": {
    "login": "rhys-mor"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": []
   },
@@ -678,8 +678,8 @@
   "author": {
    "login": "dankezo"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": []
   },
@@ -752,8 +752,8 @@
   "author": {
    "login": "rhys-mor"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": []
   },
@@ -786,8 +786,8 @@
   "author": {
    "login": "rhys-mor"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -826,8 +826,8 @@
   "author": {
    "login": "rhys-mor"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": []
   },
@@ -845,8 +845,8 @@
     }
    ]
   },
-  "_age_days": 2.2,
-  "_idle_days": 2.2,
+  "_age_days": 2.3,
+  "_idle_days": 2.3,
   "_ci_rollup": "SUCCESS",
   "_suite_concls": {},
   "_labels": []
@@ -860,8 +860,8 @@
   "author": {
    "login": "zielpressaosom24-commits"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -900,8 +900,8 @@
   "author": {
    "login": "zielpressaosom24-commits"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -940,8 +940,8 @@
   "author": {
    "login": "pvhung1403"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -980,8 +980,8 @@
   "author": {
    "login": "dankezo"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -1020,8 +1020,8 @@
   "author": {
    "login": "dankezo"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -1060,8 +1060,8 @@
   "author": {
    "login": "dankezo"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -1100,8 +1100,8 @@
   "author": {
    "login": "rhys-mor"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -1180,8 +1180,8 @@
   "author": {
    "login": "BP202302"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -1220,8 +1220,8 @@
   "author": {
    "login": "rhys-mor"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": []
   },
@@ -1254,8 +1254,8 @@
   "author": {
    "login": "rhys-mor"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": []
   },
@@ -1288,8 +1288,8 @@
   "author": {
    "login": "autosur00"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -1328,8 +1328,8 @@
   "author": {
    "login": "autosur00"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -1368,8 +1368,8 @@
   "author": {
    "login": "dankezo"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -1408,8 +1408,8 @@
   "author": {
    "login": "autosur00"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -1448,8 +1448,8 @@
   "author": {
    "login": "autosur00"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -1488,8 +1488,8 @@
   "author": {
    "login": "autosur00"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -1528,8 +1528,8 @@
   "author": {
    "login": "autosur00"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -1648,8 +1648,8 @@
   "author": {
    "login": "BP202302"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -1688,8 +1688,8 @@
   "author": {
    "login": "dankezo"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -1728,8 +1728,8 @@
   "author": {
    "login": "aigrouphobinh"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -1768,8 +1768,8 @@
   "author": {
    "login": "Rajat-malhotra0"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -1808,8 +1808,8 @@
   "author": {
    "login": "dankezo"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -1848,8 +1848,8 @@
   "author": {
    "login": "javipozo73"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -1888,8 +1888,8 @@
   "author": {
    "login": "javipozo73"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -1928,8 +1928,8 @@
   "author": {
    "login": "bewfordq"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -1968,8 +1968,8 @@
   "author": {
    "login": "javipozo73"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -2008,8 +2008,8 @@
   "author": {
    "login": "bewfordq"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -2048,8 +2048,8 @@
   "author": {
    "login": "bewfordq"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -2088,8 +2088,8 @@
   "author": {
    "login": "bewfordq"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -2128,8 +2128,8 @@
   "author": {
    "login": "L1h7uu"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -2168,8 +2168,8 @@
   "author": {
    "login": "zulkifl0001"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -2208,8 +2208,8 @@
   "author": {
    "login": "LuoqingGu"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -2248,8 +2248,8 @@
   "author": {
    "login": "LuoqingGu"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -2288,8 +2288,8 @@
   "author": {
    "login": "LuoqingGu"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": []
   },
@@ -2322,8 +2322,8 @@
   "author": {
    "login": "LuoqingGu"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": []
   },
@@ -2356,8 +2356,8 @@
   "author": {
    "login": "javipozo73"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -2396,8 +2396,8 @@
   "author": {
    "login": "bewfordq"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -2436,8 +2436,8 @@
   "author": {
    "login": "javipozo73"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -2476,8 +2476,8 @@
   "author": {
    "login": "LuoqingGu"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -2516,8 +2516,8 @@
   "author": {
    "login": "bewfordq"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -2556,8 +2556,8 @@
   "author": {
    "login": "bewfordq"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -2596,8 +2596,8 @@
   "author": {
    "login": "zielpressaosom24-commits"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -2750,8 +2750,8 @@
   "author": {
    "login": "BaileyPillon"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -2790,8 +2790,8 @@
   "author": {
    "login": "wildbeast2025"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -2834,8 +2834,8 @@
   "author": {
    "login": "kylosonic"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -2878,8 +2878,8 @@
   "author": {
    "login": "avgvcoding"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -2926,8 +2926,8 @@
   "author": {
    "login": "aobuttuong-eng"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -2970,8 +2970,8 @@
   "author": {
    "login": "tranhoangtu-it"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -3014,8 +3014,8 @@
   "author": {
    "login": "aobuttuong-eng"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -3058,8 +3058,8 @@
   "author": {
    "login": "BP202302"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -3098,8 +3098,8 @@
   "author": {
    "login": "Urius-beta"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -3142,8 +3142,8 @@
   "author": {
    "login": "ocakciomursel-pixel"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -3182,8 +3182,8 @@
   "author": {
    "login": "Urius-beta"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -3222,8 +3222,8 @@
   "author": {
    "login": "slow6r"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -3248,7 +3248,7 @@
     }
    ]
   },
-  "_age_days": 4.9,
+  "_age_days": 5.0,
   "_idle_days": 0.0,
   "_ci_rollup": "SUCCESS",
   "_suite_concls": {},
@@ -3266,8 +3266,8 @@
   "author": {
    "login": "slow6r"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -3344,8 +3344,8 @@
   "author": {
    "login": "BP202302"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -3388,8 +3388,8 @@
   "author": {
    "login": "SuperPiIot"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -3432,8 +3432,8 @@
   "author": {
    "login": "SuperPiIot"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -3476,8 +3476,8 @@
   "author": {
    "login": "bewfordq"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -3520,8 +3520,8 @@
   "author": {
    "login": "adrian-andrzjewski"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -3564,8 +3564,8 @@
   "author": {
    "login": "wildbeast2025"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -3608,8 +3608,8 @@
   "author": {
    "login": "bewfordq"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -3652,8 +3652,8 @@
   "author": {
    "login": "VaibhavAswal"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -3696,8 +3696,8 @@
   "author": {
    "login": "huyvv533"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -3780,8 +3780,8 @@
   "author": {
    "login": "gorky117-cell"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "CONFLICTING",
+  "mergeStateStatus": "DIRTY",
   "labels": {
    "nodes": [
     {
@@ -3820,8 +3820,8 @@
   "author": {
    "login": "gorky117-cell"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "CONFLICTING",
+  "mergeStateStatus": "DIRTY",
   "labels": {
    "nodes": [
     {
@@ -3860,8 +3860,8 @@
   "author": {
    "login": "BP202302"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -3900,8 +3900,8 @@
   "author": {
    "login": "BP202302"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -3940,8 +3940,8 @@
   "author": {
    "login": "avgvcoding"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -3984,8 +3984,8 @@
   "author": {
    "login": "huyvv533"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -4028,8 +4028,8 @@
   "author": {
    "login": "avgvcoding"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -4076,8 +4076,8 @@
   "author": {
    "login": "slow6r"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -4120,8 +4120,8 @@
   "author": {
    "login": "slow6r"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -4164,8 +4164,8 @@
   "author": {
    "login": "slow6r"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -4208,8 +4208,8 @@
   "author": {
    "login": "avgvcoding"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -4252,8 +4252,8 @@
   "author": {
    "login": "pepedesigner"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -4296,8 +4296,8 @@
   "author": {
    "login": "pepedesigner"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -4344,8 +4344,8 @@
   "author": {
    "login": "pepedesigner"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -4388,8 +4388,8 @@
   "author": {
    "login": "pepedesigner"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -4432,8 +4432,8 @@
   "author": {
    "login": "zulkifl0001"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -4476,8 +4476,8 @@
   "author": {
    "login": "zulkifl0001"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -4516,8 +4516,8 @@
   "author": {
    "login": "slow6r"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -4648,8 +4648,8 @@
   "author": {
    "login": "bewfordq"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -4692,8 +4692,8 @@
   "author": {
    "login": "gorky117-cell"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -4716,7 +4716,7 @@
    ]
   },
   "_age_days": 5.9,
-  "_idle_days": 0.3,
+  "_idle_days": 0.4,
   "_ci_rollup": "SUCCESS",
   "_suite_concls": {},
   "_labels": [
@@ -4732,8 +4732,8 @@
   "author": {
    "login": "gorky117-cell"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -4772,8 +4772,8 @@
   "author": {
    "login": "gorky117-cell"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -4812,8 +4812,8 @@
   "author": {
    "login": "gorky117-cell"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -4852,8 +4852,8 @@
   "author": {
    "login": "SuperPiIot"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -4896,8 +4896,8 @@
   "author": {
    "login": "SuperPiIot"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -4940,8 +4940,8 @@
   "author": {
    "login": "SuperPiIot"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -4984,8 +4984,8 @@
   "author": {
    "login": "gramssz"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -5196,8 +5196,8 @@
   "author": {
    "login": "sss2269-hub"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -5450,8 +5450,8 @@
   "author": {
    "login": "matrixneoaiagent"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -5690,7 +5690,7 @@
     }
    ]
   },
-  "_age_days": 7.9,
+  "_age_days": 8.0,
   "_idle_days": 0.0,
   "_ci_rollup": "NONE",
   "_suite_concls": {},
@@ -5834,8 +5834,8 @@
   "author": {
    "login": "kestreldevstudio"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -5878,7 +5878,7 @@
   "author": {
    "login": "kestreldevstudio"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -5964,7 +5964,7 @@
   "author": {
    "login": "SuperPiIot"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -6008,7 +6008,7 @@
   "author": {
    "login": "SuperPiIot"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -6052,7 +6052,7 @@
   "author": {
    "login": "SuperPiIot"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -6096,7 +6096,7 @@
   "author": {
    "login": "SuperPiIot"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -6140,7 +6140,7 @@
   "author": {
    "login": "gorky117-cell"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -6180,7 +6180,7 @@
   "author": {
    "login": "gorky117-cell"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -6220,7 +6220,7 @@
   "author": {
    "login": "gorky117-cell"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -6338,7 +6338,7 @@
   "author": {
    "login": "nuvoraxis"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -6382,7 +6382,7 @@
   "author": {
    "login": "SuperPiIot"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -6426,7 +6426,7 @@
   "author": {
    "login": "SuperPiIot"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -6470,7 +6470,7 @@
   "author": {
    "login": "SuperPiIot"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -6514,7 +6514,7 @@
   "author": {
    "login": "SuperPiIot"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -6684,7 +6684,7 @@
   "author": {
    "login": "dankezo"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -6732,7 +6732,7 @@
   "author": {
    "login": "jonny898989"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -6776,7 +6776,7 @@
   "author": {
    "login": "jonny898989"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -6862,7 +6862,7 @@
   "author": {
    "login": "jonny898989"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -6906,7 +6906,7 @@
   "author": {
    "login": "avgvcoding"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -7076,7 +7076,7 @@
   "author": {
    "login": "1QDeath"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -7204,7 +7204,7 @@
   "author": {
    "login": "SuperPiIot"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -7248,7 +7248,7 @@
   "author": {
    "login": "SuperPiIot"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -7466,7 +7466,7 @@
   "author": {
    "login": "stmr"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -7492,7 +7492,7 @@
     }
    ]
   },
-  "_age_days": 9.7,
+  "_age_days": 9.8,
   "_idle_days": 0.0,
   "_ci_rollup": "SUCCESS",
   "_suite_concls": {},
@@ -7510,7 +7510,7 @@
   "author": {
    "login": "SuperPiIot"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -7554,7 +7554,7 @@
   "author": {
    "login": "SuperPiIot"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -7598,7 +7598,7 @@
   "author": {
    "login": "avgvcoding"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -7642,7 +7642,7 @@
   "author": {
    "login": "aryansanganti"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -7686,7 +7686,7 @@
   "author": {
    "login": "aryansanganti"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -7730,7 +7730,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -7774,7 +7774,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -7818,7 +7818,7 @@
   "author": {
    "login": "SuperPiIot"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -7862,7 +7862,7 @@
   "author": {
    "login": "gorky117-cell"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -7902,7 +7902,7 @@
   "author": {
    "login": "marshmallownynja"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -7946,7 +7946,7 @@
   "author": {
    "login": "stmr"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -7990,7 +7990,7 @@
   "author": {
    "login": "stmr"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -8078,7 +8078,7 @@
   "author": {
    "login": "nuvoraxis"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -8122,7 +8122,7 @@
   "author": {
    "login": "marshmallownynja"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -8166,7 +8166,7 @@
   "author": {
    "login": "nuvoraxis"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -8210,7 +8210,7 @@
   "author": {
    "login": "CrowAleksito"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -8254,7 +8254,7 @@
   "author": {
    "login": "CrowAleksito"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -8298,7 +8298,7 @@
   "author": {
    "login": "gorky117-cell"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -8338,7 +8338,7 @@
   "author": {
    "login": "gorky117-cell"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -8418,7 +8418,7 @@
   "author": {
    "login": "shanjiaming"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -8458,7 +8458,7 @@
   "author": {
    "login": "Kefia-02"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -8502,7 +8502,7 @@
   "author": {
    "login": "gorky117-cell"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -8542,7 +8542,7 @@
   "author": {
    "login": "wminno"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -8586,7 +8586,7 @@
   "author": {
    "login": "KQuaneo"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -8672,7 +8672,7 @@
   "author": {
    "login": "marshmallownynja"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -8716,7 +8716,7 @@
   "author": {
    "login": "burtucalfistel"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -8760,7 +8760,7 @@
   "author": {
    "login": "burtucalfistel"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -8804,7 +8804,7 @@
   "author": {
    "login": "hungdaimedia-gif"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -8848,8 +8848,8 @@
   "author": {
    "login": "dankezo"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -8892,7 +8892,7 @@
   "author": {
    "login": "kestreldevstudio"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -8976,7 +8976,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -9020,7 +9020,7 @@
   "author": {
    "login": "Babbaragga"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -9064,7 +9064,7 @@
   "author": {
    "login": "jpereyra243-byte"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -9108,7 +9108,7 @@
   "author": {
    "login": "hungdaimedia-gif"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -9198,7 +9198,7 @@
   "author": {
    "login": "1QDeath"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -9242,7 +9242,7 @@
   "author": {
    "login": "zuojundeng-afk"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -9286,7 +9286,7 @@
   "author": {
    "login": "zuojundeng-afk"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -9330,7 +9330,7 @@
   "author": {
    "login": "hungdaimedia-gif"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -9378,7 +9378,7 @@
   "author": {
    "login": "hungdaimedia-gif"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -9426,7 +9426,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -9470,7 +9470,7 @@
   "author": {
    "login": "dankezo"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -9514,7 +9514,7 @@
   "author": {
    "login": "SuperPiIot"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -9540,7 +9540,7 @@
     }
    ]
   },
-  "_age_days": 15.6,
+  "_age_days": 15.7,
   "_idle_days": 0.0,
   "_ci_rollup": "SUCCESS",
   "_suite_concls": {},
@@ -9558,7 +9558,7 @@
   "author": {
    "login": "SuperPiIot"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -9602,7 +9602,7 @@
   "author": {
    "login": "SuperPiIot"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -9646,7 +9646,7 @@
   "author": {
    "login": "SuperPiIot"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -9690,7 +9690,7 @@
   "author": {
    "login": "SuperPiIot"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -9734,7 +9734,7 @@
   "author": {
    "login": "stmr"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -9778,7 +9778,7 @@
   "author": {
    "login": "stmr"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -9822,7 +9822,7 @@
   "author": {
    "login": "stmr"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -9874,7 +9874,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -9918,7 +9918,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -9962,7 +9962,7 @@
   "author": {
    "login": "nevercanner"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -10006,7 +10006,7 @@
   "author": {
    "login": "romanfjose"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -10054,7 +10054,7 @@
   "author": {
    "login": "romanfjose"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -10094,7 +10094,7 @@
   "author": {
    "login": "dev-shiki"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -10138,8 +10138,8 @@
   "author": {
    "login": "dankezo"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -10182,7 +10182,7 @@
   "author": {
    "login": "dev-shiki"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -10230,7 +10230,7 @@
   "author": {
    "login": "jshywb"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -10279,7 +10279,7 @@
    "login": "gorky117-cell"
   },
   "mergeable": "CONFLICTING",
-  "mergeStateStatus": "DIRTY",
+  "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
     {
@@ -10301,7 +10301,7 @@
     }
    ]
   },
-  "_age_days": 17.2,
+  "_age_days": 17.3,
   "_idle_days": 0.0,
   "_ci_rollup": "SUCCESS",
   "_suite_concls": {},
@@ -10318,7 +10318,7 @@
   "author": {
    "login": "stmr"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -10362,7 +10362,7 @@
   "author": {
    "login": "stmr"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -10406,7 +10406,7 @@
   "author": {
    "login": "stmr"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -10498,7 +10498,7 @@
   "author": {
    "login": "SuperPiIot"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -10588,7 +10588,7 @@
   "author": {
    "login": "jorge123255"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -10632,7 +10632,7 @@
   "author": {
    "login": "SuperPiIot"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -10676,7 +10676,7 @@
   "author": {
    "login": "SuperPiIot"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -10720,7 +10720,7 @@
   "author": {
    "login": "SuperPiIot"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -10764,7 +10764,7 @@
   "author": {
    "login": "SuperPiIot"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -10808,7 +10808,7 @@
   "author": {
    "login": "SuperPiIot"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -10940,7 +10940,7 @@
   "author": {
    "login": "tremendare"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -11016,7 +11016,7 @@
   "author": {
    "login": "Khanhtnq"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -11060,7 +11060,7 @@
   "author": {
    "login": "z2vn7g8nhp-beep"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -11104,7 +11104,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -11148,7 +11148,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -11192,7 +11192,7 @@
   "author": {
    "login": "Khanhtnq"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -11270,7 +11270,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -11356,7 +11356,7 @@
   "author": {
    "login": "ocakciomursel-pixel"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -11442,7 +11442,7 @@
   "author": {
    "login": "ocakciomursel-pixel"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -11486,7 +11486,7 @@
   "author": {
    "login": "ocakciomursel-pixel"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -11622,7 +11622,7 @@
   "author": {
    "login": "huangbuqubunao-alt"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -11666,7 +11666,7 @@
   "author": {
    "login": "huangbuqubunao-alt"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -11710,7 +11710,7 @@
   "author": {
    "login": "SuperPiIot"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -11754,7 +11754,7 @@
   "author": {
    "login": "bonnhatnguyen"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -11840,7 +11840,7 @@
   "author": {
    "login": "SuperPiIot"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -11888,7 +11888,7 @@
   "author": {
    "login": "Yumihariii"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -11932,7 +11932,7 @@
   "author": {
    "login": "matrixneoaiagent"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -12016,8 +12016,8 @@
   "author": {
    "login": "gorky117-cell"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "CONFLICTING",
+  "mergeStateStatus": "DIRTY",
   "labels": {
    "nodes": [
     {
@@ -12100,8 +12100,8 @@
   "author": {
    "login": "Mekdou23"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -12144,7 +12144,7 @@
   "author": {
    "login": "ocakciomursel-pixel"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -12170,7 +12170,7 @@
     }
    ]
   },
-  "_age_days": 21.1,
+  "_age_days": 21.2,
   "_idle_days": 0.0,
   "_ci_rollup": "SUCCESS",
   "_suite_concls": {},
@@ -12188,7 +12188,7 @@
   "author": {
    "login": "Khanhtnq"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -12232,7 +12232,7 @@
   "author": {
    "login": "Mekdou23"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -12276,7 +12276,7 @@
   "author": {
    "login": "Mekdou23"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -12324,7 +12324,7 @@
   "author": {
    "login": "Mekdou23"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -12368,7 +12368,7 @@
   "author": {
    "login": "Khanhtnq"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -12412,7 +12412,7 @@
   "author": {
    "login": "seenorht"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -12452,7 +12452,7 @@
   "author": {
    "login": "Mekdou23"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -12496,7 +12496,7 @@
   "author": {
    "login": "Mekdou23"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -12540,7 +12540,7 @@
   "author": {
    "login": "Mekdou23"
   },
-  "mergeable": "MERGEABLE",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -12584,8 +12584,8 @@
   "author": {
    "login": "BP202302"
   },
-  "mergeable": "UNKNOWN",
-  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "BEHIND",
   "labels": {
    "nodes": [
     {
@@ -12625,7 +12625,7 @@
    "login": "gorky117-cell"
   },
   "mergeable": "CONFLICTING",
-  "mergeStateStatus": "DIRTY",
+  "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
     {
@@ -12664,7 +12664,7 @@
   "author": {
    "login": "seenorht"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -12708,7 +12708,7 @@
   "author": {
    "login": "ocakciomursel-pixel"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -12752,7 +12752,7 @@
   "author": {
    "login": "ocakciomursel-pixel"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -12796,7 +12796,7 @@
   "author": {
    "login": "ocakciomursel-pixel"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -12840,7 +12840,7 @@
   "author": {
    "login": "ocakciomursel-pixel"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -12884,7 +12884,7 @@
   "author": {
    "login": "ocakciomursel-pixel"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -12928,7 +12928,7 @@
   "author": {
    "login": "ocakciomursel-pixel"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -13014,7 +13014,7 @@
   "author": {
    "login": "seenorht"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -13062,7 +13062,7 @@
   "author": {
    "login": "PINYOPATTANAWASANPORN"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -13145,7 +13145,7 @@
    "login": "gorky117-cell"
   },
   "mergeable": "MERGEABLE",
-  "mergeStateStatus": "BLOCKED",
+  "mergeStateStatus": "CLEAN",
   "labels": {
    "nodes": [
     {
@@ -13184,7 +13184,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -13228,7 +13228,7 @@
   "author": {
    "login": "Khanhtnq"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -13272,7 +13272,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -13316,7 +13316,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -13360,7 +13360,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -13404,7 +13404,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -13448,7 +13448,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -13582,7 +13582,7 @@
   "author": {
    "login": "CrowAleksito"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -13754,7 +13754,7 @@
   "author": {
    "login": "Anekenonso"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -13798,7 +13798,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -13846,7 +13846,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -13890,7 +13890,7 @@
   "author": {
    "login": "Yumihariii"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -14048,7 +14048,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -14172,7 +14172,7 @@
   "author": {
    "login": "CrowAleksito"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -14258,7 +14258,7 @@
   "author": {
    "login": "gorky117-cell"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -14302,7 +14302,7 @@
   "author": {
    "login": "gorky117-cell"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -14346,7 +14346,7 @@
   "author": {
    "login": "deamybro"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -14390,7 +14390,7 @@
   "author": {
    "login": "SuperPiIot"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -14472,7 +14472,7 @@
   "author": {
    "login": "SuperPiIot"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -14520,7 +14520,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -14780,7 +14780,7 @@
   "author": {
    "login": "bradwue313"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -14912,7 +14912,7 @@
   "author": {
    "login": "bradwue313"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -15002,7 +15002,7 @@
   "author": {
    "login": "gorky117-cell"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -15046,7 +15046,7 @@
   "author": {
    "login": "gorky117-cell"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -15090,7 +15090,7 @@
   "author": {
    "login": "bradwue313"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -15138,7 +15138,7 @@
   "author": {
    "login": "linkyang01"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -15182,7 +15182,7 @@
   "author": {
    "login": "gorky117-cell"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -15226,7 +15226,7 @@
   "author": {
    "login": "gorky117-cell"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -15270,7 +15270,7 @@
   "author": {
    "login": "liudabo-art"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -15358,7 +15358,7 @@
   "author": {
    "login": "bradwue313"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -15406,7 +15406,7 @@
   "author": {
    "login": "mischievousdeveloper"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -15454,7 +15454,7 @@
   "author": {
    "login": "bradwue313"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -15502,7 +15502,7 @@
   "author": {
    "login": "bradwue313"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -15770,7 +15770,7 @@
   "author": {
    "login": "jpereyra243-byte"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -15898,7 +15898,7 @@
   "author": {
    "login": "coast9x72"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -15984,7 +15984,7 @@
   "author": {
    "login": "zongsm-cmyk"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -16028,7 +16028,7 @@
   "author": {
    "login": "coast9x72"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -16068,7 +16068,7 @@
   "author": {
    "login": "zongsm-cmyk"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -16112,7 +16112,7 @@
   "author": {
    "login": "coast9x72"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -16152,7 +16152,7 @@
   "author": {
    "login": "coast9x72"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -16192,7 +16192,7 @@
   "author": {
    "login": "coast9x72"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -16232,7 +16232,7 @@
   "author": {
    "login": "coast9x72"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -16272,7 +16272,7 @@
   "author": {
    "login": "coast9x72"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -16312,7 +16312,7 @@
   "author": {
    "login": "zongsm-cmyk"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -16356,7 +16356,7 @@
   "author": {
    "login": "coast9x72"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -16708,7 +16708,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -16752,7 +16752,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -16796,7 +16796,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -16924,7 +16924,7 @@
   "author": {
    "login": "Yumihariii"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -16968,7 +16968,7 @@
   "author": {
    "login": "bradwue313"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -17008,7 +17008,7 @@
   "author": {
    "login": "bradwue313"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -17048,7 +17048,7 @@
   "author": {
    "login": "bradwue313"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -17088,7 +17088,7 @@
   "author": {
    "login": "CrowAleksito"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -17132,7 +17132,7 @@
   "author": {
    "login": "theheiszt"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -17172,7 +17172,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -17344,7 +17344,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -17432,7 +17432,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -17480,7 +17480,7 @@
   "author": {
    "login": "marhabynova"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -17520,7 +17520,7 @@
   "author": {
    "login": "marhabynova"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -17598,7 +17598,7 @@
   "author": {
    "login": "bradwue313"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -17646,7 +17646,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -17690,7 +17690,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -17738,7 +17738,7 @@
   "author": {
    "login": "Primuez"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -17876,7 +17876,7 @@
   "author": {
    "login": "akashmanjunath2505"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -17924,7 +17924,7 @@
   "author": {
    "login": "akashmanjunath2505"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -17968,7 +17968,7 @@
   "author": {
    "login": "jpereyra243-byte"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -18008,7 +18008,7 @@
   "author": {
    "login": "harikuncung"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -18104,7 +18104,7 @@
   "author": {
    "login": "jpereyra243-byte"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -18188,7 +18188,7 @@
   "author": {
    "login": "balckwell"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -18232,7 +18232,7 @@
   "author": {
    "login": "CarlitoDon"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -18272,7 +18272,7 @@
   "author": {
    "login": "petrarka"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -18316,7 +18316,7 @@
   "author": {
    "login": "jpereyra243-byte"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -18356,7 +18356,7 @@
   "author": {
    "login": "jpereyra243-byte"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -18396,7 +18396,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -18440,7 +18440,7 @@
   "author": {
    "login": "jpereyra243-byte"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -18488,7 +18488,7 @@
   "author": {
    "login": "cryptowebbuild"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -18536,7 +18536,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -18576,7 +18576,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -18624,7 +18624,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -18668,7 +18668,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -18716,7 +18716,7 @@
   "author": {
    "login": "vanshshah11"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -18760,7 +18760,7 @@
   "author": {
    "login": "vanshshah11"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -18804,7 +18804,7 @@
   "author": {
    "login": "vanshshah11"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -18852,7 +18852,7 @@
   "author": {
    "login": "vanshshah11"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -18900,7 +18900,7 @@
   "author": {
    "login": "vanshshah11"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -18944,7 +18944,7 @@
   "author": {
    "login": "CarlitoDon"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -18984,7 +18984,7 @@
   "author": {
    "login": "vanshshah11"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -19028,7 +19028,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -19076,7 +19076,7 @@
   "author": {
    "login": "Yumihariii"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -19120,7 +19120,7 @@
   "author": {
    "login": "vanshshah11"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -19160,7 +19160,7 @@
   "author": {
    "login": "vanshshah11"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -19200,7 +19200,7 @@
   "author": {
    "login": "vanshshah11"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -19240,7 +19240,7 @@
   "author": {
    "login": "Shokun123"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -19284,7 +19284,7 @@
   "author": {
    "login": "nyxlabs29-cyber"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -19324,7 +19324,7 @@
   "author": {
    "login": "Shokun123"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -19368,7 +19368,7 @@
   "author": {
    "login": "arin30"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -19412,7 +19412,7 @@
   "author": {
    "login": "vanshshah11"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -19435,7 +19435,7 @@
     }
    ]
   },
-  "_age_days": 28.6,
+  "_age_days": 28.7,
   "_idle_days": 0.0,
   "_ci_rollup": "SUCCESS",
   "_suite_concls": {},
@@ -19452,7 +19452,7 @@
   "author": {
    "login": "vanshshah11"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -19492,7 +19492,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -19536,7 +19536,7 @@
   "author": {
    "login": "jhrch7"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -19584,7 +19584,7 @@
   "author": {
    "login": "Oepjdihc2008"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -19632,7 +19632,7 @@
   "author": {
    "login": "kalidatuna"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -19680,7 +19680,7 @@
   "author": {
    "login": "jhrch7"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -19728,7 +19728,7 @@
   "author": {
    "login": "Oepjdihc2008"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -19776,7 +19776,7 @@
   "author": {
    "login": "jhrch7"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -19820,7 +19820,7 @@
   "author": {
    "login": "pedromineo"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -19860,7 +19860,7 @@
   "author": {
    "login": "adam123gale-byte"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -19900,7 +19900,7 @@
   "author": {
    "login": "adam123gale-byte"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -19944,7 +19944,7 @@
   "author": {
    "login": "adam123gale-byte"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -19988,7 +19988,7 @@
   "author": {
    "login": "kalidatuna"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -20032,7 +20032,7 @@
   "author": {
    "login": "adam123gale-byte"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -20076,7 +20076,7 @@
   "author": {
    "login": "adam123gale-byte"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -20120,7 +20120,7 @@
   "author": {
    "login": "adam123gale-byte"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -20164,7 +20164,7 @@
   "author": {
    "login": "kalidatuna"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -20212,7 +20212,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -20256,7 +20256,7 @@
   "author": {
    "login": "bisyoukan"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -20296,7 +20296,7 @@
   "author": {
    "login": "bisyoukan"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -20340,7 +20340,7 @@
   "author": {
    "login": "adam123gale-byte"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -20388,7 +20388,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -20432,7 +20432,7 @@
   "author": {
    "login": "adam123gale-byte"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -20476,7 +20476,7 @@
   "author": {
    "login": "adam123gale-byte"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -20524,7 +20524,7 @@
   "author": {
    "login": "adam123gale-byte"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -20568,7 +20568,7 @@
   "author": {
    "login": "coast9x72"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -20612,7 +20612,7 @@
   "author": {
    "login": "pedromineo"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -20656,7 +20656,7 @@
   "author": {
    "login": "pythonyx135793"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -20696,7 +20696,7 @@
   "author": {
    "login": "adam123gale-byte"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -20736,7 +20736,7 @@
   "author": {
    "login": "pythonyx135793"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -20776,7 +20776,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -20820,7 +20820,7 @@
   "author": {
    "login": "pythonyx135793"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -20860,7 +20860,7 @@
   "author": {
    "login": "pythonyx135793"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -20904,7 +20904,7 @@
   "author": {
    "login": "pythonyx135793"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -20944,7 +20944,7 @@
   "author": {
    "login": "adam123gale-byte"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -20988,7 +20988,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -21032,7 +21032,7 @@
   "author": {
    "login": "adam123gale-byte"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -21076,7 +21076,7 @@
   "author": {
    "login": "alexrayyandev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -21120,7 +21120,7 @@
   "author": {
    "login": "adam123gale-byte"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -21168,7 +21168,7 @@
   "author": {
    "login": "jpereyra243-byte"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -21212,7 +21212,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -21256,7 +21256,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -21300,7 +21300,7 @@
   "author": {
    "login": "adam123gale-byte"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -21344,7 +21344,7 @@
   "author": {
    "login": "Shokun123"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -21388,7 +21388,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -21432,7 +21432,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -21476,7 +21476,7 @@
   "author": {
    "login": "pythonyx135793"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -21516,7 +21516,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -21560,7 +21560,7 @@
   "author": {
    "login": "jhrch7"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -21604,7 +21604,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -21648,7 +21648,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -21688,7 +21688,7 @@
   "author": {
    "login": "coast9x72"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -21732,7 +21732,7 @@
   "author": {
    "login": "nyxlabs29-cyber"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -21772,7 +21772,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -21820,7 +21820,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -21864,7 +21864,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -21908,7 +21908,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -21952,7 +21952,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -22000,7 +22000,7 @@
   "author": {
    "login": "coast9x72"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -22044,7 +22044,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -22088,7 +22088,7 @@
   "author": {
    "login": "jpereyra243-byte"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -22136,7 +22136,7 @@
   "author": {
    "login": "kalidatuna"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -22184,7 +22184,7 @@
   "author": {
    "login": "jpereyra243-byte"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -22228,7 +22228,7 @@
   "author": {
    "login": "Shokun123"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -22322,7 +22322,7 @@
   "author": {
    "login": "adam123gale-byte"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -22362,7 +22362,7 @@
   "author": {
    "login": "adam123gale-byte"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -22410,7 +22410,7 @@
   "author": {
    "login": "GodAtFN21"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -22458,7 +22458,7 @@
   "author": {
    "login": "jpereyra243-byte"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -22498,7 +22498,7 @@
   "author": {
    "login": "GodAtFN21"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -22546,7 +22546,7 @@
   "author": {
    "login": "jpereyra243-byte"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -22590,7 +22590,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -22638,7 +22638,7 @@
   "author": {
    "login": "tbvjghdud"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -22686,7 +22686,7 @@
   "author": {
    "login": "adam123gale-byte"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -22734,7 +22734,7 @@
   "author": {
    "login": "nyxlabs29-cyber"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -22778,7 +22778,7 @@
   "author": {
    "login": "jpereyra243-byte"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -22862,7 +22862,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -22910,7 +22910,7 @@
   "author": {
    "login": "coast9x72"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -22958,7 +22958,7 @@
   "author": {
    "login": "coast9x72"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -23002,7 +23002,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -23046,7 +23046,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -23094,7 +23094,7 @@
   "author": {
    "login": "coast9x72"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -23142,7 +23142,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -23190,7 +23190,7 @@
   "author": {
    "login": "coast9x72"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -23238,7 +23238,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -23286,7 +23286,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -23330,7 +23330,7 @@
   "author": {
    "login": "coast9x72"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -23378,7 +23378,7 @@
   "author": {
    "login": "coast9x72"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -23426,7 +23426,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -23474,7 +23474,7 @@
   "author": {
    "login": "coast9x72"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -23518,7 +23518,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -23566,7 +23566,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -23614,7 +23614,7 @@
   "author": {
    "login": "nyxlabs29-cyber"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -23658,7 +23658,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -23706,7 +23706,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -23754,7 +23754,7 @@
   "author": {
    "login": "alexrayyandev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -23844,7 +23844,7 @@
   "author": {
    "login": "Oepjdihc2008"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -23892,7 +23892,7 @@
   "author": {
    "login": "theheiszt"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -23940,7 +23940,7 @@
   "author": {
    "login": "nyxlabs29-cyber"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -23988,7 +23988,7 @@
   "author": {
    "login": "carelessdept"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -24028,7 +24028,7 @@
   "author": {
    "login": "theheiszt"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -24076,7 +24076,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -24124,7 +24124,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -24172,7 +24172,7 @@
   "author": {
    "login": "coast9x72"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -24216,7 +24216,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -24264,7 +24264,7 @@
   "author": {
    "login": "nyxlabs29-cyber"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -24312,7 +24312,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -24356,7 +24356,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -24404,7 +24404,7 @@
   "author": {
    "login": "Avikisback"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -24452,7 +24452,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -24496,7 +24496,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -24544,7 +24544,7 @@
   "author": {
    "login": "theheiszt"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -24588,7 +24588,7 @@
   "author": {
    "login": "nyxlabs29-cyber"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -24636,7 +24636,7 @@
   "author": {
    "login": "rafagil11"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -24676,7 +24676,7 @@
   "author": {
    "login": "Dimany4"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -24724,7 +24724,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -24772,7 +24772,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -24816,7 +24816,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -24864,7 +24864,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -24912,7 +24912,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -24956,7 +24956,7 @@
   "author": {
    "login": "Dimany4"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -25004,7 +25004,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -25048,7 +25048,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -25092,7 +25092,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -25140,7 +25140,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -25184,7 +25184,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -25228,7 +25228,7 @@
   "author": {
    "login": "ket4min-susan"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -25272,7 +25272,7 @@
   "author": {
    "login": "ket4min-susan"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -25324,7 +25324,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -25372,7 +25372,7 @@
   "author": {
    "login": "ket4min-susan"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -25416,7 +25416,7 @@
   "author": {
    "login": "hardik4love-lang"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -25464,7 +25464,7 @@
   "author": {
    "login": "ket4min-susan"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -25508,7 +25508,7 @@
   "author": {
    "login": "nyxlabs29-cyber"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -25556,7 +25556,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -25604,7 +25604,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -25652,7 +25652,7 @@
   "author": {
    "login": "Dimany4"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -25700,7 +25700,7 @@
   "author": {
    "login": "Dimany4"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -25748,7 +25748,7 @@
   "author": {
    "login": "alexrayyandev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -25796,7 +25796,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -25844,7 +25844,7 @@
   "author": {
    "login": "hardik4love-lang"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -25892,7 +25892,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -25936,7 +25936,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -25980,7 +25980,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -26028,7 +26028,7 @@
   "author": {
    "login": "Dimany4"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -26072,7 +26072,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -26120,7 +26120,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -26168,7 +26168,7 @@
   "author": {
    "login": "alexrayyandev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -26216,7 +26216,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -26260,7 +26260,7 @@
   "author": {
    "login": "alexrayyandev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -26308,7 +26308,7 @@
   "author": {
    "login": "Dimany4"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -26356,7 +26356,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -26446,7 +26446,7 @@
   "author": {
    "login": "Dimany4"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -26490,7 +26490,7 @@
   "author": {
    "login": "alexrayyandev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -26538,7 +26538,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -26582,7 +26582,7 @@
   "author": {
    "login": "nyxlabs29-cyber"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -26630,7 +26630,7 @@
   "author": {
    "login": "Dimany4"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -26674,7 +26674,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -26718,7 +26718,7 @@
   "author": {
    "login": "Dimany4"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -26762,7 +26762,7 @@
   "author": {
    "login": "alexrayyandev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -26810,7 +26810,7 @@
   "author": {
    "login": "Dimany4"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -26854,7 +26854,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -26902,7 +26902,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -26950,7 +26950,7 @@
   "author": {
    "login": "Dimany4"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -26994,7 +26994,7 @@
   "author": {
    "login": "nyxlabs29-cyber"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -27042,7 +27042,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -27086,7 +27086,7 @@
   "author": {
    "login": "Dimany4"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -27130,7 +27130,7 @@
   "author": {
    "login": "alexrayyandev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -27178,7 +27178,7 @@
   "author": {
    "login": "Dimany4"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -27222,7 +27222,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -27266,7 +27266,7 @@
   "author": {
    "login": "nyxlabs29-cyber"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -27314,7 +27314,7 @@
   "author": {
    "login": "Mudls"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -27358,7 +27358,7 @@
   "author": {
    "login": "alexrayyandev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -27444,7 +27444,7 @@
   "author": {
    "login": "carelessdept"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -27492,7 +27492,7 @@
   "author": {
    "login": "carelessdept"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -27540,7 +27540,7 @@
   "author": {
    "login": "carelessdept"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -27588,7 +27588,7 @@
   "author": {
    "login": "Dimany4"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -27632,7 +27632,7 @@
   "author": {
    "login": "Dimany4"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -27676,7 +27676,7 @@
   "author": {
    "login": "carelessdept"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -27724,7 +27724,7 @@
   "author": {
    "login": "carelessdept"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -27772,7 +27772,7 @@
   "author": {
    "login": "Dimany4"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -27816,7 +27816,7 @@
   "author": {
    "login": "yxtan5022-maker"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -27864,7 +27864,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -27912,7 +27912,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -27960,7 +27960,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -28004,7 +28004,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -28092,7 +28092,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -28140,7 +28140,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -28184,7 +28184,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -28228,7 +28228,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -28272,7 +28272,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -28320,7 +28320,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -28368,7 +28368,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -28394,7 +28394,7 @@
     }
    ]
   },
-  "_age_days": 31.8,
+  "_age_days": 31.9,
   "_idle_days": 0.0,
   "_ci_rollup": "SUCCESS",
   "_suite_concls": {},
@@ -28412,7 +28412,7 @@
   "author": {
    "login": "mrglebx"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -28460,7 +28460,7 @@
   "author": {
    "login": "luucabg"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -28562,7 +28562,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -28602,7 +28602,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -28646,7 +28646,7 @@
   "author": {
    "login": "alexrayyandev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -28694,7 +28694,7 @@
   "author": {
    "login": "Dimany4"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -28738,7 +28738,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -28828,7 +28828,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -28872,7 +28872,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -28920,7 +28920,7 @@
   "author": {
    "login": "tungnguyen84"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -28952,7 +28952,7 @@
     }
    ]
   },
-  "_age_days": 32.2,
+  "_age_days": 32.3,
   "_idle_days": 0.0,
   "_ci_rollup": "SUCCESS",
   "_suite_concls": {},
@@ -28972,7 +28972,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -29016,7 +29016,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -29060,7 +29060,7 @@
   "author": {
    "login": "tungnguyen84"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -29108,7 +29108,7 @@
   "author": {
    "login": "nyxlabs29-cyber"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -29156,7 +29156,7 @@
   "author": {
    "login": "jipbapkitchen"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -29208,7 +29208,7 @@
   "author": {
    "login": "tod60828-jpg"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -29252,7 +29252,7 @@
   "author": {
    "login": "tungnguyen84"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -29300,7 +29300,7 @@
   "author": {
    "login": "Dimany4"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -29444,7 +29444,7 @@
   "author": {
    "login": "Dimany4"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -29732,7 +29732,7 @@
   "author": {
    "login": "nyxlabs29-cyber"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -29780,7 +29780,7 @@
   "author": {
    "login": "theheiszt"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -29820,7 +29820,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -29944,7 +29944,7 @@
   "author": {
    "login": "jpereyra243-byte"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -30026,7 +30026,7 @@
   "author": {
    "login": "nyxlabs29-cyber"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -30074,7 +30074,7 @@
   "author": {
    "login": "hardik4love-lang"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -30118,7 +30118,7 @@
   "author": {
    "login": "LeoLam233"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -30166,7 +30166,7 @@
   "author": {
    "login": "Dimany4"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -30218,7 +30218,7 @@
   "author": {
    "login": "Sarbajit-Sengupta"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -30262,7 +30262,7 @@
   "author": {
    "login": "Sarbajit-Sengupta"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -30306,7 +30306,7 @@
   "author": {
    "login": "lvantiff"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -30350,7 +30350,7 @@
   "author": {
    "login": "Sarbajit-Sengupta"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -30394,7 +30394,7 @@
   "author": {
    "login": "Sarbajit-Sengupta"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -30442,7 +30442,7 @@
   "author": {
    "login": "Sarbajit-Sengupta"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -30490,7 +30490,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -30584,7 +30584,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -30628,7 +30628,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -30672,7 +30672,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -30716,7 +30716,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -30810,7 +30810,7 @@
   "author": {
    "login": "NePreby"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -30858,7 +30858,7 @@
   "author": {
    "login": "NePreby"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -30906,7 +30906,7 @@
   "author": {
    "login": "NePreby"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -30954,7 +30954,7 @@
   "author": {
    "login": "9xj89gzrtw-hue"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -31006,7 +31006,7 @@
   "author": {
    "login": "9xj89gzrtw-hue"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -31054,7 +31054,7 @@
   "author": {
    "login": "SuperPiIot"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -31146,7 +31146,7 @@
   "author": {
    "login": "jpereyra243-byte"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -31194,7 +31194,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -31238,7 +31238,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -31282,7 +31282,7 @@
   "author": {
    "login": "kagtgi"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -31330,7 +31330,7 @@
   "author": {
    "login": "Rohank143"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -31420,7 +31420,7 @@
   "author": {
    "login": "Rohank143"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -31468,7 +31468,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -31558,7 +31558,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -31606,7 +31606,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -31658,7 +31658,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -31710,7 +31710,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -31754,7 +31754,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -31802,7 +31802,7 @@
   "author": {
    "login": "coast9x72"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -31850,7 +31850,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -31940,7 +31940,7 @@
   "author": {
    "login": "comandanto"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -31988,7 +31988,7 @@
   "author": {
    "login": "Dimany4"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -32036,7 +32036,7 @@
   "author": {
    "login": "Dimany4"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -32084,7 +32084,7 @@
   "author": {
    "login": "Dimany4"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -32132,7 +32132,7 @@
   "author": {
    "login": "comandanto"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -32222,7 +32222,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -32274,7 +32274,7 @@
   "author": {
    "login": "giftedbee66"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -32322,7 +32322,7 @@
   "author": {
    "login": "SovereignSektorz"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -32370,7 +32370,7 @@
   "author": {
    "login": "SovereignSektorz"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -32418,7 +32418,7 @@
   "author": {
    "login": "SovereignSektorz"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -32466,7 +32466,7 @@
   "author": {
    "login": "rafagil11"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -32514,7 +32514,7 @@
   "author": {
    "login": "comandanto"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -32562,7 +32562,7 @@
   "author": {
    "login": "comandanto"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -32610,7 +32610,7 @@
   "author": {
    "login": "timojeda19-cpu"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -32662,7 +32662,7 @@
   "author": {
    "login": "timojeda19-cpu"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -32710,7 +32710,7 @@
   "author": {
    "login": "timojeda19-cpu"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -32762,7 +32762,7 @@
   "author": {
    "login": "comandanto"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -32860,7 +32860,7 @@
   "author": {
    "login": "RAMGOX"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -32908,7 +32908,7 @@
   "author": {
    "login": "RAMGOX"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -32956,7 +32956,7 @@
   "author": {
    "login": "BP202302"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -33004,7 +33004,7 @@
   "author": {
    "login": "jpereyra243-byte"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -33056,7 +33056,7 @@
   "author": {
    "login": "comandanto"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -33104,7 +33104,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -33156,7 +33156,7 @@
   "author": {
    "login": "comandanto"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -33204,7 +33204,7 @@
   "author": {
    "login": "j0s3lu1555"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -33256,7 +33256,7 @@
   "author": {
    "login": "comandanto"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -33316,7 +33316,7 @@
   "author": {
    "login": "Rohank143"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -33364,7 +33364,7 @@
   "author": {
    "login": "mrglebx"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -33468,7 +33468,7 @@
   "author": {
    "login": "OGUT1999"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -33562,7 +33562,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -33618,7 +33618,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -33666,7 +33666,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -33714,7 +33714,7 @@
   "author": {
    "login": "jpereyra243-byte"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -33762,7 +33762,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -33810,7 +33810,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -33858,7 +33858,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -33906,7 +33906,7 @@
   "author": {
    "login": "huynhnhatquandongnai-source"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -33954,7 +33954,7 @@
   "author": {
    "login": "Ljunqiang"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -34006,7 +34006,7 @@
   "author": {
    "login": "Ljunqiang"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -34054,7 +34054,7 @@
   "author": {
    "login": "harmweber787-png"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -34102,7 +34102,7 @@
   "author": {
    "login": "harmweber787-png"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -34150,7 +34150,7 @@
   "author": {
    "login": "harmweber787-png"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -34198,7 +34198,7 @@
   "author": {
    "login": "harmweber787-png"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -34246,7 +34246,7 @@
   "author": {
    "login": "harmweber787-png"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -34294,7 +34294,7 @@
   "author": {
    "login": "harmweber787-png"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -34342,7 +34342,7 @@
   "author": {
    "login": "harmweber787-png"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -34390,7 +34390,7 @@
   "author": {
    "login": "harmweber787-png"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -34438,7 +34438,7 @@
   "author": {
    "login": "harmweber787-png"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -34486,7 +34486,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -34534,7 +34534,7 @@
   "author": {
    "login": "papkie"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -34590,7 +34590,7 @@
   "author": {
    "login": "BP202302"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -34642,7 +34642,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -34698,7 +34698,7 @@
   "author": {
    "login": "ryder777777"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -34746,7 +34746,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -34798,7 +34798,7 @@
   "author": {
    "login": "huhuli083-creator"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -34846,7 +34846,7 @@
   "author": {
    "login": "huhuli083-creator"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -34894,7 +34894,7 @@
   "author": {
    "login": "comandanto"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -34942,7 +34942,7 @@
   "author": {
    "login": "comandanto"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -34994,7 +34994,7 @@
   "author": {
    "login": "milkingndb-oss"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -35042,7 +35042,7 @@
   "author": {
    "login": "milkingndb-oss"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -35090,7 +35090,7 @@
   "author": {
    "login": "milkingndb-oss"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -35138,7 +35138,7 @@
   "author": {
    "login": "milkingndb-oss"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -35186,7 +35186,7 @@
   "author": {
    "login": "milkingndb-oss"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -35234,7 +35234,7 @@
   "author": {
    "login": "milkingndb-oss"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -35282,7 +35282,7 @@
   "author": {
    "login": "milkingndb-oss"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -35330,7 +35330,7 @@
   "author": {
    "login": "milkingndb-oss"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -35378,7 +35378,7 @@
   "author": {
    "login": "milkingndb-oss"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -35426,7 +35426,7 @@
   "author": {
    "login": "milkingndb-oss"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -35474,7 +35474,7 @@
   "author": {
    "login": "milkingndb-oss"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -35522,7 +35522,7 @@
   "author": {
    "login": "milkingndb-oss"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -35570,7 +35570,7 @@
   "author": {
    "login": "milkingndb-oss"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -35618,7 +35618,7 @@
   "author": {
    "login": "milkingndb-oss"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -35666,7 +35666,7 @@
   "author": {
    "login": "milkingndb-oss"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -35714,7 +35714,7 @@
   "author": {
    "login": "milkingndb-oss"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -35762,7 +35762,7 @@
   "author": {
    "login": "milkingndb-oss"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -35854,7 +35854,7 @@
   "author": {
    "login": "weaieverything"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -35952,7 +35952,7 @@
   "author": {
    "login": "SovereignSektorz"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -36004,7 +36004,7 @@
   "author": {
    "login": "SovereignSektorz"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -36060,7 +36060,7 @@
   "author": {
    "login": "SovereignSektorz"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -36112,7 +36112,7 @@
   "author": {
    "login": "SovereignSektorz"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -36164,7 +36164,7 @@
   "author": {
    "login": "comandanto"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -36216,7 +36216,7 @@
   "author": {
    "login": "comandanto"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -36268,7 +36268,7 @@
   "author": {
    "login": "SovereignSektorz"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -36316,7 +36316,7 @@
   "author": {
    "login": "comandanto"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -36368,7 +36368,7 @@
   "author": {
    "login": "comandanto"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -36420,7 +36420,7 @@
   "author": {
    "login": "comandanto"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -36472,7 +36472,7 @@
   "author": {
    "login": "pedromineo"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -36516,7 +36516,7 @@
   "author": {
    "login": "comandanto"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -36568,7 +36568,7 @@
   "author": {
    "login": "comandanto"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -36620,7 +36620,7 @@
   "author": {
    "login": "ryder777777"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -36664,7 +36664,7 @@
   "author": {
    "login": "comandanto"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -36720,7 +36720,7 @@
   "author": {
    "login": "huhuli083-creator"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -36768,7 +36768,7 @@
   "author": {
    "login": "huhuli083-creator"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -36816,7 +36816,7 @@
   "author": {
    "login": "huhuli083-creator"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -36864,7 +36864,7 @@
   "author": {
    "login": "gl-ungus"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -36912,7 +36912,7 @@
   "author": {
    "login": "huhuli083-creator"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -36960,7 +36960,7 @@
   "author": {
    "login": "huhuli083-creator"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -37008,7 +37008,7 @@
   "author": {
    "login": "huhuli083-creator"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -37056,7 +37056,7 @@
   "author": {
    "login": "huhuli083-creator"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -37252,7 +37252,7 @@
   "author": {
    "login": "milkingndb-oss"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -37348,7 +37348,7 @@
   "author": {
    "login": "hardik4love-lang"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -37396,7 +37396,7 @@
   "author": {
    "login": "hardik4love-lang"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -37444,7 +37444,7 @@
   "author": {
    "login": "livastic-vm2-primary-20260911"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -37492,7 +37492,7 @@
   "author": {
    "login": "harmweber787-png"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -37574,7 +37574,7 @@
   "author": {
    "login": "livastic-vm2-primary-20260911"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -37622,7 +37622,7 @@
   "author": {
    "login": "livastic-vm2-primary-20260911"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -37670,7 +37670,7 @@
   "author": {
    "login": "myhubstat"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -37718,7 +37718,7 @@
   "author": {
    "login": "harmweber787-png"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -37814,7 +37814,7 @@
   "author": {
    "login": "milkingndb-oss"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -37862,7 +37862,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -37910,7 +37910,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -37958,7 +37958,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -38010,7 +38010,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -38058,7 +38058,7 @@
   "author": {
    "login": "Ravs0"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -38106,7 +38106,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -38200,7 +38200,7 @@
   "author": {
    "login": "comandanto"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -38252,7 +38252,7 @@
   "author": {
    "login": "comandanto"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -38300,7 +38300,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -38348,7 +38348,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -38396,7 +38396,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -38444,7 +38444,7 @@
   "author": {
    "login": "harmweber787-png"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -38492,7 +38492,7 @@
   "author": {
    "login": "harmweber787-png"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -38540,7 +38540,7 @@
   "author": {
    "login": "harmweber787-png"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -38592,7 +38592,7 @@
   "author": {
    "login": "comandanto"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -38640,7 +38640,7 @@
   "author": {
    "login": "comandanto"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -38736,7 +38736,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -38784,7 +38784,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -38836,7 +38836,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -38936,7 +38936,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -39080,7 +39080,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -39128,7 +39128,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -39180,7 +39180,7 @@
   "author": {
    "login": "kevin9327"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -39228,7 +39228,7 @@
   "author": {
    "login": "9xj89gzrtw-hue"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -39324,7 +39324,7 @@
   "author": {
    "login": "Dimank92"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -39376,7 +39376,7 @@
   "author": {
    "login": "timojeda19-cpu"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -39424,7 +39424,7 @@
   "author": {
    "login": "timojeda19-cpu"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -39472,7 +39472,7 @@
   "author": {
    "login": "timojeda19-cpu"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -39520,7 +39520,7 @@
   "author": {
    "login": "timojeda19-cpu"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -39568,7 +39568,7 @@
   "author": {
    "login": "timojeda19-cpu"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -39616,7 +39616,7 @@
   "author": {
    "login": "timojeda19-cpu"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -39664,7 +39664,7 @@
   "author": {
    "login": "timojeda19-cpu"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -39712,7 +39712,7 @@
   "author": {
    "login": "kevin9327"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -39760,7 +39760,7 @@
   "author": {
    "login": "swappysh"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -39808,7 +39808,7 @@
   "author": {
    "login": "swappysh"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -39852,7 +39852,7 @@
   "author": {
    "login": "swappysh"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -39900,7 +39900,7 @@
   "author": {
    "login": "swappysh"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -39948,7 +39948,7 @@
   "author": {
    "login": "swappysh"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -39996,7 +39996,7 @@
   "author": {
    "login": "swappysh"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -40044,7 +40044,7 @@
   "author": {
    "login": "kevin9327"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -40134,7 +40134,7 @@
   "author": {
    "login": "kevin9327"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -40182,7 +40182,7 @@
   "author": {
    "login": "kevin9327"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -40230,7 +40230,7 @@
   "author": {
    "login": "huynhnhatquandongnai-source"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -40326,7 +40326,7 @@
   "author": {
    "login": "myhubstat"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -40374,7 +40374,7 @@
   "author": {
    "login": "huhuli083-creator"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -40422,7 +40422,7 @@
   "author": {
    "login": "huhuli083-creator"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -40470,7 +40470,7 @@
   "author": {
    "login": "huhuli083-creator"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -40522,7 +40522,7 @@
   "author": {
    "login": "xaductrung-rgb"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -40570,7 +40570,7 @@
   "author": {
    "login": "dextermos-dev"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -40618,7 +40618,7 @@
   "author": {
    "login": "swappysh"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -40670,7 +40670,7 @@
   "author": {
    "login": "swappysh"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -40774,7 +40774,7 @@
   "author": {
    "login": "hardik4love-lang"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -40870,7 +40870,7 @@
   "author": {
    "login": "sparkyqin"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -40918,7 +40918,7 @@
   "author": {
    "login": "ryder777777"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -40966,7 +40966,7 @@
   "author": {
    "login": "huhuli083-creator"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -41014,7 +41014,7 @@
   "author": {
    "login": "huhuli083-creator"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -41062,7 +41062,7 @@
   "author": {
    "login": "huhuli083-creator"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -41110,7 +41110,7 @@
   "author": {
    "login": "huhuli083-creator"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -41158,7 +41158,7 @@
   "author": {
    "login": "huhuli083-creator"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -41206,7 +41206,7 @@
   "author": {
    "login": "huhuli083-creator"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -41258,7 +41258,7 @@
   "author": {
    "login": "swappysh"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -41306,7 +41306,7 @@
   "author": {
    "login": "swappysh"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -41350,7 +41350,7 @@
   "author": {
    "login": "ocakciomursel-pixel"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -41398,7 +41398,7 @@
   "author": {
    "login": "swappysh"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -41450,7 +41450,7 @@
   "author": {
    "login": "swappysh"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -41498,7 +41498,7 @@
   "author": {
    "login": "swappysh"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -41546,7 +41546,7 @@
   "author": {
    "login": "swappysh"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -41594,7 +41594,7 @@
   "author": {
    "login": "PABixn"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -41642,7 +41642,7 @@
   "author": {
    "login": "swappysh"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -41690,7 +41690,7 @@
   "author": {
    "login": "masterdobra-hash"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -41734,7 +41734,7 @@
   "author": {
    "login": "swappysh"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -41794,7 +41794,7 @@
   "author": {
    "login": "masterdobra-hash"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -41842,7 +41842,7 @@
   "author": {
    "login": "masterdobra-hash"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -41902,7 +41902,7 @@
   "author": {
    "login": "swappysh"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -41950,7 +41950,7 @@
   "author": {
    "login": "swappysh"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
@@ -42006,7 +42006,7 @@
   "author": {
    "login": "swappysh"
   },
-  "mergeable": "UNKNOWN",
+  "mergeable": "CONFLICTING",
   "mergeStateStatus": "UNKNOWN",
   "labels": {
    "nodes": [
