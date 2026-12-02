@@ -752,3 +752,130 @@ fn method_multi_result_clean_stays_accepted() {
         "method callee returning only clean values at two positions",
     );
 }
+
+// Fifth follow-up (falsifier comment 7334610095, 2026-12-02,
+// re-measuring head ad17d3af): two guard-exclusion holes in the
+// return scan itself. Gap A — a named result ANYWHERE took the whole
+// declaration out of the scan, so naming the second result let the
+// first slip through. Gap B — a generic callee never resolved: the
+// parser folds type arguments into the callee name (`get[string]`),
+// and the scan looked the declaration up under the full name only.
+// Both are fixed by judging explicit return values per position
+// (a bare `return` still contributes nothing) and by resolving
+// callee names under the bare head (`base_named_type_str`), the
+// idiom the rest of the checker already uses. The falsifier's
+// mechanism note for Gap B named the `type_params` bail; the bail
+// is real but was unreachable for this spelling — the name lookup
+// missed first. Corpus twins:
+// foreign-package-var-write-via-named-result.hy /
+// foreign-package-var-write-via-generic-callee.hy.
+
+#[test]
+fn named_result_elsewhere_is_e3014() {
+    // Gap A, the falsifier's exact shape: naming the SECOND result
+    // used to drop the FIRST out of the per-position scan.
+    assert_e3014(
+        "fn get() ([]string, ok bool) {\n    return os.args, true\n}\n\nfn worker(id string, done chan<- bool) {\n    ys, ok := get()\n    if ok {\n        ys[0] = id\n    }\n    done <- true\n}\n",
+        "named second result must not exempt the first (falsifier Gap A)",
+    );
+}
+
+#[test]
+fn named_first_result_explicit_return_is_e3014() {
+    // A named result AT the judged position is still judged when
+    // the return carries explicit values. (A slice-typed named
+    // first result is unparseable — the result parser only takes a
+    // name when the type starts with an identifier — so the alias
+    // spelling pins it.)
+    assert_e3014(
+        "type strs = []string\nfn get() (ys strs, ok bool) {\n    return os.args, true\n}\n\nfn worker(id string, done chan<- bool) {\n    ys, ok := get()\n    if ok {\n        ys[0] = id\n    }\n    done <- true\n}\n",
+        "named first result with an explicit return value",
+    );
+}
+
+#[test]
+fn named_result_clean_twin_stays_accepted() {
+    assert_accept(
+        "fn get() ([]string, ok bool) {\n    return []string{\"x\"}, true\n}\n\nfn worker(id string, done chan<- bool) {\n    ys, ok := get()\n    if ok {\n        ys[0] = id\n    }\n    done <- true\n}\n",
+        "named second result returning only clean values (Gap A twin)",
+    );
+}
+
+#[test]
+fn named_result_bare_return_stays_accepted() {
+    // Disclosed boundary, pinned: a named result assigned and then
+    // bare-returned carries no per-position values to judge — the
+    // same laundered-local class as `tmp := os.args; return tmp`.
+    assert_accept(
+        "type strs = []string\nfn get() (ys strs, ok bool) {\n    ys = os.args\n    ok = true\n    return\n}\n\nfn worker(id string, done chan<- bool) {\n    ys, ok := get()\n    if ok {\n        ys[0] = id\n    }\n    done <- true\n}\n",
+        "named result assigned then bare-returned stays outside the scan",
+    );
+}
+
+#[test]
+fn generic_callee_returning_package_var_is_e3014() {
+    // Gap B, the falsifier's exact shape: the generic callee reads
+    // the variable in its own body and hands it back directly.
+    assert_e3014(
+        "fn get[t]() []string {\n    return os.args\n}\n\nfn worker(id string, done chan<- bool) {\n    ys := get[string]()\n    ys[0] = id\n    done <- true\n}\n",
+        "generic callee returning the package variable directly (falsifier Gap B)",
+    );
+}
+
+#[test]
+fn generic_multi_result_callee_is_e3014() {
+    assert_e3014(
+        "fn get[t]() ([]string, bool) {\n    return os.args, true\n}\n\nfn worker(id string, done chan<- bool) {\n    ys, ok := get[string]()\n    if ok {\n        ys[0] = id\n    }\n    done <- true\n}\n",
+        "generic multi-result callee returning the package variable at position 0",
+    );
+}
+
+#[test]
+fn generic_method_returning_package_var_is_e3014() {
+    // The method table already stripped the name head, so the
+    // generic method spelling resolves through the same path.
+    // Checker-level pin only: the full pipeline rejects a method
+    // declaring its own type parameters as BUILDABLE (Go forbids
+    // it) before this scan runs, so no such write site is in the
+    // corpus fixture.
+    assert_e3014(
+        "struct cfg {\n    xs []string\n}\n\nfn (c cfg) get[t]() []string {\n    return os.args\n}\n\nfn worker(id string, done chan<- bool) {\n    ys := cfg{}.get[string]()\n    ys[0] = id\n    done <- true\n}\n",
+        "generic method returning the package variable directly",
+    );
+}
+
+#[test]
+fn generic_callee_clean_twin_stays_accepted() {
+    assert_accept(
+        "fn get[t]() []string {\n    return []string{\"x\"}\n}\n\nfn worker(id string, done chan<- bool) {\n    ys := get[string]()\n    ys[0] = id\n    done <- true\n}\n",
+        "generic callee returning a clean value (Gap B twin)",
+    );
+}
+
+#[test]
+fn generic_fresh_copy_callee_stays_accepted() {
+    // The #194 carve-out resolves generic callees under the bare
+    // head too: a generic callee returning only a fresh append of
+    // its argument hands back no package-variable storage.
+    assert_accept(
+        "fn wrap[t](x t) []string {\n    return append([]string{}, x...)\n}\n\nfn worker(id string, done chan<- bool) {\n    ys := wrap[string](os.args)\n    ys[0] = id\n    done <- true\n}\n",
+        "generic fresh-copy callee keeps the carve-out",
+    );
+}
+
+#[test]
+fn shadowed_generic_callee_raises_no_e3014() {
+    // A local binding under the bare head shadows the file-level
+    // generic function. The program is still rejected, but by
+    // HYB-E1002 (the local literal is not generic, so instantiating
+    // it is not buildable) — the claim here is only that the fix
+    // adds no HYB-E3014 false positive on this spelling.
+    let r = check(
+        "fn get[t]() []string {\n    return os.args\n}\n\nfn worker(id string, done chan<- bool) {\n    get := fn() []string { return []string{\"x\"} }\n    ys := get[string]()\n    ys[0] = id\n    done <- true\n}\n",
+    );
+    assert!(
+        !codes(&r).iter().any(|c| c == "HYB-E3014"),
+        "shadowed generic callee must not raise E3014, got {:?}",
+        codes(&r)
+    );
+}

@@ -7563,18 +7563,31 @@ impl<'a> Checker<'a> {
     /// — argument flow is the Call arm's job, and a value the callee
     /// first parks in its own local (`tmp := os.args; return tmp`)
     /// stays outside this scan, as do multi-hop returns through other
-    /// callees' bodies. The guards mirror `call_returns_fresh_copy`:
-    /// a plain file-local function with a single unnamed result and
-    /// no type parameters.
+    /// callees' bodies. Fifth follow-up: a named result or a type
+    /// parameter no longer takes the declaration out of the scan —
+    /// the scan judges return EXPRESSIONS, not result types, so
+    /// `fn get[t]() []string { return os.args }` and `fn get()
+    /// (ys []string) { return os.args }` hand the variable back
+    /// exactly as their unnamed, non-generic spellings do. A bare
+    /// `return` still contributes nothing (`block_return_package_var`
+    /// needs a full value list), so a named result assigned and then
+    /// bare-returned stays in the disclosed laundered-local boundary.
     fn callee_return_package_var(&self, st: &FnState, name: &str) -> Option<String> {
         if self.lookup_binding(st, name).is_some() {
             return None;
         }
-        let fdecl = self.fns.get(name)?;
-        if !fdecl.type_params.is_empty()
-            || fdecl.results.len() != 1
-            || fdecl.results[0].name.is_some()
-        {
+        // A generic instantiation folds its type arguments into the
+        // callee name (`get[string]`), so the declaration is looked
+        // up under the bare head too — the same idiom the rest of the
+        // checker uses (`base_named_type_str`). A local binding under
+        // the bare head shadows the file-level function exactly as a
+        // binding under the full name does.
+        let head = Self::base_named_type_str(name);
+        if self.lookup_binding(st, head).is_some() {
+            return None;
+        }
+        let fdecl = self.fns.get(name).or_else(|| self.fns.get(head))?;
+        if fdecl.results.len() != 1 {
             return None;
         }
         let body = fdecl.body.as_ref()?;
@@ -7752,17 +7765,23 @@ impl<'a> Checker<'a> {
     }
 
     /// The return scan over one declaration at ONE result position
-    /// (#4930 fourth follow-up): the guards mirror
-    /// `callee_return_package_var` (no type parameters; a named
-    /// result anywhere takes the declaration out of the scan — a
-    /// bare `return` under named results has no per-position values
-    /// to judge), and each `return` statement contributes the
-    /// expression at `pos` when it returns a full result list.
+    /// (#4930 fourth follow-up): each `return` statement contributes
+    /// the expression at `pos` when it returns a full result list.
+    /// Fifth follow-up: a named result anywhere, or a type parameter
+    /// on the declaration, no longer takes the declaration out of
+    /// the scan — the guard that did that was declaration-level while
+    /// the hazard is per position (`fn get() ([]string, ok bool) {
+    /// return os.args, true }` handed the variable back at position
+    /// 0 because the SECOND result was named), and the scan judges
+    /// return expressions, not result types, so a generic callee
+    /// returning `os.args` directly is the same hazard as a plain
+    /// one. A bare `return` under named results still contributes
+    /// nothing (no full value list to judge), so a named result
+    /// assigned and then bare-returned stays in the disclosed
+    /// laundered-local boundary, as does a named result returned
+    /// through its own local name.
     fn decl_return_package_var_at(&self, fdecl: &FnDecl, pos: usize) -> Option<String> {
-        if !fdecl.type_params.is_empty()
-            || pos >= fdecl.results.len()
-            || fdecl.results.iter().any(|r| r.name.is_some())
-        {
+        if pos >= fdecl.results.len() {
             return None;
         }
         let body = fdecl.body.as_ref()?;
@@ -7867,7 +7886,17 @@ impl<'a> Checker<'a> {
                 if self.lookup_binding(st, name).is_some() {
                     return None;
                 }
-                let fdecl = self.fns.get(name)?;
+                // Generic instantiation folds its type arguments into
+                // the callee name (`get[string]`): look the
+                // declaration up under the bare head too, as
+                // `callee_return_package_var` does, and treat a local
+                // binding under the head as shadowing the file-level
+                // function.
+                let head = Self::base_named_type_str(name);
+                if self.lookup_binding(st, head).is_some() {
+                    return None;
+                }
+                let fdecl = self.fns.get(name).or_else(|| self.fns.get(head))?;
                 self.decl_return_package_var_at(fdecl, pos)
             }
             Expr::Field { base, name, .. } => {
