@@ -93,6 +93,60 @@ fn bare_filename_and_dot_slash_and_dir_forms_all_fresh() {
 }
 
 #[test]
+fn go_doc_reads_exported_hybrid_function_comments() {
+    let m = SampleModule::new("go-doc");
+    let source = "\
+fn private_helper() {} // trailing comment
+    // SumPair returns the sum of two integers.
+    //
+    // Both arguments use the same unit.
+    //go:noinline
+    // +build ignore
+pub fn sum_pair(a int, b int) int { return a + b }
+// Detached comment.
+
+pub fn undocumented() {}
+// Private implementation detail.
+fn helper() {}
+/*
+// Inside a block comment. */
+pub fn after_block() {}
+";
+    fs::write(m.root.join("calc.hy"), source.replace('\n', "\r\n")).unwrap();
+    let (code, stdout, stderr) = m.hyb(&["generate", "calc.hy"]);
+    assert_eq!(code, 0, "{stdout}{stderr}");
+
+    let doc = Command::new("go")
+        .args(["doc", "SumPair"])
+        .current_dir(&m.root)
+        .output()
+        .expect("run go doc");
+    assert!(
+        doc.status.success(),
+        "{}",
+        String::from_utf8_lossy(&doc.stderr)
+    );
+    let doc = String::from_utf8(doc.stdout).unwrap();
+    assert!(
+        doc.contains("SumPair returns the sum of two integers."),
+        "{doc}"
+    );
+    assert!(doc.contains("Both arguments use the same unit."), "{doc}");
+
+    let generated = fs::read_to_string(m.root.join("calc.hy.go")).unwrap();
+    for excluded in [
+        "trailing comment",
+        "go:noinline",
+        "+build",
+        "Detached comment",
+        "Private implementation detail",
+        "Inside a block comment",
+    ] {
+        assert!(!generated.contains(excluded), "{excluded} in {generated}");
+    }
+}
+
+#[test]
 fn bare_filename_generate_writes_too() {
     let m = SampleModule::new("bare-write");
     let (code, stdout, stderr) = m.hyb(&["generate", "calc.hy"]);

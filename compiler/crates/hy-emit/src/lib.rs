@@ -1471,12 +1471,23 @@ impl Emitter {
         // `lru_cache_new` — Go has no dotted identifiers. Call sites mangle
         // identically (see emit_call). Package mode exports `pub fn` via
         // M4's export mapping (example 09: validate_email → ValidateEmail).
-        let go_name =
-            if self.export_pub && f.is_pub && f.receiver.is_none() && !f.name.contains('.') {
-                to_go_name(&f.name)
-            } else {
-                f.name.replace('.', "_")
-            };
+        let go_name = if self.export_pub && f.is_pub && f.receiver.is_none() && !f.name.contains('.') {
+            for line in f.docs.lines() {
+                let comment = line.trim_start();
+                let Some(body) = comment.strip_prefix("//") else {
+                    continue;
+                };
+                // Forward prose without activating toolchain directives in generated Go.
+                if (body.is_empty() || body.starts_with([' ', '\t']))
+                    && body.split_whitespace().next() != Some("+build")
+                {
+                    self.push(comment);
+                }
+            }
+            to_go_name(&f.name)
+        } else {
+            f.name.replace('.', "_")
+        };
         let is_main = f.name == "main" && f.receiver.is_none();
         // E4/E6: main's `?` sites trigger the exit contract. If main declares
         // results OR contains top-level `?` sites, the body moves into a

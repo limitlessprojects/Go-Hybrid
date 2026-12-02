@@ -50,14 +50,14 @@
 //! contract's flag is the pointer-ness carrier, not a redundant copy.
 
 use crate::ast::*;
-use crate::lexer::{lex, Tok, Token, PARSE_ERR_CODE};
+use crate::lexer::{lex_with_pub_docs, PubDocs, Tok, Token, PARSE_ERR_CODE};
 use hy_diag::{Diagnostic, Pos, Span};
 
 /// Parse one source file. On success the full AST; on failure every parse
 /// diagnostic collected (lexer errors first, then parser errors).
 pub fn parse_file(path: &str, src: &str) -> Result<File, Vec<Diagnostic>> {
-    let toks = lex(path, src)?;
-    let mut p = Parser::new(path, toks);
+    let (toks, pub_docs) = lex_with_pub_docs(path, src)?;
+    let mut p = Parser::new(path, toks, pub_docs);
     let file = p.parse_file_body();
     if p.diags.is_empty() {
         Ok(file)
@@ -79,15 +79,17 @@ type PResult<T> = Result<T, ParseErr>;
 struct Parser {
     path: String,
     toks: Vec<Token>,
+    pub_docs: PubDocs,
     pos: usize,
     diags: Vec<Diagnostic>,
 }
 
 impl Parser {
-    fn new(path: &str, toks: Vec<Token>) -> Self {
+    fn new(path: &str, toks: Vec<Token>, pub_docs: PubDocs) -> Self {
         Parser {
             path: path.to_string(),
             toks,
+            pub_docs,
             pos: 0,
             diags: Vec::new(),
         }
@@ -392,7 +394,8 @@ impl Parser {
             return self.parse_type_alias();
         }
         if self.at_kw("fn") {
-            let f = self.parse_fn_decl(is_pub)?;
+            let docs = self.pub_docs.remove(&start).unwrap_or_default();
+            let f = self.parse_fn_decl(is_pub, docs)?;
             return Ok(Decl::Fn(f));
         }
         self.err(format!(
@@ -537,7 +540,7 @@ impl Parser {
         Ok(v)
     }
 
-    fn parse_fn_decl(&mut self, is_pub: bool) -> PResult<FnDecl> {
+    fn parse_fn_decl(&mut self, is_pub: bool, docs: String) -> PResult<FnDecl> {
         let start = self.pos;
         self.bump(); // fn
         let receiver = if self.at_punct("(") {
@@ -568,6 +571,7 @@ impl Parser {
         };
         Ok(FnDecl {
             is_pub,
+            docs,
             name,
             receiver,
             type_params,
