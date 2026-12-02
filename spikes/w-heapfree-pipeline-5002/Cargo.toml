@@ -1,0 +1,8 @@
+[package]
+name = "w-heapfree-pipeline-5002"
+version = "0.1.0"
+edition = "2021"
+description = "Wildcard Spike #5002: Checked heap-free bounded pipeline compilation target"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
