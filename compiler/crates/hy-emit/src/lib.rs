@@ -169,7 +169,7 @@ impl EmitError {
 /// Emit one parsed Hybrid file as compilable Go source (`package main`).
 pub fn emit_go(file: &File) -> Result<String, EmitError> {
     let mut em = Emitter::new();
-    em.emit_file(file)
+    Ok(em.emit_file(file)?.source)
 }
 
 /// Emit Go source plus the issue #3930 witness proof: returns the same Go
@@ -179,9 +179,8 @@ pub fn emit_go(file: &File) -> Result<String, EmitError> {
 /// parse and fails closed on any mismatch.
 pub fn emit_go_with_proof(file: &File) -> Result<(String, String), EmitError> {
     let mut em = Emitter::new();
-    let go = em.emit_file(file)?;
-    let proof = crate::witness::build_proof(std::mem::take(&mut em.witnesses));
-    Ok((go, crate::witness::proof_json(&proof)))
+    let go = em.emit_file(file)?.source;
+    Ok((go, em.take_proof_json()))
 }
 
 /// Emit as an importable PACKAGE (example 09's adoption story):
@@ -193,6 +192,34 @@ pub fn emit_go_package(
     pkg_name: &str,
     binding_prefix: &str,
 ) -> Result<String, EmitError> {
+    Ok(package_emitter(file, pkg_name, binding_prefix)?
+        .emit_file(file)?
+        .source)
+}
+
+pub struct BuildEmission {
+    pub source: String,
+    pub rust_bindings: Vec<&'static str>,
+    pub proof: Option<String>,
+}
+
+pub fn emit_go_for_build(
+    file: &File,
+    package: Option<(&str, &str)>,
+    emit_proof: bool,
+) -> Result<BuildEmission, EmitError> {
+    let mut em = match package {
+        Some((name, prefix)) => package_emitter(file, name, prefix)?,
+        None => Emitter::new(),
+    };
+    let mut output = em.emit_file(file)?;
+    if emit_proof {
+        output.proof = Some(em.take_proof_json());
+    }
+    Ok(output)
+}
+
+fn package_emitter(file: &File, pkg_name: &str, binding_prefix: &str) -> Result<Emitter, EmitError> {
     // Detect public function export name collisions in package mode (issue #1421)
     let mut exported_fns: std::collections::HashMap<String, String> = std::collections::HashMap::new();
     for decl in &file.decls {
@@ -211,13 +238,11 @@ pub fn emit_go_package(
     em.package_name = pkg_name.to_string();
     em.binding_prefix = binding_prefix.to_string();
     em.export_pub = true;
-    em.emit_file(file)
+    Ok(em)
 }
 
-/// Which rust-binding packages does the emitted Go call? (`hyb build`
-/// assembles those into the build workspace.) Scans for the binding roots'
-/// call prefix — the emitter only emits `<root>.` for KNOWN crates, so the
-/// scan is exact, never heuristic.
+/// Scan a Go snippet for apparent references to known Rust binding roots.
+/// For exact dependency metadata from emission, use [`emit_go_for_build`].
 pub fn used_binding_roots(go_src: &str) -> Vec<&'static str> {
     // Issue #1616: a plain-Go string (`"jsonbinding.Parse"`) is user data,
     // not a call. Mask literals and comments before the substring scan so
@@ -840,7 +865,12 @@ impl Emitter {
     // File assembly (TWO-PASS — the bug-#1 fix lives here)
     // -----------------------------------------------------------------------
 
-    fn emit_file(&mut self, file: &File) -> Result<String, EmitError> {
+    fn take_proof_json(&mut self) -> String {
+        let proof = crate::witness::build_proof(std::mem::take(&mut self.witnesses));
+        crate::witness::proof_json(&proof)
+    }
+
+    fn emit_file(&mut self, file: &File) -> Result<BuildEmission, EmitError> {
         // Associated-fn registry (call sites mangle `pkg.name[...]` to
         // `pkg_name[...]` — Go has no dotted identifiers).
         self.assoc_fns = file
@@ -1027,6 +1057,7 @@ impl Emitter {
         // order. The prelude (option/set/hy_pop) lands between imports and
         // the first user decl, only when the emitted body uses it.
         let mut out = String::from("package ");
+        let mut rust_bindings = Vec::new();
         out.push_str(&self.package_name);
         out.push('\n');
         let active_imports: Vec<&String> = self
@@ -1049,10 +1080,11 @@ impl Emitter {
             for root in active_imports {
                 let path = if let Some(p) = self.explicit_imports.get(root) {
                     import_path_of(p)
-                } else if shapes::RUST_CRATES
+                } else if let Some(binding) = shapes::RUST_CRATES
                     .iter()
-                    .any(|c| c.binding_root == root.as_str())
+                    .find(|c| c.binding_root == root.as_str())
                 {
+                    rust_bindings.push(binding.binding_root);
                     format!("{}/{}", self.binding_prefix, root)
                 } else {
                     import_path_of(root)
@@ -1090,7 +1122,11 @@ impl Emitter {
         }
         out.push('\n');
         out.push_str(&self.body);
-        Ok(out)
+        Ok(BuildEmission {
+            source: out,
+            rust_bindings,
+            proof: None,
+        })
     }
 
     fn emit_file_const(&mut self, c: &ConstDecl) -> Result<(), EmitError> {
