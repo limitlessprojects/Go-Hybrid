@@ -1,4 +1,5 @@
-# CI (quick, on push) — SPEC.md §2: small CI workflow on push.
+#
+          python3 -m unittest discover -s tools -p test_queue_snapshot.py -v CI (quick, on push) — SPEC.md §2: small CI workflow on push.
 # Runs: tool syntax checks, runner self-test, job.json validity, doc sanity.
 # Deliberately tiny now; grows with the compiler (cargo check, unit tests, compile-fail suite).
 name: ci
