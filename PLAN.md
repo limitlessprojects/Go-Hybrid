@@ -1,5 +1,10 @@
 # Hybrid Language: Development Plan
 
+## Contributor validation - complete queue snapshots (2026-12-03)
+
+- Base `42878b7a`: a GraphQL error on any page previously exited successfully and published an empty or partial queue over the previous snapshot. The collector now exits nonzero before publication and preserves existing bytes, including responses containing both data and errors.
+- Eight offline tests exercise first/later-page errors, partial data, absent output, successful pagination, empty queues, empty error arrays, and a real Python subprocess exit. Original: five failures / three passes; fixed: eight passes. Requests use fixtures and a dummy token; no live API calls. The suite is explicitly registered in quick CI. Broader validation and upstream review remain pending; no award or payment is claimed.
+
 ## Contributor validation — triage board target (2026-11-06)
 
 - Base `973453c5`: an offline `cmd_board` reproduction overwrote an unrelated issue that quoted the board marker and ranked first in search. Posting now validates the configured `board_issue` (940 for this repository), or requires one trusted exact-title/marker candidate from a complete search. Missing, closed, invalid and ambiguous targets fail before a write. Twelve offline tests pass; baseline produced 15 failed subtest assertions and three passing controls. No live GitHub writes or compiler tests were run; hosted CI, review and any bounty award remain pending.
