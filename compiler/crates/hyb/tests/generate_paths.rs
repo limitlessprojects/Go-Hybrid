@@ -101,6 +101,10 @@ fn private_helper() {} // trailing comment
     //
     // Both arguments use the same\0 unit\u{feff}.
     //go:noinline
+    //lint:ignore ST1000 example
+    //line input.hy:7
+    //extern hybridExtern
+    //export HybridExport
     // +build ignore
 pub fn sum_pair(a int, b int) int { return a + b }
 // Detached comment.
@@ -137,6 +141,10 @@ pub fn after_block() {}
     for excluded in [
         "trailing comment",
         "go:noinline",
+        "lint:ignore",
+        "line input.hy",
+        "extern hybridExtern",
+        "export HybridExport",
         "+build",
         "Detached comment",
         "Private implementation detail",
@@ -144,6 +152,47 @@ pub fn after_block() {}
     ] {
         assert!(!generated.contains(excluded), "{excluded} in {generated}");
     }
+}
+
+#[test]
+fn compact_doc_edits_are_visible_to_go_doc_and_generate_check() {
+    let m = SampleModule::new("compact-go-doc");
+    let input = m.root.join("calc.hy");
+    let source = concat!(
+        "//AddOne returns the next integer.\n",
+        "//\n",
+        "//使用例: 2 + 1 = 3.\n",
+        "pub fn add_one(n int) int { return n + 1 }\n",
+    );
+    fs::write(&input, source).unwrap();
+    let (code, stdout, stderr) = m.hyb(&["generate", "calc.hy"]);
+    assert_eq!(code, 0, "{stdout}{stderr}");
+
+    fs::write(&input, source.replace("2 + 1 = 3", "3 + 1 = 4")).unwrap();
+    let (code, stdout, stderr) = m.hyb(&["generate", "--check", "calc.hy"]);
+    assert_eq!(
+        code, 1,
+        "compact documentation edit went undetected: {stdout}{stderr}"
+    );
+    assert!(stderr.contains("calc.hy.go"), "{stderr}");
+    let (code, stdout, stderr) = m.hyb(&["generate", "calc.hy"]);
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    let (code, stdout, stderr) = m.hyb(&["generate", "--check", "calc.hy"]);
+    assert_eq!(code, 0, "{stdout}{stderr}");
+
+    let doc = Command::new("go")
+        .args(["doc", "AddOne"])
+        .current_dir(&m.root)
+        .output()
+        .expect("run go doc");
+    assert!(
+        doc.status.success(),
+        "{}",
+        String::from_utf8_lossy(&doc.stderr)
+    );
+    let doc = String::from_utf8(doc.stdout).unwrap();
+    assert!(doc.contains("AddOne returns the next integer."), "{doc}");
+    assert!(doc.contains("使用例: 3 + 1 = 4."), "{doc}");
 }
 
 #[test]
