@@ -63,7 +63,9 @@ def gql(query, variables):
 prs, cursor, pages = [], None, 0
 while True:
     d = gql(QUERY, {"cursor": cursor})
-    if d.get("errors"): print("GraphQL errors:", d["errors"][:2]); break
+    if d.get("errors"):
+        raise SystemExit(f"GraphQL errors on page {pages + 1}; snapshot not updated: "
+                         f"{d['errors'][:2]}")
     conn = d["data"]["repository"]["pullRequests"]
     prs.extend(conn["nodes"])
     pages += 1
