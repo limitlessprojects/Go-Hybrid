@@ -229,8 +229,30 @@ impl Emitter {
                 // Go select, 1:1 — Hybrid's arm spelling
                 // (`v, ok := <-sq:` / `<-deadline:` / `ch <- v:`) lowers to
                 // Go's case clauses.
-                let hdrs: Vec<&Expr> = arms.iter().flat_map(|a| match &a.kind { SelectArmKind::Recv { chan, .. } => vec![chan], SelectArmKind::Send { chan, value, .. } => vec![chan, value], SelectArmKind::Default => vec![] }).collect();
-                for (i, e) in hdrs.iter().enumerate() { if hdrs[i + 1..].iter().any(|r| Self::expr_has_hoistable_try(r)) { self.hoist_order_before_try(e)?; } else { self.hoist_tries_expr(e)?; } }
+                let hdrs: Vec<(&Expr, bool)> = arms
+                    .iter()
+                    .flat_map(|a| match &a.kind {
+                        SelectArmKind::Recv { chan, .. } => vec![(chan, true)],
+                        SelectArmKind::Send { chan, value, .. } => {
+                            vec![(chan, true), (value, false)]
+                        }
+                        SelectArmKind::Default => vec![],
+                    })
+                    .collect();
+                for (i, &(e, is_channel)) in hdrs.iter().enumerate() {
+                    if hdrs[i + 1..].iter().any(|(r, _)| Self::expr_has_hoistable_try(r)) {
+                        if is_channel {
+                            // C4: Go evaluates the channel now, even if the
+                            // operand is only a read that a later call can change.
+                            self.hoist_tries_expr(e)?;
+                            self.capture_expr_before_try(e)?;
+                        } else {
+                            self.hoist_order_before_try(e)?;
+                        }
+                    } else {
+                        self.hoist_tries_expr(e)?;
+                    }
+                }
                 self.push("select {");
                 self.indent += 1;
                 for arm in arms {
@@ -821,6 +843,13 @@ impl Emitter {
     /// operand contains a hoisted `?`.
     fn hoist_order_before_try(&mut self, e: &Expr) -> Result<(), EmitError> {
         self.hoist_tries_expr(e)?;
+        if Self::expr_has_call_or_recv(Self::peel_parens(e)) {
+            self.capture_expr_before_try(e)?;
+        }
+        Ok(())
+    }
+
+    fn capture_expr_before_try(&mut self, e: &Expr) -> Result<(), EmitError> {
         let inner = Self::peel_parens(e);
         if matches!(inner, Expr::Try { .. })
             || self.expr_temps.contains_key(&Self::expr_key(e))
@@ -828,13 +857,11 @@ impl Emitter {
         {
             return Ok(());
         }
-        if Self::expr_has_call_or_recv(inner) {
-            let text = self.emit_expr(e, 0)?;
-            let temp = self.next_temp("hyT");
-            self.push(&format!("{} := {}", temp, text));
-            self.expr_temps.insert(Self::expr_key(inner), temp.clone());
-            self.expr_temps.insert(Self::expr_key(e), temp);
-        }
+        let text = self.emit_expr(e, 0)?;
+        let temp = self.next_temp("hyT");
+        self.push(&format!("{} := {}", temp, text));
+        self.expr_temps.insert(Self::expr_key(inner), temp.clone());
+        self.expr_temps.insert(Self::expr_key(e), temp);
         Ok(())
     }
 
