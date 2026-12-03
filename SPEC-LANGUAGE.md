@@ -316,6 +316,9 @@ index/element for slices/arrays/strings, key/value for maps; `for v in ch`
 yields received values. Two-variable channel receive is the comma-ok
 clause inside `select` (`v, ok := <-sq:`).
 
+Iterable handles and borrow views, such as `doc.array("users")?`, yield
+elements. Bind a single variable, not an index/element pair (HYB-E2009).
+
 Integer range bounds are compared by their *emitted Go integer type*, not by
 the spelling the author used. The SPEC spellings (`u8`, `i16`, `u32`, …) and
 the Go builtins `byte` and `rune` denote the same types Go gives them
