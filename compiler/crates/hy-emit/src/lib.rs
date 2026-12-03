@@ -538,7 +538,7 @@ pub(crate) fn special_member(pkg: &str, name: &str) -> Option<MemberSpecial> {
         ("time", "hours") => Some(MemberSpecial::Duration("Hour")),
         // hex.encode → Go's EncodeToString (example 10; M5 allowlist growth).
         ("hex", "encode") => Some(MemberSpecial::Renamed("EncodeToString")),
-        // errors.wrap(err, "ctx") → fmt.Errorf("%s: %w", "ctx", err) (E2 wrap-on-demand)
+        // E2 wrap-on-demand, using fmt.Errorf with Go error-chain semantics.
         ("errors", "wrap") => Some(MemberSpecial::ErrorsWrap),
         _ => None,
     }
@@ -553,7 +553,7 @@ pub(crate) enum MemberSpecial {
     Duration(&'static str),
     /// A member Go spells differently: `hex.encode(b)` → `hex.EncodeToString(b)`.
     Renamed(&'static str),
-    /// `errors.wrap(err, msg)` → `fmt.Errorf("%s: %w", msg, err)` (E2 / Spike 5)
+    /// `errors.wrap(err, msg)` → `fmt.Errorf("%[2]s: %[1]w", err, msg)` (E2 / Spike 5)
     ErrorsWrap,
 }
 
