@@ -23,7 +23,7 @@ use crate::model::{
     as_addr_of, unwrap_parens, unwrap_parens_and_move, Binding, Checker, FnState, MoveKind,
     TypeShape,
 };
-use hy_diag::{Diagnostic, Span};
+use hy_diag::{Diagnostic, FixIt, Span};
 use hy_syntax::{Expr, LitKind, TypeExpr};
 
 /// The spawn-callee proof (O4.0): what the checker concluded about the
@@ -1203,9 +1203,24 @@ impl<'a> Checker<'a> {
         let mut notes = vec![
             "why: nil exists only for `error` and foreign Go values (N1/N2); every Hybrid-declared type has a zero value instead (N3)".to_string(),
         ];
+        let mut diag = Diagnostic::error("HYB-E4001", self.path.clone(), span, msg);
+        if matches!(target, TypeShape::Array(_)) {
+            diag.fixits = [
+                "use an array literal of the same length and element type (e.g. `[3]int{}` for three zero integers)",
+                "use `option[[N]T]` if absence is the meaning",
+            ]
+            .into_iter()
+            .map(|description| FixIt {
+                description: description.to_string(),
+                replacement: None,
+            })
+            .collect();
+            self.diags.push(diag.with_notes(notes));
+            return;
+        }
         notes.push(match target {
             TypeShape::Map(_, _) => "fix: use an empty map literal — a zero map reads as empty and auto-allocates on first write (N5)".to_string(),
-            TypeShape::Slice(_) | TypeShape::Array(_) => "fix: use an empty slice literal (`[]T{}`) — observationally identical to Go's nil slice (N4)".to_string(),
+            TypeShape::Slice(_) => "fix: use an empty slice literal (`[]T{}`) — observationally identical to Go's nil slice (N4)".to_string(),
             TypeShape::Str => "fix: use the empty string `\"\"`".to_string(),
             TypeShape::Primitive => "fix: use the type's zero value (`0`, `0.0`, `false`)".to_string(),
             TypeShape::Struct(_) => "fix: use the field-wise zero literal (`Type{}`)".to_string(),
@@ -1217,8 +1232,7 @@ impl<'a> Checker<'a> {
             "if absence is the meaning, use `option[T]` — its zero value is `none` (N3)"
                 .to_string(),
         );
-        self.diags
-            .push(Diagnostic::error("HYB-E4001", self.path.clone(), span, msg).with_notes(notes));
+        self.diags.push(diag.with_notes(notes));
     }
 
     /// Emit HYB-E4003: an UNTYPED nil declaration — `var x = nil` / `x := nil`
