@@ -132,6 +132,10 @@ hyb build examples/01-hello/program.hy -o hello && ./hello
 hyb build --package mypkg --out-dir out --binding-prefix example.com/mypkg
 ```
 
+To find a diagnostic offline, run `hyb explain --list`. Each row shows the
+code, machine name, and title. For example, search the output for
+`parse-error`, then run `hyb explain parse-error` to read its reference page.
+
 The ten examples are the acceptance suite: worker pools with backpressure,
 JSON transforms through serde_json, net/http servers, an LRU with generics,
 graph ownership moves, a Rust-crate digest service, and a Hybrid package
