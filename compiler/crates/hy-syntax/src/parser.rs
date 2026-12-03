@@ -260,9 +260,10 @@ impl Parser {
             let _ = self.expect_ident();
         }
         while !self.at_eof() {
+            let decl_start = self.pos;
             match self.parse_decl() {
                 Ok(d) => decls.push(d),
-                Err(_) => self.sync_decl(),
+                Err(_) => self.sync_decl(decl_start),
             }
         }
         File {
@@ -271,12 +272,9 @@ impl Parser {
         }
     }
 
-    fn sync_decl(&mut self) {
-        // Force-progress invariant (same as sync_stmt): the decl loop retries
-        // parse_decl after this returns — returning without consuming can
-        // spin it forever (found 2026-10-14: a brace mis-nest left a `}` the
-        // decl loop saw forever). When we are still ON the token we entered
-        // with, consume it before returning: recovery always advances.
+    fn sync_decl(&mut self, decl_start: usize) {
+        // The declaration loop must advance before retrying. A declaration
+        // starter after decl_start can be retried without being consumed.
         let start = self.pos;
         let mut depth = 0usize;
         loop {
@@ -297,7 +295,7 @@ impl Parser {
                     self.bump();
                 }
                 _ if depth == 0 && self.is_decl_starter() => {
-                    if self.pos == start {
+                    if self.pos == decl_start {
                         self.bump(); // progress guarantee (see above)
                     }
                     return;
@@ -4184,6 +4182,25 @@ fn main() {
         }
         assert_eq!(d[0].span.start.line, 2);
         assert_eq!(d[1].span.start.line, 3);
+    }
+
+    #[test]
+    fn declaration_error_does_not_blame_the_next_declaration() {
+        let diags = parse_file("t.hy", "const value\nfn main() {}").unwrap_err();
+        assert_eq!(diags.len(), 1, "{diags:#?}");
+        assert_eq!(diags[0].code, "HYB-E0002");
+        assert!(diags[0].message.contains("expected `=`, found keyword `fn`"));
+    }
+
+    #[test]
+    fn declaration_recovery_reports_errors_in_the_next_declaration() {
+        let diags = parse_file("t.hy", "import\nconst value = )\nfn main() {}").unwrap_err();
+        assert_eq!(diags.len(), 2, "{diags:#?}");
+        assert!(diags.iter().all(|diag| diag.code == "HYB-E0002"));
+        assert!(diags[0].message.contains("expected string literal"));
+        assert!(diags[1].message.contains("expected expression, found `)`"));
+        assert_eq!(diags[1].span.start.line, 2);
+        assert_eq!(diags[1].span.start.col, 15);
     }
 
     #[test]
