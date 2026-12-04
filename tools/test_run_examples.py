@@ -73,6 +73,18 @@ class ExampleExitTests(unittest.TestCase):
     def test_matching_output_with_zero_exit_passes(self):
         self.assert_result(self.run_example(), 0)
 
+    def test_numbered_selectors_run_the_named_examples(self):
+        for number, name, output in (("01", STD_EXAMPLE, STD_EXPECTED), ("10", EXAMPLE, EXPECTED)):
+            with self.subTest(number=number):
+                result = self.run_example(output=output, example=number)
+                self.assert_result(result, 0)
+                self.assertIn("PASS " + name, result.stdout)
+
+    def test_unknown_number_reports_a_missing_example(self):
+        result = self.run_example(example="99")
+        self.assert_result(result, 1)
+        self.assertIn("FAIL 99 (no program.hy", result.stdout)
+
     def test_successful_timing_is_still_normalized(self):
         output = EXPECTED.replace("in 0ms,", "in 123ms,")
         self.assert_result(self.run_example(output=output), 0)
