@@ -329,7 +329,11 @@ func (x i128) subInt64(v int64) i128 {
 }
 
 func (x i128) mulInt64(v int64) i128 {
-	return i128{neg: x.neg != (v < 0), mag: mulU128(x.mag.lo, mag64(v))}
+	m := i128{neg: x.neg != (v < 0), mag: mulU128(x.mag.lo, mag64(v))}
+	if m.mag.isZero() {
+		m.neg = false // keep zero canonical so comparisons stay total
+	}
+	return m
 }
 
 // modResidue returns the nonnegative residue of x modulo d (d > 0).
