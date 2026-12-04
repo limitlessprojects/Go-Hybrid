@@ -147,6 +147,7 @@ pub fn check_file(file: &File) -> CheckResult {
     ck.diags.extend(cl_diags);
 
     let mut diags = ck.diags;
+    buildable::narrow_e1002_registry_fixits(&mut diags);
     diags.sort_by(|a, b| {
         (
             a.span.start.line,
