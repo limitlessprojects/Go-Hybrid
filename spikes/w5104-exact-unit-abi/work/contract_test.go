@@ -32,8 +32,6 @@ func goOracle(d Declaration) (accepted, nonempty bool) {
 	return nonempty, nonempty
 }
 
-func name(d Declaration) string { return "" }
-
 func TestH2ExhaustiveSmallDomains(t *testing.T) {
 	contracts, accepted, empty, witnesses, converted := 0, 0, 0, 0, 0
 	for lo := int64(-4); lo <= 4; lo++ {
@@ -180,6 +178,31 @@ func TestH2bSigned64BitEdges(t *testing.T) {
 	}
 	if y, err := a.Convert(math.MinInt64); err != nil || y != 1<<60 {
 		t.Fatalf("MinInt64/-8 = %d, %v", y, err)
+	}
+}
+
+// The MinInt64 bound is the one place -v overflows int64: subtracting it must
+// add 2^63. It must not turn a nonempty admitted domain into an empty one, or
+// reject an admitted input whose residue is spelled as MinInt64.
+func TestH2bMinInt64AdmittedDomain(t *testing.T) {
+	// MinInt64 is admitted by step 3 (MinInt64 mod 3 = 1).
+	d := Declaration{"count", "count", math.MinInt64, math.MinInt64, math.MinInt64, 3,
+		Rational{1, 0, 1}, math.MinInt64, math.MaxInt64}
+	a, err := NewAdapter(d)
+	if err != nil {
+		t.Fatalf("nonempty MinInt64 domain refused: %v", err)
+	}
+	if y, err := a.Convert(math.MinInt64); err != nil || y != math.MinInt64 {
+		t.Fatalf("MinInt64 identity = %d, %v", y, err)
+	}
+	// Residue spelled as MinInt64 names the same class as 1 mod 3; the domain
+	// check must normalize it the same way the certificate does.
+	d = Declaration{"count", "count", 1, 1, math.MinInt64, 3, Rational{1, 0, 1}, 0, 10}
+	if a, err = NewAdapter(d); err != nil {
+		t.Fatalf("adapter refused: %v", err)
+	}
+	if y, err := a.Convert(1); err != nil || y != 1 {
+		t.Fatalf("residue spelling rejected an admitted input: %d, %v", y, err)
 	}
 }
 

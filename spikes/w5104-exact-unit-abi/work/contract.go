@@ -324,7 +324,13 @@ func (x *i128) addSigned(v int64) {
 }
 
 func (x i128) subInt64(v int64) i128 {
-	x.addSigned(-v) // -v wraps for MinInt64, which addSigned handles via mag64
+	if v == math.MinInt64 {
+		// -MinInt64 has no positive int64 value; add 2^63 back in two pieces.
+		x.addSigned(math.MaxInt64)
+		x.addSigned(1)
+		return x
+	}
+	x.addSigned(-v)
 	return x
 }
 

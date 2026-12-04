@@ -38,9 +38,9 @@ cd spikes/w5104-exact-unit-abi/work && go test ./... && go vet ./...
 
 ## Results
 
-Environment: Windows 11, Go 1.26.5 windows/amd64, Python 3.14.7. The proposal's own
-numbers (63,000 contracts, 17,112 accepted, 11,900 empty domains, 33,988 witnesses)
-reproduce here; the empty-domain policy is the one intentional divergence (H1b).
+Environment: Windows 11, Go 1.26.5 windows/amd64, Python 3.14.7. The numbers reported
+in the issue thread (63,000 contracts, 17,112 accepted, 11,900 empty domains, 33,988
+witnesses) reproduce here; the empty-domain policy is the one intentional divergence (H1b).
 
 ### H1 / H1b — certificate vs exact-rational oracle
 
@@ -91,6 +91,9 @@ ok  	hybrid/spikes/w5104-exact-unit-abi	0.633s
   int64; the 128-bit magnitude does not), `MaxInt64*4/2` is refused as destination
   overflow, `-MinInt64` is refused, `MinInt64*-1/2 = 2^62` converts, `MinInt64^2`
   is refused by the 128-bit path, and `MaxInt64` at step 2 is an empty domain.
+- `MinInt64` as an admitted bound with a step above 1 certifies and converts (the
+  `i128` subtraction path adds 2^63 rather than negating it); regression
+  `TestH2bMinInt64AdmittedDomain`.
 - `u128.mod`, `u128.divMod` and `mulU128` agree with `math/big` on 20,000 random
   128-bit operands including the overflow-boundary values.
 - `go test -race`: `ok  hybrid/spikes/w5104-exact-unit-abi  4.087s`; `gofmt` and
