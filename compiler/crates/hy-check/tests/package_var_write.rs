@@ -879,3 +879,261 @@ fn shadowed_generic_callee_raises_no_e3014() {
         codes(&r)
     );
 }
+
+// ---- Sixth follow-up (the summaries change): return-value ----
+// provenance summaries replace the binding-free return scan. The
+// scan judged a callee's return EXPRESSIONS with every local name
+// carrying nothing, so a value the callee first parked in its own
+// local (`tmp := os.args; return tmp` - the falsifier's L1/G3,
+// race-measured 10/10) and a value handed through a nested callee's
+// body (L3, multi-hop) both stayed outside it, in every spelling:
+// plain, generic, and method-route. The checker now computes a
+// per-position summary for every file-local function and method by
+// walking its body in its own binding state with the same
+// provenance evaluator: absolute origins (direct, laundered, and
+// multi-hop), parameter passthrough, and receiver passthrough,
+// resolved to a fixpoint over the file's call graph and
+// instantiated at call sites. Corpus twins:
+// foreign-package-var-write-via-laundered-return.hy /
+// foreign-package-var-write-via-multi-hop-return.hy.
+
+#[test]
+fn laundered_local_return_is_e3014() {
+    // Form L1/G3, the falsifier's exact shape: the callee parks the
+    // variable in its own local and returns the local.
+    assert_e3014(
+        "fn get() []string {\n    tmp := os.args\n    return tmp\n}\n\nfn worker(id string, done chan<- bool) {\n    ys := get()\n    ys[0] = id\n    done <- true\n}\n",
+        "callee laundering the package variable through its own local (falsifier form L1)",
+    );
+}
+
+#[test]
+fn laundered_local_reslice_return_is_e3014() {
+    // The laundered value can pass through a re-slice on the way
+    // into the local: the walker's evaluator is the provenance
+    // evaluator itself, so the re-slice rule applies unchanged.
+    assert_e3014(
+        "fn get() []string {\n    tmp := os.args[:]\n    return tmp\n}\n\nfn worker(id string, done chan<- bool) {\n    ys := get()\n    ys[0] = id\n    done <- true\n}\n",
+        "callee laundering the package variable through a re-sliced local",
+    );
+}
+
+#[test]
+fn laundered_local_in_branch_is_e3014() {
+    // A rebind of the callee's local inside a branch survives the
+    // branch (the scope discipline re-applies outer rebinds at the
+    // pop), so the summary sees it.
+    assert_e3014(
+        "fn get() []string {\n    tmp := []string{\"x\"}\n    if len(tmp) > 0 {\n        tmp = os.args\n    }\n    return tmp\n}\n\nfn worker(id string, done chan<- bool) {\n    ys := get()\n    ys[0] = id\n    done <- true\n}\n",
+        "callee laundering the package variable through a branch rebind of its local",
+    );
+}
+
+#[test]
+fn laundered_shadowed_inner_define_stays_accepted() {
+    // The dual of the branch case: a `:=` inside the branch defines
+    // a NEW inner binding that dies at the branch's end, so the
+    // outer (clean) value is what returns.
+    assert_accept(
+        "fn get() []string {\n    tmp := []string{\"x\"}\n    if len(tmp) > 0 {\n        tmp := os.args\n        _ = tmp\n    }\n    return tmp\n}\n\nfn worker(id string, done chan<- bool) {\n    ys := get()\n    ys[0] = id\n    done <- true\n}\n",
+        "an inner shadowing define of the variable does not taint the outer clean local",
+    );
+}
+
+#[test]
+fn laundered_local_rebind_to_clean_stays_accepted() {
+    // Provenance follows the binding's LATEST value, in callee
+    // bodies as in caller bodies: a rebind to a clean value before
+    // the return clears the mark.
+    assert_accept(
+        "fn get() []string {\n    tmp := os.args\n    tmp = []string{\"x\"}\n    return tmp\n}\n\nfn worker(id string, done chan<- bool) {\n    ys := get()\n    ys[0] = id\n    done <- true\n}\n",
+        "callee local laundered then rebound to a clean value before returning",
+    );
+}
+
+#[test]
+fn laundered_local_clean_twin_stays_accepted() {
+    // The L1 clean twin: the local parks a fresh value.
+    assert_accept(
+        "fn get() []string {\n    tmp := []string{\"x\"}\n    return tmp\n}\n\nfn worker(id string, done chan<- bool) {\n    ys := get()\n    ys[0] = id\n    done <- true\n}\n",
+        "callee returning a clean value through its own local (falsifier form L1 twin)",
+    );
+}
+
+#[test]
+fn named_result_assigned_then_returned_by_name_is_e3014() {
+    // A named result is one of the callee's own locals: assigning
+    // the variable to it and returning it BY NAME in an explicit
+    // return is the laundered-local form, and the summary sees it.
+    // (The bare-`return` spelling stays outside, pinned by
+    // named_result_bare_return_stays_accepted: a bare return
+    // carries no values to judge.) A slice-typed named first result
+    // is unparseable, so the alias spelling pins it, as in round 6.
+    assert_e3014(
+        "type strs = []string\nfn get() (ys strs) {\n    ys = os.args\n    return ys\n}\n\nfn worker(id string, done chan<- bool) {\n    ys := get()\n    ys[0] = id\n    done <- true\n}\n",
+        "named result assigned the package variable and returned by name",
+    );
+}
+
+#[test]
+fn multi_hop_return_is_e3014() {
+    // Form L3: the variable crosses two callee bodies. The outer
+    // callee's own returns reference nothing directly - the summary
+    // fixpoint carries the inner callee's origin out.
+    assert_e3014(
+        "fn inner() []string {\n    return os.args\n}\n\nfn outer() []string {\n    return inner()\n}\n\nfn worker(id string, done chan<- bool) {\n    ys := outer()\n    ys[0] = id\n    done <- true\n}\n",
+        "package variable handed through a nested callee (falsifier form L3)",
+    );
+}
+
+#[test]
+fn multi_hop_laundered_return_is_e3014() {
+    // L3 composed with L1: the inner callee launders, the outer
+    // callee parks the inner result in its own local and returns
+    // that.
+    assert_e3014(
+        "fn inner() []string {\n    tmp := os.args\n    return tmp\n}\n\nfn outer() []string {\n    tmp := inner()\n    return tmp\n}\n\nfn worker(id string, done chan<- bool) {\n    ys := outer()\n    ys[0] = id\n    done <- true\n}\n",
+        "laundered package variable handed through a nested callee and an outer local",
+    );
+}
+
+#[test]
+fn multi_hop_through_multi_result_position_is_e3014() {
+    // The hop can land in one position of a multi-result inner
+    // callee: the outer callee unpacks it per position and returns
+    // the tainted position.
+    assert_e3014(
+        "fn inner() ([]string, bool) {\n    tmp := os.args\n    return tmp, true\n}\n\nfn outer() []string {\n    ys, ok := inner()\n    if ok {\n        return ys\n    }\n    return []string{\"x\"}\n}\n\nfn worker(id string, done chan<- bool) {\n    ys := outer()\n    ys[0] = id\n    done <- true\n}\n",
+        "laundered package variable crossing a multi-result position into the outer callee",
+    );
+}
+
+#[test]
+fn multi_hop_clean_twin_stays_accepted() {
+    assert_accept(
+        "fn inner() []string {\n    tmp := []string{\"x\"}\n    return tmp\n}\n\nfn outer() []string {\n    return inner()\n}\n\nfn worker(id string, done chan<- bool) {\n    ys := outer()\n    ys[0] = id\n    done <- true\n}\n",
+        "nested callee returning only clean values (falsifier form L3 twin)",
+    );
+}
+
+#[test]
+fn generic_laundered_local_return_is_e3014() {
+    // The generic spelling of L1: summaries key by declaration, not
+    // by instantiation, so a type parameter changes nothing.
+    assert_e3014(
+        "fn get[t]() []string {\n    tmp := os.args\n    return tmp\n}\n\nfn worker(id string, done chan<- bool) {\n    ys := get[string]()\n    ys[0] = id\n    done <- true\n}\n",
+        "generic callee laundering the package variable through its own local",
+    );
+}
+
+#[test]
+fn generic_multi_hop_return_is_e3014() {
+    assert_e3014(
+        "fn inner() []string {\n    tmp := os.args\n    return tmp\n}\n\nfn outer[t]() []string {\n    return inner()\n}\n\nfn worker(id string, done chan<- bool) {\n    ys := outer[string]()\n    ys[0] = id\n    done <- true\n}\n",
+        "generic outer callee handing through a laundered inner result",
+    );
+}
+
+#[test]
+fn method_laundered_local_return_is_e3014() {
+    // The method-route spelling of L1 the falsifier flagged: the
+    // method parks the variable in its own local.
+    assert_e3014(
+        "struct cfg {\n    xs []string\n}\n\nfn (c cfg) get() []string {\n    tmp := os.args\n    return tmp\n}\n\nfn worker(id string, done chan<- bool) {\n    ys := cfg{}.get()\n    ys[0] = id\n    done <- true\n}\n",
+        "method laundering the package variable through its own local",
+    );
+}
+
+#[test]
+fn method_multi_hop_return_is_e3014() {
+    // The method-route spelling of L3: the method returns its
+    // helper method's laundered result.
+    assert_e3014(
+        "struct cfg {\n    xs []string\n}\n\nfn (c cfg) inner() []string {\n    tmp := os.args\n    return tmp\n}\n\nfn (c cfg) get() []string {\n    return c.inner()\n}\n\nfn worker(id string, done chan<- bool) {\n    ys := cfg{}.get()\n    ys[0] = id\n    done <- true\n}\n",
+        "method handing through a helper method's laundered result",
+    );
+}
+
+#[test]
+fn method_multi_hop_through_function_return_is_e3014() {
+    // The hop can also cross from a method into a plain function's
+    // laundered return.
+    assert_e3014(
+        "struct cfg {\n    xs []string\n}\n\nfn inner() []string {\n    tmp := os.args\n    return tmp\n}\n\nfn (c cfg) get() []string {\n    return inner()\n}\n\nfn worker(id string, done chan<- bool) {\n    ys := cfg{}.get()\n    ys[0] = id\n    done <- true\n}\n",
+        "method handing through a plain function's laundered result",
+    );
+}
+
+#[test]
+fn method_laundered_clean_twin_stays_accepted() {
+    assert_accept(
+        "struct cfg {\n    xs []string\n}\n\nfn (c cfg) get() []string {\n    tmp := []string{\"x\"}\n    return tmp\n}\n\nfn worker(id string, done chan<- bool) {\n    ys := cfg{}.get()\n    ys[0] = id\n    done <- true\n}\n",
+        "method returning a clean value through its own local (method L1 twin)",
+    );
+}
+
+#[test]
+fn generic_method_laundered_local_return_is_e3014() {
+    // Checker-level pin only, like the round-6 generic method: the
+    // full pipeline rejects a method declaring its own type
+    // parameters as BUILDABLE (Go forbids it) before this judgment,
+    // so no such write site is in the corpus fixture.
+    assert_e3014(
+        "struct cfg {\n    xs []string\n}\n\nfn (c cfg) get[t]() []string {\n    tmp := os.args\n    return tmp\n}\n\nfn worker(id string, done chan<- bool) {\n    ys := cfg{}.get[string]()\n    ys[0] = id\n    done <- true\n}\n",
+        "generic method laundering the package variable through its own local",
+    );
+}
+
+#[test]
+fn param_passthrough_return_is_e3014() {
+    // The passthrough form the spec names: the callee hands its
+    // argument straight back, and the caller passes the variable.
+    assert_e3014(
+        "fn ident(x []string) []string {\n    return x\n}\n\nfn worker(id string, done chan<- bool) {\n    ys := ident(os.args)\n    ys[0] = id\n    done <- true\n}\n",
+        "parameter passthrough called with the package variable",
+    );
+}
+
+#[test]
+fn param_passthrough_through_local_is_e3014() {
+    // Passthrough composed with laundering: the callee parks the
+    // parameter in its own local first. The summary records the
+    // parameter index, so the chain survives both hops.
+    assert_e3014(
+        "fn ident(x []string) []string {\n    tmp := x\n    return tmp\n}\n\nfn outer(x []string) []string {\n    tmp := ident(x)\n    return tmp\n}\n\nfn worker(id string, done chan<- bool) {\n    ys := outer(os.args)\n    ys[0] = id\n    done <- true\n}\n",
+        "parameter passthrough parked in locals across two callees",
+    );
+}
+
+#[test]
+fn param_passthrough_at_multi_result_position_is_e3014() {
+    // Passthrough is recorded per position: the parameter flows to
+    // position 0 of a two-result callee, and only that binding is
+    // marked.
+    assert_e3014(
+        "fn pick(x []string) ([]string, bool) {\n    return x, true\n}\n\nfn worker(id string, done chan<- bool) {\n    ys, ok := pick(os.args)\n    if ok {\n        ys[0] = id\n    }\n    done <- true\n}\n",
+        "parameter passthrough at position 0 of a multi-result callee",
+    );
+}
+
+#[test]
+fn param_passthrough_clean_arg_stays_accepted() {
+    // The passthrough clean twin: the argument is the caller's own
+    // fresh slice, so the result is the caller's own storage.
+    assert_accept(
+        "fn ident(x []string) []string {\n    tmp := x\n    return tmp\n}\n\nfn worker(id string, done chan<- bool) {\n    mine := []string{\"a\"}\n    ys := ident(mine)\n    ys[0] = id\n    done <- true\n}\n",
+        "parameter passthrough called with a clean local slice",
+    );
+}
+
+#[test]
+fn laundered_fresh_copy_callee_stays_accepted() {
+    // The #194 carve-out survives summaries: a callee whose only
+    // returns are spread-built fresh copies has an empty summary,
+    // even when the copy is built in its own local first.
+    assert_accept(
+        "fn get() []string {\n    tmp := append([]string{}, os.args...)\n    return tmp\n}\n\nfn worker(id string, done chan<- bool) {\n    ys := get()\n    ys[0] = id\n    done <- true\n}\n",
+        "callee parking a spread-built fresh copy in its local and returning it",
+    );
+}
+

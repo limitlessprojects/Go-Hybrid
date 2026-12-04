@@ -729,6 +729,37 @@ impl FnState {
 // The checker (file-level tables + accumulators)
 // ---------------------------------------------------------------------------
 
+/// One result position of a return-value provenance summary
+/// (#4930 sixth follow-up): what a file-local callee's own body may
+/// hand back at that position, computed once per file by
+/// `Checker::compute_return_summaries` (loans.rs) and instantiated at
+/// call sites. `origins` are absolute (the callee reads the variable
+/// itself, through its own locals or through a nested callee's
+/// summary); `params` are the callee's parameter indices whose
+/// argument storage flows to this position (passthrough - without
+/// it `fn id(x) { return x }` called with `os.args` stays open);
+/// `receiver` is the method twin of a passthrough index (the
+/// receiver is a method's implicit first argument).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct ReturnPositionSummary {
+    pub origins: std::collections::BTreeSet<String>,
+    pub params: std::collections::BTreeSet<usize>,
+    pub receiver: bool,
+}
+
+/// A callee's whole summary: one entry per declared result position.
+pub(crate) type ReturnSummary = Vec<ReturnPositionSummary>;
+
+/// Summary table key: a plain function by name, a method by
+/// (receiver base type, name) - the same keying as `fns` /
+/// `method_decls`, so a summary is looked up exactly where the
+/// declaration was resolved.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) enum CalleeKey {
+    Fn(String),
+    Method(String, String),
+}
+
 pub(crate) struct Checker<'a> {
     pub file: &'a File,
     /// Source path, cloned onto every diagnostic.
@@ -751,6 +782,11 @@ pub(crate) struct Checker<'a> {
     pub zd_defined: std::collections::HashSet<String>,
     /// (receiver base type name, method name) -> decl (method return-type inference).
     pub method_decls: HashMap<(String, String), &'a FnDecl>,
+    /// #4930 sixth follow-up: return-value provenance summaries for
+    /// every file-local function and method, computed by
+    /// `compute_return_summaries` after the file tables are built
+    /// and read at call sites by the provenance scan in loans.rs.
+    pub return_summaries: HashMap<CalleeKey, ReturnSummary>,
     /// file-level consts (immutable, visible in every fn).
     pub consts: HashMap<String, Binding>,
     /// File-level const literal values, for constant-folding identifier
@@ -809,6 +845,7 @@ impl<'a> Checker<'a> {
             fns: HashMap::new(),
             zd_defined: std::collections::HashSet::new(),
             method_decls: HashMap::new(),
+            return_summaries: HashMap::new(),
             consts: HashMap::new(),
             const_values: HashMap::new(),
             packages: HashSet::new(),
