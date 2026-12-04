@@ -9,6 +9,18 @@ use std::process::{Command, ExitCode};
 
 use hy_diag::{Diagnostic, Pos, Span};
 
+/// True when this diagnostic's fix-it menu has not been rendered yet, i.e. it is the
+/// first instance of its message in this run. Registry fixit lists are per-CODE
+/// (crates/hy-diag/data/diagnostics.json), so one code covering several shapes carries
+/// a menu that only partly applies to any single instance; repeating the whole menu on
+/// every instance buries the actual errors. Later instances print one pointer line
+/// instead (see the render loop in `check`).
+fn first_instance_of(d: &Diagnostic, seen: &std::collections::HashSet<String>) -> bool {
+    // Key on the CODE, not the message: messages embed instance data (`a` vs `b`
+    // in "`a` is declared and never used"), so a message key would never repeat.
+    !seen.contains(&d.code)
+}
+
 /// Version pins enforced by `hyb build` (HYB-E9001). Overridable at COMPILE
 /// time via env (tools/env.sh exports them); the defaults match PLAN.md's
 /// environment row so a plain `cargo build` still enforces the right pins.
@@ -197,11 +209,29 @@ fn cmd_check(args: &[String]) -> ExitCode {
             hy_diag::check_output_json(&result.diagnostics, &summary)
         );
     } else {
+        // Messages whose fix-it menu has already been rendered (see the loop below).
+        let mut shown_fixit_msgs: std::collections::HashSet<String> =
+            std::collections::HashSet::new();
         for d in &result.diagnostics {
+            // Registry fixit lists are per-CODE (diagnostics.json), so a code that
+            // covers six unrelated shapes prints all six on every instance — and a
+            // file with five mixed-type `+` errors rendered the same six-item menu
+            // five times (100 lines of output, 70 of them menu, 7 distinct). Print
+            // the menu once per distinct diagnostic message instead, and let later
+            // instances say where it already appeared.
+            if d.fixits.is_empty() || !first_instance_of(d, &shown_fixit_msgs) {
+                println!("{}", d.render_head());
+                for n in &d.notes {
+                    println!("  = {}", n);
+                }
+                println!("    (full fix-it list under the first occurrence of this diagnostic)");
+                continue;
+            }
             println!("{}", d.render_head());
             for n in &d.notes {
                 println!("  = {}", n);
             }
+            shown_fixit_msgs.insert(d.code.clone());
             if !d.fixits.is_empty() {
                 println!("  = help: choose one —");
                 for (i, f) in d.fixits.iter().enumerate() {
