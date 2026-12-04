@@ -116,16 +116,49 @@ def fixture_verdict(path: Path) -> tuple[str | None, str | None]:
     return (verdict.group(1) if verdict else None, pinned.group(1) if pinned else None)
 
 
+def escape_cell(value: str) -> str:
+    """Escape one value for a GFM table cell (issue #5021).
+
+    GFM splits a row on every `|` that is not backslash-escaped, and it
+    does so inside inline code spans too (GFM §4.10, examples 200 and
+    201). A surface that reads `` `x | y` `` therefore produces a
+    six-cell row whose header is five wide, and GitHub drops everything
+    past the fifth cell: the claim renders with no evidence beside it
+    while the guard reports no problem. The remedy is the one GFM
+    documents — escape the pipe, inside code spans as well.
+
+    A pipe already preceded by an odd run of backslashes is left alone,
+    so rendering twice cannot keep growing the escape; an even run still
+    gets one more, because an escaped backslash is two literal backslashes
+    followed by a live delimiter rather than an escaped pipe. Newlines are
+    collapsed for the same reason pipes are escaped: a cell is a single
+    line, and a raw newline ends the row before its remaining cells.
+    """
+    out: list[str] = []
+    backslashes = 0
+    for ch in value.replace("\r\n", " ").replace("\r", " ").replace("\n", " "):
+        if ch == "\\":
+            backslashes += 1
+            out.append(ch)
+            continue
+        if ch == "|" and backslashes % 2 == 0:
+            out.append("\\|")
+        else:
+            out.append(ch)
+        backslashes = 0
+    return "".join(out)
+
+
 def render_table(table: dict) -> str:
     lines = [BEGIN, HEADER, SEPARATOR]
     for row in table["rows"]:
         lines.append(
             "| {id} | {surface} | {does} | {claim} | {evidence} |".format(
                 id=row["id"],
-                surface=row["surface"],
-                does=row["does"],
-                claim=row["claim"],
-                evidence=row["evidence_md"],
+                surface=escape_cell(row["surface"]),
+                does=escape_cell(row["does"]),
+                claim=escape_cell(row["claim"]),
+                evidence=escape_cell(row["evidence_md"]),
             )
         )
     lines.append(END)
