@@ -61,4 +61,12 @@ jobs:
 
       - name: W7 session log
         if: always()
-        run: python3 tools/shepherd.py --token-env GITHUB_TOKEN log --event board-refresh --verdict "ok" --note "board + labels refreshed"
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          case "$JOB_STATUS" in
+            success) VERDICT="ok" ;;
+            cancelled) VERDICT="cancelled" ;;
+            *) VERDICT="failed" ;;
+          esac
+          python3 tools/shepherd.py --token-env GITHUB_TOKEN log --event board-refresh --verdict "$VERDICT" --note "board + labels refreshed"
