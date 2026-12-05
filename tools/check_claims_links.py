@@ -149,7 +149,8 @@ def check(root):
                 continue
             numbers_seen.add(number)
             refs += 1
-            if corpus_dir.is_dir() and not list(corpus_dir.glob("%02d-*.hy" % int(number))):
+            matches = corpus_dir.glob("%02d-*.hy" % int(number))
+            if not any(path.is_file() for path in matches):
                 issues.append({"row": row_number, "kind": "missing-corpus-number", "target": number})
     if not rows:
         issues.append({"row": 0, "kind": "no-claims-rows", "target": "GUARANTEES.md"})
