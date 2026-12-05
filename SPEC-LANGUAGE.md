@@ -496,6 +496,9 @@ a Hybrid extension Go lacks, lowered to read-modify-write.
 **T9 — Sets `set[T]` (builtin generic).** Over comparable `T`; literal
 `set[T]{}`, `insert(v) bool` (false if present), `contains(v) bool`, `len`,
 `for v in s` iteration, `delete(s, v)`. Zero value: empty set.
+Sets cannot be compared with `==` or `!=` (HYB-E2006). To test whether two
+sets contain the same elements, check their lengths and use `contains` to
+check that every element of one set is present in the other.
 
 ```hy
 seen := set[int]{}
