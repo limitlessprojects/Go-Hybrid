@@ -75,6 +75,23 @@ func TestEmptyAndEdges(t *testing.T) {
 	}
 }
 
+func TestValueAtAcrossEmptyExponents(t *testing.T) {
+	h := New()
+	const high = int64(1) << 60
+	for _, sample := range []int64{high, 0, 4097, 1, 900, high, 32, 4096, 1, -1} {
+		h.Record(sample)
+	}
+	// The old rank rule selects the kth sorted sample at k/9. Both
+	// values around 4096 share a bucket whose upper bound is 4099.
+	want := []int64{0, 1, 1, 32, 900, 4099, 4099, high, high}
+	for i, value := range want {
+		fraction := float64(i+1) / float64(len(want))
+		if got := h.ValueAt(fraction); got != value {
+			t.Fatalf("rank %d = %d, want %d", i+1, got, value)
+		}
+	}
+}
+
 func TestSummaryShape(t *testing.T) {
 	h := New()
 	h.Record(10)
