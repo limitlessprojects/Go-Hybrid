@@ -2,26 +2,26 @@
 # tools/env.sh — pinned environment for every session (source me).
 # Per SPEC.md §2: pin Go and Rust; do not float. Record changes in PLAN.md Decision Log.
 
-export GO_TARBALL_ROOT="/home/z/tools/go"
-export RUSTUP_HOME="/home/z/.rustup"
-export CARGO_HOME="/home/z/.cargo"
+export GO_TARBALL_ROOT="$HOME/tools/go"
+export RUSTUP_HOME="$HOME/.rustup"
+export CARGO_HOME="$HOME/.cargo"
 
-export PATH="/home/z/tools/go/bin:/home/z/.cargo/bin:$PATH"
+export PATH="$HOME/tools/go/bin:$HOME/.cargo/bin:$PATH"
 
 # Pinned toolchains (verified 2026-10-11, sandbox: 2 CPU / 4 GB RAM / 9.9 GB disk)
-export PINNED_GO="go1.26.9"        # installed at /home/z/tools/go
-export PINNED_RUST="1.99.0"        # via rustup, stable 2026-09-28
+export PINNED_GO="go1.27.4"        # installed at $HOME/tools/go
+export PINNED_RUST="1.100.1"        # via rustup, stable 2026-09-28
 
 # Resource-governor defaults (SPEC.md §2): at most -j2 everywhere
 export CARGO_BUILD_JOBS=2
 export GOFLAGS="-p=2"
 export MAKEFLAGS="-j2"
-export CARGO_TARGET_DIR="/home/z/go-hybrid-target"   # one shared target dir
+export CARGO_TARGET_DIR="$HOME/go-hybrid-target"   # one shared target dir
 export CARGO_PROFILE_DEV_DEBUG=0
 export RUSTFLAGS="-C link-arg=-Wl,--no-keep-memory"  # kinder linking on 4 GB RAM
 
 # Kaggle CLI (venv) — token at ~/.kaggle/access_token (KGAT_..., chmod 600)
-export KAGGLE_CLI="/home/z/.venv/bin/kaggle"
+export KAGGLE_CLI="$HOME/.venv/bin/kaggle"
 
 # Heavy-job lock (SPEC.md §2 Resource Governor): wrap builds/tests/benchmarks with
 #   flock /tmp/heavy.lock nice -n10 timeout <secs> <command>

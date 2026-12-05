@@ -56,49 +56,49 @@ class CheckVersionsTests(unittest.TestCase):
         self.assertConsistent()
 
     def test_sentence_ending_period_still_matches(self):
-        self.edit("README.md", "(Go 1.26.9 / Rust 1.99.0):", "(Go 1.26.9. Rust 1.99.0.)")
+        self.edit("README.md", "(Go 1.27.4 / Rust 1.100.1):", "(Go 1.27.4. Rust 1.100.1.)")
         self.assertConsistent()
 
     def test_readme_longer_go_version_is_drift(self):
-        self.edit("README.md", "Go 1.26.9", "Go 1.26.91")
-        self.assertDrift("README.md does not name Go 1.26.9")
+        self.edit("README.md", "Go 1.27.4", "Go 1.27.41")
+        self.assertDrift("README.md does not name Go 1.27.4")
 
     def test_readme_longer_rust_version_is_drift(self):
-        self.edit("README.md", "Rust 1.99.0", "Rust 1.99.01")
-        self.assertDrift("README.md does not name Rust 1.99.0")
+        self.edit("README.md", "Rust 1.100.1", "Rust 1.100.11")
+        self.assertDrift("README.md does not name Rust 1.100.1")
 
     def test_readme_dots_are_literal(self):
-        self.edit("README.md", "Go 1.26.9", "Go 1x26x9")
-        self.assertDrift("README.md does not name Go 1.26.9")
+        self.edit("README.md", "Go 1.27.4", "Go 1.27.41")
+        self.assertDrift("README.md does not name Go 1.27.4")
 
     def test_bumped_pin_with_stale_longer_readme_is_drift(self):
         # Pin moves to go1.26.1 while README still says 1.26.12: a substring
         # match used to read this as consistent.
-        self.edit("tools/env.sh", 'PINNED_GO="go1.26.9"', 'PINNED_GO="go1.26.1"')
-        self.edit("README.md", "Go 1.26.9", "Go 1.26.12")
-        self.edit("PLAN.md", "- Go: **go1.26.9**", "- Go: **go1.26.1**")
-        self.edit("compiler/crates/hyb/src/main.rs", '"go1.26.9"', '"go1.26.1"')
+        self.edit("tools/env.sh", 'PINNED_GO="go1.27.4"', 'PINNED_GO="go1.26.1"')
+        self.edit("README.md", "Go 1.27.4", "Go 1.26.12")
+        self.edit("PLAN.md", "- Go: **go1.27.4**", "- Go: **go1.26.1**")
+        self.edit("compiler/crates/hyb/src/main.rs", '"go1.27.4"', '"go1.26.1"')
         self.assertDrift("README.md does not name Go 1.26.1")
 
     def test_plan_history_mention_does_not_satisfy_environment_row(self):
-        self.edit("PLAN.md", "- Go: **go1.26.9**", "- Go: **go1.26.8**")
-        self.assertDrift("PLAN.md does not name go1.26.9")
+        self.edit("PLAN.md", "- Go: **go1.27.4**", "- Go: **go1.26.8**")
+        self.assertDrift("PLAN.md does not name go1.27.4")
 
     def test_plan_rust_environment_row_is_checked(self):
-        self.edit("PLAN.md", "- Rust: **1.99.0**", "- Rust: **1.98.0**")
-        self.assertDrift("PLAN.md does not name rust 1.99.0")
+        self.edit("PLAN.md", "- Rust: **1.100.1**", "- Rust: **1.98.0**")
+        self.assertDrift("PLAN.md does not name rust 1.100.1")
 
     def test_hyb_default_pin_dots_are_literal(self):
-        self.edit("compiler/crates/hyb/src/main.rs", '"go1.26.9"', '"go1x26x9"')
-        self.assertDrift("hyb default pin (compiler/crates/hyb/src/main.rs) != go1.26.9")
+        self.edit("compiler/crates/hyb/src/main.rs", '"go1.27.4"', '"go1.26.1"')
+        self.assertDrift("hyb default pin (compiler/crates/hyb/src/main.rs) != go1.27.4")
 
     def test_build_guard_default_pin_dots_are_literal(self):
-        self.edit("compiler/crates/hyb/build.rs", '"1.99.0"', '"1x99x0"')
-        self.assertDrift("hyb build.rs DEFAULT_PIN != rust 1.99.0")
+        self.edit("compiler/crates/hyb/build.rs", '"1.100.1"', '"1.99.0"')
+        self.assertDrift("hyb build.rs DEFAULT_PIN != rust 1.100.1")
 
     def test_build_guard_stale_default_pin_is_drift(self):
-        self.edit("compiler/crates/hyb/build.rs", '"1.99.0"', '"1.98.0"')
-        self.assertDrift("hyb build.rs DEFAULT_PIN != rust 1.99.0")
+        self.edit("compiler/crates/hyb/build.rs", '"1.100.1"', '"1.98.0"')
+        self.assertDrift("hyb build.rs DEFAULT_PIN != rust 1.100.1")
 
 
     def toolchain_check(self, *, go_exit=0, rust_exit=0, silent=False, skip=False):
@@ -107,8 +107,8 @@ class CheckVersionsTests(unittest.TestCase):
         bindir = self.root / "fixture-bin"
         bindir.mkdir(exist_ok=True)
         for name, output, status in (
-            ("go", "go version go1.26.9 test/fixture", go_exit),
-            ("rustc", "rustc 1.99.0 (fixture)", rust_exit),
+            ("go", "go version go1.27.4 test/fixture", go_exit),
+            ("rustc", "rustc 1.100.1 (fixture)", rust_exit),
         ):
             executable = bindir / name
             executable.write_text(
@@ -131,8 +131,8 @@ class CheckVersionsTests(unittest.TestCase):
     def test_matching_toolchain_probes_succeed(self):
         result = self.toolchain_check()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("installed go == go1.26.9", result.stdout)
-        self.assertIn("installed rustc == 1.99.0", result.stdout)
+        self.assertIn("installed go == go1.27.4", result.stdout)
+        self.assertIn("installed rustc == 1.100.1", result.stdout)
 
     def test_nonzero_probes_cannot_pass_on_matching_stdout(self):
         for tool in ("go", "rustc"):

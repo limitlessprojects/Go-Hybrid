@@ -120,7 +120,7 @@ One command, **no Rust toolchain** (the bridge staticlib ships prebuilt):
 curl -fsSL https://raw.githubusercontent.com/limitlessprojects/Go-Hybrid/main/install.sh | sh
 ```
 
-Prefer building from source? The pins are the contract (Go 1.26.9 / Rust 1.99.0):
+Prefer building from source? The pins are the contract (Go 1.27.4 / Rust 1.100.1):
 
 ```bash
 git clone https://github.com/limitlessprojects/Go-Hybrid.git && cd Go-Hybrid
@@ -149,7 +149,7 @@ builds). The one requirement: a mingw-w64 gcc for the cgo link.
 
 ## Docker (CI)
 
-A pinned-toolchain image (Go 1.26.9 + release `hyb` + the prebuilt runtime —
+A pinned-toolchain image (Go 1.27.4 + release `hyb` + the prebuilt runtime —
 bridge programs included, no Rust needed at run time):
 
 ```bash

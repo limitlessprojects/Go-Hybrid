@@ -14,16 +14,16 @@ use hy_diag::{Diagnostic, Pos, Span};
 /// environment row so a plain `cargo build` still enforces the right pins.
 const PINNED_GO: &str = match option_env!("HYB_PINNED_GO") {
     Some(v) => v,
-    None => "go1.26.9",
+    None => "go1.27.4",
 };
 const PINNED_RUST: &str = match option_env!("HYB_PINNED_RUST") {
     Some(v) => v,
-    None => "1.99.0",
+    None => "1.100.1",
 };
 
 /// The Go binary: HYB_GO_BIN override, else PATH (tools/env.sh puts the
 /// pinned toolchain first; CI prepends /usr/local/go/bin). The version-pin
-/// check below still enforces go1.26.9, so PATH lookup cannot drift silently.
+/// check below still enforces go1.27.4, so PATH lookup cannot drift silently.
 fn go_bin() -> &'static str {
     option_env!("HYB_GO_BIN").unwrap_or("go")
 }

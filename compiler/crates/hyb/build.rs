@@ -23,7 +23,7 @@ use std::process::Command;
 /// Must match main.rs's `PINNED_RUST` fallback (the default when
 /// HYB_PINNED_RUST is unset). check-versions.sh already cross-checks
 /// main.rs against tools/env.sh; this constant rides the same discipline.
-const DEFAULT_PIN: &str = "1.99.0";
+const DEFAULT_PIN: &str = "1.100.1";
 
 fn main() {
     // Fix the stale-bake half: an override change must invalidate the build.

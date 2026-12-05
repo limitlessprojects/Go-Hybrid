@@ -58,8 +58,8 @@
 
 ## Environment
 - OS/arch: Debian 13 (trixie), x86_64, Linux 5.10
-- Go: **go1.26.9** pinned at /home/z/tools/go (do not float)
-- Rust: **1.99.0** via rustup minimal profile; pinned by tools/env.sh (rust-toolchain.toml lands with the first compiler crate)
+- Go: **go1.27.4** pinned at /home/opc/tools/go (do not float)
+- Rust: **1.100.1** via rustup minimal profile; pinned by tools/env.sh (rust-toolchain.toml lands with the first compiler crate)
 - C compiler/linker: gcc 14.2.0 (Debian), GNU ld
 - Hardware (measured 2026-10-11): 2 cores (Xeon, 1 thread/core), **4 GB RAM** (SPEC assumed up to 10 GB — CORRECTED), 9.9 GB disk
 - Kaggle worker (measured, Spike 0): **4 cores** (2c×2t Xeon 2.2 GHz — CORRECTED from "reportedly 16"), 30 GB cgroup RAM, internet OK, ~11 s queue, ~50 s round-trip for small jobs, zone europe-west4-c
@@ -119,7 +119,7 @@ All SPEC §3 rows verified — see research/claims.md. Headlines: rustygo 127/14
 - [x] Checker harness (consumes EXPECTED-VERDICT lines) | done = corpus runner + verdict diff + --report-managed counter | lead | done (06d1bf8)
 - [x] Tier-0 checker MVP (Polonius-style dataflow) | done = corpus 20/20 agreement + spike-6 ten programs pass | lead | done (c3ff649; rustc = CI oracle only; verdict changes only via logged amendment)
 - [x] MVP-0 walking skeleton (examples 01–04 end-to-end) | done = parse→check→emit→go build→run, output == expected.txt | lead | done (9b2fe31 emitter+build+01/02/03; 1f8ad9e 04 + inclusive ranges + labeled breaks + select; SPEC asked ONE program, FOUR landed; version-pin enforcement rode along)
-- [x] Version-drift check script | done = asserts go1.26.9/Rust 1.99.0 across tools/env.sh, README, hyb defaults, PLAN | lead | done (97285d3; negative-tested; wired into make check + CI)
+- [x] Version-drift check script | done = asserts go1.27.4/Rust 1.100.1 across tools/env.sh, README, hyb defaults, PLAN | lead | done (97285d3; negative-tested; wired into make check + CI)
 - [x] Enum/option/match emission design + generics surface (programs 07, 08 — Phase-1 exit) | done = 07/08 compile + match expected output | lead | done (4000d4b: option/set/pop prelude, TypeAlias decl, assoc-fn mangling, O8 slot-loan copy+store-back desugar, Chan binding hint for value-semantics iterate, single-type-arg generic lookahead; example 07's touch() implemented per its own intent; 08 uses explicit []node_id — bare-ident slice literals need full inference, deferred) | **Phase-1 exit criteria MET: programs 1, 2, 7, 8 compile + match expected**
 - [x] Phase-2 bridge part 1: rust-crate boundary (programs 05 + 10) | done = both byte-exact through the live hyrt bridge | lead | done (3239154 + this commit: hyrt staticlib, hybridge trampolines, sha3binding + jsonbinding, hyb workspace builds, E3b expression form)
 - [x] Phase-2 bridge part 2: program 09 (multi-package Go-consumable emission) | done = 09 byte-exact: plain Go imports the Hybrid package, rust/regex through the boundary | lead | done (Batch H: hyb --package mode, FnDecl.is_pub, regexbinding, M2b SPEC rule)
