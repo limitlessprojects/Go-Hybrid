@@ -161,7 +161,40 @@ pub(crate) fn package_mutated_arg(pkg: &str, method: &str) -> Option<usize> {
             "ints" | "strings" | "float64s" | "slice" | "slice_stable" | "sort" | "stable" | "Ints"
             | "Strings" | "Float64s" | "Slice" | "SliceStable" | "Sort" | "Stable",
         ) => Some(0),
+        (
+            "hex" | "encoding/hex",
+            "encode" | "decode" | "Encode" | "Decode",
+        ) => Some(0),
+        (
+            "fmt",
+            "append" | "appendf" | "appendln" | "Append" | "Appendf" | "Appendln",
+        ) => Some(0),
+        (
+            "strconv",
+            "append_bool"
+            | "append_float"
+            | "append_int"
+            | "append_quote"
+            | "append_quote_rune"
+            | "append_quote_rune_to_ascii"
+            | "append_quote_rune_to_graphic"
+            | "append_quote_to_ascii"
+            | "append_quote_to_graphic"
+            | "append_uint"
+            | "AppendBool"
+            | "AppendFloat"
+            | "AppendInt"
+            | "AppendQuote"
+            | "AppendQuoteRune"
+            | "AppendQuoteRuneToASCII"
+            | "AppendQuoteRuneToGraphic"
+            | "AppendQuoteToASCII"
+            | "AppendQuoteToGraphic"
+            | "AppendUint",
+        ) => Some(0),
         ("io", "read_full" | "read_at_least" | "ReadFull" | "ReadAtLeast") => Some(1),
+        ("json" | "encoding/json", "unmarshal" | "Unmarshal") => Some(1),
+        ("errors", "as" | "As") => Some(1),
         ("io", "copy_buffer" | "CopyBuffer") => Some(2),
         _ => None,
     }
