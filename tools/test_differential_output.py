@@ -85,6 +85,36 @@ class RegisteredOutputTests(unittest.TestCase):
 
 
 class OutputMetadataTests(unittest.TestCase):
+    def output_from(self, source):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "example.hy"
+            path.write_text(source, encoding="utf-8")
+            return MODULE.read_expected_output(path, ("ACCEPT", None, []))
+
+    def test_raw_string_and_block_comment_do_not_register_output(self):
+        for body in (
+            "fn main() { fmt.println(`first\n// EXPECTED-OUTPUT: literal\nlast`) }\n",
+            "/*\n// EXPECTED-OUTPUT: example\n*/\nfn main() {}\n",
+        ):
+            with self.subTest(body=body):
+                self.assertIsNone(self.output_from(body))
+                self.assertEqual(self.output_from("// EXPECTED-OUTPUT: ok\n" + body), "ok")
+
+    def test_literal_quotes_and_comments_do_not_hide_later_annotations(self):
+        body = (
+            "// prose with an unmatched ` and /*\n"
+            'fn main() { fmt.println("{{ ` /* }}") }\n'
+            "/* ` and // contained in a comment */\n"
+        )
+        self.assertEqual(self.output_from(body + "// EXPECTED-OUTPUT: ok\n"), "ok")
+
+    def test_raw_string_inside_interpolation_is_still_program_text(self):
+        body = (
+            'fn main() { fmt.println("{`first\n'
+            '// EXPECTED-OUTPUT: literal\nlast`}") }\n'
+        )
+        self.assertEqual(self.output_from(body + "// EXPECTED-OUTPUT: ok\n"), "ok")
+
     def test_empty_marker_is_invalid(self):
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / "case.hy"
