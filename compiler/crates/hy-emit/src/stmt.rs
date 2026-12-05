@@ -1285,10 +1285,14 @@ impl Emitter {
 
     /// Binding hints from the defining values (see `BindingKind`).
     fn hint_from_values(&mut self, names: &[String], values: &[Expr]) {
-        let single_hint = if names.len() == 1 && values.len() == 1 && names[0] != "_" {
-            Some(self.binding_kind_of(&values[0]))
+        // Pairwise `m, n := map[..]{..}, 1`, or `m, err := load()`, where
+        // the one call's kind (fn_shapes) is its FIRST result's.
+        let kinds: Vec<BindingKind> = if names.len() == values.len() {
+            values.iter().map(|v| self.binding_kind_of(v)).collect()
+        } else if values.len() == 1 {
+            vec![self.binding_kind_of(&values[0])]
         } else {
-            None
+            Vec::new()
         };
         let ptr_flags: Vec<bool> = if names.len() == values.len() {
             values.iter().map(|v| self.expr_is_pointer(v)).collect()
@@ -1296,10 +1300,12 @@ impl Emitter {
             Vec::new()
         };
         self.shadow_local_names(names);
-        if let Some(kind) = single_hint {
-            if kind != BindingKind::Plain {
-                self.bindings.insert(names[0].clone(), kind);
+        for (name, kind) in names.iter().zip(kinds) {
+            if name != "_" && kind != BindingKind::Plain {
+                self.bindings.insert(name.clone(), kind);
             }
+        }
+        if names.len() == 1 && values.len() == 1 && names[0] != "_" {
             if let Some(Expr::StructLit { ty: Some(t), .. }) = values.first() {
                 self.register_var_ty(&names[0], t);
             } else if let Some(sn) = self.user_struct_name_of(&values[0]).map(str::to_string) {
