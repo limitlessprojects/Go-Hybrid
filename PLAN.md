@@ -1,5 +1,9 @@
 # Hybrid Language: Development Plan
 
+## Contributor validation — error wrapping and operand evaluation
+
+- On `42878b7a`, an accepted `errors.wrap(cause(), context_message())` ran the context call before the cause. The emitter now keeps both calls in source order and uses Go's indexed formatting for the wrapped message. A Go execution test checks the observed state, the literal percent in the context, and wrapped error identity.
+
 ## Contributor validation — triage board target (2026-11-06)
 
 - Base `973453c5`: an offline `cmd_board` reproduction overwrote an unrelated issue that quoted the board marker and ranked first in search. Posting now validates the configured `board_issue` (940 for this repository), or requires one trusted exact-title/marker candidate from a complete search. Missing, closed, invalid and ambiguous targets fail before a write. Twelve offline tests pass; baseline produced 15 failed subtest assertions and three passing controls. No live GitHub writes or compiler tests were run; hosted CI, review and any bounty award remain pending.

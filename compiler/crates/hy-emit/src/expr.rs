@@ -1574,16 +1574,18 @@ impl Emitter {
                             "errors.wrap takes exactly two arguments (err, msg)",
                         ));
                     }
-                    let (err_arg, msg_arg) = if args[0].name.as_deref() == Some("msg")
+                    // Evaluate the operands in the written order. Let the
+                    // format indexes put the message before the wrapped error.
+                    let format = if args[0].name.as_deref() == Some("msg")
                         || args[1].name.as_deref() == Some("err")
                     {
-                        (&args[1], &args[0])
+                        "%s: %w"
                     } else {
-                        (&args[0], &args[1])
+                        "%[2]s: %[1]w"
                     };
-                    let err = self.emit_call_arg(err_arg)?;
-                    let msg = self.emit_call_arg(msg_arg)?;
-                    Ok(format!("fmt.Errorf(\"%s: %w\", {}, {})", msg, err))
+                    let first = self.emit_call_arg(&args[0])?;
+                    let second = self.emit_call_arg(&args[1])?;
+                    Ok(format!("fmt.Errorf(\"{}\", {}, {})", format, first, second))
                 }
             };
         }
