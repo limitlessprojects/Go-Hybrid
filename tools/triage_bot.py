@@ -605,7 +605,8 @@ def cmd_board(args):
     cfg = load_cfg()
     pareto_n = args.pareto or cfg["pareto_n"]
     cfg = dict(cfg, pareto_n=pareto_n)
-    gh = Gh(cfg["repo"], load_token(args), min_remaining=150)
+    if args.post or not args.from_scan:
+        gh = Gh(cfg["repo"], load_token(args), min_remaining=150)
     if args.from_scan:
         d = json.loads(Path(args.from_scan).read_text())
         items, clusters, now_s = d["items"], d["clusters"], d["generated"]
