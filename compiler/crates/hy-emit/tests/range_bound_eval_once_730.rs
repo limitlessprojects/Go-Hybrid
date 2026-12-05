@@ -34,14 +34,21 @@ fn main() {
         "unshadowed ident upper bound stays direct:\n{}",
         go
     );
+    // #5098: on every hoisted path the lower bound is captured into a temp
+    // BEFORE the upper bound is hoisted, so `hi` can no longer run before
+    // `lo` (SPEC-LANGUAGE.md E3b: hoists happen in evaluation order).
     assert!(
-        go.contains("hyHi0 := n") && go.contains("for n := 0; n < hyHi0; n++"),
-        "shadowed loop var must compare against pre-evaluated bound:\n{}",
+        go.contains("hyLo0 := 0")
+            && go.contains("hyHi1 := n")
+            && go.contains("for n := hyLo0; n < hyHi1; n++"),
+        "shadowed loop var: lower bound captured first, then the bound:\n{}",
         go
     );
     assert!(
-        go.contains("hyHi1 := bound()") && go.contains("for i := 0; i < hyHi1; i++"),
-        "call bound must evaluate once before loop:\n{}",
+        go.contains("hyLo2 := 0")
+            && go.contains("hyHi3 := bound()")
+            && go.contains("for i := hyLo2; i < hyHi3; i++"),
+        "call bound evaluated once, in source order, before the loop:\n{}",
         go
     );
 }
