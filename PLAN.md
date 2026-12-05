@@ -1,5 +1,9 @@
 # Hybrid Language: Development Plan
 
+## Contributor validation — check source from standard input
+
+On `c5677fb6`, piping a valid program into `hyb check --json -` exits with a usage error. Read one source from stdin for the bare `-` operand, identify it as `<stdin>` in diagnostics, and preserve `-- -` as a literal path. All 10 CLI argument tests pass, including three that failed on the base commit.
+
 ## Contributor validation — triage board target (2026-11-06)
 
 - Base `973453c5`: an offline `cmd_board` reproduction overwrote an unrelated issue that quoted the board marker and ranked first in search. Posting now validates the configured `board_issue` (940 for this repository), or requires one trusted exact-title/marker candidate from a complete search. Missing, closed, invalid and ambiguous targets fail before a write. Twelve offline tests pass; baseline produced 15 failed subtest assertions and three passing controls. No live GitHub writes or compiler tests were run; hosted CI, review and any bounty award remain pending.
