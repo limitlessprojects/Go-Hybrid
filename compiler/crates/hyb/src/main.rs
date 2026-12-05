@@ -1630,6 +1630,33 @@ fn runtime_dir() -> Result<std::path::PathBuf, BuildError> {
     Ok(p)
 }
 
+/// The `go build` command for the generated bridge module. The module lives
+/// outside the caller's tree, so a parent `go.work` must not claim it (#5163).
+fn bridge_go_build_command(
+    go_bin: &str,
+    ws: &std::path::Path,
+    out_path: &str,
+    race: bool,
+) -> Command {
+    let mut gb = Command::new(go_bin);
+    gb.arg("build");
+    if race {
+        // Must precede -o: `go build [build flags] [packages]`.
+        gb.arg("-race");
+    }
+    gb.args(["-o", out_path, "."])
+        .current_dir(ws)
+        .env("GOFLAGS", "-p=2")
+        // Already 1 here for the cgo broker; -race needs it for the
+        // same reason, so the value is unchanged either way.
+        .env("CGO_ENABLED", "1")
+        // The generated bridge module is not part of the caller's
+        // workspace; without this a valid parent go.work makes Go reject
+        // the module (#5163).
+        .env("GOWORK", "off");
+    gb
+}
+
 /// Assemble the build workspace and build with the bridge:
 ///
 /// ```text
@@ -1707,18 +1734,7 @@ fn build_with_bridge(
     }
 
     // 3. go build inside the module.
-    let mut gb = Command::new(go_bin);
-    gb.arg("build");
-    if race {
-        // Must precede -o: `go build [build flags] [packages]`.
-        gb.arg("-race");
-    }
-    gb.args(["-o", &out_path, "."])
-        .current_dir(&ws)
-        .env("GOFLAGS", "-p=2")
-        // Already 1 here for the cgo broker; -race needs it for the
-        // same reason, so the value is unchanged either way.
-        .env("CGO_ENABLED", "1");
+    let mut gb = bridge_go_build_command(go_bin, &ws, &out_path, race);
     let out = gb
         .output()
         .map_err(|e| BuildError::Tool(format!("running go build (workspace): {}", e)))?;
@@ -2411,5 +2427,17 @@ mod tests {
             "expected regenerated calc.hy.go to adopt `package newpkg`, got:\n{generated}"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bridge_go_build_command_disables_parent_go_work() {
+        let cmd = bridge_go_build_command("go", std::path::Path::new("."), "out", false);
+        assert!(
+            cmd.get_envs().any(|(key, value)| {
+                key.to_string_lossy() == "GOWORK"
+                    && value.is_some_and(|v| v.to_string_lossy() == "off")
+            }),
+            "the bridge build must ignore a parent go.work (#5163)"
+        );
     }
 }
