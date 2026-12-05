@@ -921,7 +921,7 @@ fn option_match_lowes_to_ok_branch() {
         "option result bare:\n{}",
         go
     );
-    assert!(go.contains("return some(3)"), ":\n{}", go);
+    assert!(go.contains("return some[int](3)"), ":\n{}", go);
     let m = go.find("hyMatch0 := get()").expect("match temp");
     let body = &go[m..];
     assert!(body.contains("if hyMatch0.ok {"), ":\n{}", go);

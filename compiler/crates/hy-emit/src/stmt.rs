@@ -478,7 +478,7 @@ impl Emitter {
                     },
                     (Some(t), Some(v)) => {
                         self.hoist_tries_expr(v)?;
-                        let mut e = self.emit_expr(v, 0)?;
+                        let mut e = self.emit_expr_exp(v, 0, l.ty.as_ref())?;
                         if matches!(alias, Some((_, true))) {
                             e = format!("&{}", e);
                         }
@@ -2456,7 +2456,15 @@ impl Emitter {
                     }
                 }
             } else {
-                vs.push(self.emit_expr(v, 0)?);
+                let typed = match self.cur_option_result.clone() {
+                    // `option[T]` minus `option[` … `]` is T's Go text.
+                    Some(o) => self.emit_typed_some(v, &o[7..o.len() - 1])?,
+                    None => None,
+                };
+                vs.push(match typed {
+                    Some(s) => s,
+                    None => self.emit_expr(v, 0)?,
+                });
             }
         }
         // A short return in an error-result fn fills the remaining slots

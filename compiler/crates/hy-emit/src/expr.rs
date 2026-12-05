@@ -73,6 +73,12 @@ impl Emitter {
                 lit = inner;
             }
             let resolved = self.n5_resolve_alias(exp);
+            if let TypeExpr::Option { elem, .. } = &resolved {
+                let et = self.type_text(elem);
+                if let Some(s) = self.emit_typed_some(lit, &et)? {
+                    return Ok(s);
+                }
+            }
             match lit {
                 Expr::StructLit {
                     ty: None, fields, ..
@@ -1016,6 +1022,50 @@ impl Emitter {
 
     fn is_unshadowed_builtin(&self, name: &str) -> bool {
         !self.local_vars.contains(name) && !self.fn_shapes.contains_key(name)
+    }
+
+    /// `some(c)` in a slot typed `option[T]`: Go infers the prelude
+    /// `some`'s type argument from `c` alone, so an untyped constant takes
+    /// its default type (`some(1)` is `option[int]`). Spell it:
+    /// `some[T](c)`. A typed argument already infers `T` (and `T` may be a
+    /// type parameter a local shadows), so it stays bare. None when `e` is
+    /// not such a call.
+    pub(crate) fn emit_typed_some(
+        &mut self,
+        e: &Expr,
+        elem: &str,
+    ) -> Result<Option<String>, EmitError> {
+        let Expr::Call { callee, args, .. } = Self::unwrap_parens(e) else {
+            return Ok(None);
+        };
+        let is_some =
+            matches!(Self::unwrap_parens(callee), Expr::Ident { name, .. } if name == "some");
+        if !is_some
+            || args.len() != 1
+            || args[0].spread
+            || !Self::is_untyped_num_const(&args[0].value)
+            || !self.is_unshadowed_builtin("some")
+        {
+            return Ok(None);
+        }
+        Ok(Some(format!("some[{}]({})", elem, self.emit_expr(&args[0].value, 0)?)))
+    }
+
+    /// A numeric constant built from literals only (`1`, `-2.5`, `'a'`,
+    /// `1 << 3`): untyped, so Go gives it its default type.
+    fn is_untyped_num_const(e: &Expr) -> bool {
+        match e {
+            Expr::Lit {
+                kind: LitKind::Int(_) | LitKind::Float(_) | LitKind::Char(_),
+                ..
+            } => true,
+            Expr::Paren { inner, .. } => Self::is_untyped_num_const(inner),
+            Expr::Unary { operand, .. } => Self::is_untyped_num_const(operand),
+            Expr::Binary { lhs, rhs, .. } => {
+                Self::is_untyped_num_const(lhs) && Self::is_untyped_num_const(rhs)
+            }
+            _ => false,
+        }
     }
 
     pub(crate) fn emit_call(
