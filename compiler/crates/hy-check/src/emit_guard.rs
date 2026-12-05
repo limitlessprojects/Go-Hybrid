@@ -1693,14 +1693,30 @@ impl<'a> Checker<'a> {
                 }
             }
             Expr::Call { callee, args, .. } if args.len() == 1 && !args[0].spread => {
-                let Expr::Ident { name: fn_name, .. } = unwrap_parens(callee) else {
+                let Expr::Ident {
+                    name: fn_name,
+                    span: fn_span,
+                } = unwrap_parens(callee)
+                else {
                     return None;
                 };
-                if self.fns.contains_key(fn_name.as_str()) {
+                if self.is_shadowed_ident_at(fn_name, fn_span.start) {
                     return None;
                 }
                 if fn_name == "len" {
-                    return self.const_string_len_at(&args[0].value, use_pos, depth);
+                    if let Some(n) = self.const_string_len_at(&args[0].value, use_pos, depth) {
+                        return Some(n);
+                    }
+                    if !expr_contains_call_or_recv(&args[0].value) {
+                        return self.const_array_len_at(&args[0].value, use_pos, depth + 1);
+                    }
+                    return None;
+                }
+                if fn_name == "cap" {
+                    if !expr_contains_call_or_recv(&args[0].value) {
+                        return self.const_array_len_at(&args[0].value, use_pos, depth + 1);
+                    }
+                    return None;
                 }
                 if let Some(target) = self.resolve_int_conversion_name(fn_name) {
                     return self
@@ -3245,4 +3261,41 @@ fn is_primitive_receiver(name: &str) -> bool {
             | "any"
             | "comparable"
     )
+}
+
+/// Go Spec ("Length and capacity"): `len(s)` and `cap(s)` on an array or
+/// pointer to array are compile-time constants iff `s` does not contain
+/// channel receives or function calls.
+pub(crate) fn expr_contains_call_or_recv(e: &Expr) -> bool {
+    match e {
+        Expr::Call { .. } | Expr::Receive { .. } => true,
+        Expr::Ident { .. } | Expr::Lit { .. } | Expr::FnLit { .. } => false,
+        Expr::Paren { inner, .. } => expr_contains_call_or_recv(inner),
+        Expr::Unary { operand, .. }
+        | Expr::AddrOf { operand, .. }
+        | Expr::Move { operand, .. }
+        | Expr::Try { operand, .. } => expr_contains_call_or_recv(operand),
+        Expr::Binary { lhs, rhs, .. } => {
+            expr_contains_call_or_recv(lhs) || expr_contains_call_or_recv(rhs)
+        }
+        Expr::Index { base, index, .. } => {
+            expr_contains_call_or_recv(base) || expr_contains_call_or_recv(index)
+        }
+        Expr::Slice { base, lo, hi, .. } => {
+            expr_contains_call_or_recv(base)
+                || lo.as_deref().is_some_and(expr_contains_call_or_recv)
+                || hi.as_deref().is_some_and(expr_contains_call_or_recv)
+        }
+        Expr::Field { base, .. } => expr_contains_call_or_recv(base),
+        Expr::StructLit { fields, .. } => {
+            fields.iter().any(|f| expr_contains_call_or_recv(&f.value))
+        }
+        Expr::SliceLit { items, .. } => items.iter().any(expr_contains_call_or_recv),
+        Expr::MapLit { entries, .. } => entries
+            .iter()
+            .any(|(k, v)| expr_contains_call_or_recv(k) || expr_contains_call_or_recv(v)),
+        Expr::Interp { parts, .. } => parts.iter().any(|p| {
+            matches!(p, hy_syntax::InterpPart::Expr(ex) if expr_contains_call_or_recv(ex))
+        }),
+    }
 }
