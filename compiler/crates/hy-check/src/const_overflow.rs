@@ -88,7 +88,11 @@ impl<'a> Checker<'a> {
             return;
         };
         match self.const_int_fold_expr(value, st) {
-            ConstFold::NotConst => {}
+            ConstFold::NotConst => {
+                for c in self.shift_context_consts(value, st) {
+                    self.check_const_overflow_init(name, ty, c, st);
+                }
+            }
             ConstFold::TooBig => {
                 let span = value.span();
                 let msg = format!(
@@ -257,7 +261,11 @@ impl<'a> Checker<'a> {
             return;
         };
         match self.const_int_fold_expr(value, st) {
-            ConstFold::NotConst => {}
+            ConstFold::NotConst => {
+                for c in self.shift_context_consts(value, st) {
+                    self.check_const_overflow_assign(target, ty, c, st);
+                }
+            }
             ConstFold::TooBig => {
                 let span = value.span();
                 let msg = format!(
@@ -455,6 +463,64 @@ impl<'a> Checker<'a> {
                 })
             }
             ConstFold::NotConst => None,
+        }
+    }
+
+    /// The untyped constants that take their type from context because of a
+    /// non-constant shift: Go types `300` in `300 << s` (and both `1` and
+    /// `300` in `1<<s + 300`) as the type the expression is assigned to, so
+    /// they must fit it. Empty when there is no such shift, or when a typed
+    /// operand fixes the type instead (`check_binary_const_overflow` owns that).
+    fn shift_context_consts<'e>(&self, e: &'e Expr, st: Option<&FnState>) -> Vec<&'e Expr> {
+        let is_const = |x: &Expr| !matches!(self.const_int_fold_expr(x, st), ConstFold::NotConst);
+        match unwrap_parens(e) {
+            Expr::Binary {
+                op: BinOp::Shl | BinOp::Shr,
+                lhs,
+                rhs,
+                ..
+            } if !is_const(rhs) && is_const(lhs) => vec![&**lhs],
+            Expr::Binary {
+                op:
+                    BinOp::Add
+                    | BinOp::Sub
+                    | BinOp::Mul
+                    | BinOp::Div
+                    | BinOp::Mod
+                    | BinOp::BitAnd
+                    | BinOp::BitOr
+                    | BinOp::BitXor,
+                lhs,
+                rhs,
+                ..
+            } => {
+                let (l, r) = (self.shift_context_consts(lhs, st), self.shift_context_consts(rhs, st));
+                if l.is_empty() && r.is_empty() {
+                    return Vec::new();
+                }
+                let side = |v: Vec<&'e Expr>, x: &'e Expr| -> Option<Vec<&'e Expr>> {
+                    if !v.is_empty() {
+                        Some(v)
+                    } else if is_const(x) {
+                        Some(vec![x])
+                    } else {
+                        None
+                    }
+                };
+                match (side(l, lhs), side(r, rhs)) {
+                    (Some(mut a), Some(b)) => {
+                        a.extend(b);
+                        a
+                    }
+                    _ => Vec::new(),
+                }
+            }
+            Expr::Unary {
+                op: UnOp::Neg,
+                operand,
+                ..
+            } => self.shift_context_consts(operand, st),
+            _ => Vec::new(),
         }
     }
 
