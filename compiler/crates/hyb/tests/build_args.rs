@@ -120,3 +120,56 @@ fn deny_managed_fails_a_managed_program_before_building() {
     assert!(!inputs.0.join("bin").exists(), "no binary on a denied build");
     assert!(!inputs.0.join("bin.go").exists(), "no Go emitted on a denied build");
 }
+
+#[test]
+fn local_selectors_do_not_require_the_rust_runtime() {
+    for (name, flags) in [
+        ("jsonbinding", &[][..]),
+        ("local_sha3binding", &["--emit-proof"][..]),
+    ] {
+        let inputs = Inputs::new();
+        fs::write(
+            inputs.0.join("good.hy"),
+            format!("struct point {{\n    x int\n}}\nfn main() {{\n    {name} := point{{x: 42}}\n    fmt.println({name}.x)\n}}\n"),
+        )
+        .unwrap();
+        let binary = inputs.0.join(format!("bin{}", std::env::consts::EXE_SUFFIX));
+        let build = Command::new(env!("CARGO_BIN_EXE_hyb"))
+            .args(["build", "good.hy", "-o"])
+            .arg(&binary)
+            .args(flags)
+            .env("HYB_RUNTIME_DIR", inputs.0.join("missing-runtime"))
+            .current_dir(&inputs.0)
+            .output()
+            .unwrap();
+        assert!(
+            build.status.success(),
+            "{name}: stdout={}, stderr={}",
+            String::from_utf8_lossy(&build.stdout),
+            String::from_utf8_lossy(&build.stderr)
+        );
+        let run = Command::new(binary).output().unwrap();
+        assert!(run.status.success());
+        assert_eq!(String::from_utf8_lossy(&run.stdout).trim_end(), "42");
+    }
+}
+
+#[test]
+fn imported_rust_binding_still_requires_the_runtime() {
+    let inputs = Inputs::new();
+    fs::write(
+        inputs.0.join("good.hy"),
+        "import \"rust/sha3\"\nfn main() {\n    _ = sha3.digest256(\"x\")?\n}\n",
+    )
+    .unwrap();
+    let build = Command::new(env!("CARGO_BIN_EXE_hyb"))
+        .args(["build", "good.hy", "-o", "bin"])
+        .env("HYB_RUNTIME_DIR", inputs.0.join("missing-runtime"))
+        .current_dir(&inputs.0)
+        .output()
+        .unwrap();
+    assert_eq!(build.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&build.stderr);
+    assert!(stderr.contains("HYB_RUNTIME_DIR="), "{stderr}");
+    assert!(stderr.contains("is not a directory"), "{stderr}");
+}
