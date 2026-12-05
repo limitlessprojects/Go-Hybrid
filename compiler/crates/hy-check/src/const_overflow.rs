@@ -524,6 +524,15 @@ impl<'a> Checker<'a> {
                 if self.is_shadowed_ident_at(name, span.start) {
                     return ConstFold::NotConst;
                 }
+                if name == "len"
+                    && !self.fns.contains_key("len")
+                    && !self.type_aliases.contains_key("len")
+                {
+                    if let Some(n) = self.const_str_len_at(&args[0].value, st, depth + 1) {
+                        return ConstFold::Val(n);
+                    }
+                    return ConstFold::NotConst;
+                }
                 let Some((lo, hi)) = fixed_width_int_range(name) else {
                     return ConstFold::NotConst;
                 };
@@ -534,6 +543,46 @@ impl<'a> Checker<'a> {
                 }
             }
             other => const_int_fold_with(other, &self.const_values, depth, st),
+        }
+    }
+
+    fn const_str_len_at(&self, e: &Expr, st: Option<&FnState>, depth: u32) -> Option<i128> {
+        if depth >= 16 {
+            return None;
+        }
+        match unwrap_parens(e) {
+            Expr::Lit {
+                kind: LitKind::Str(s) | LitKind::RawStr(s),
+                ..
+            } => Some(s.len() as i128),
+            Expr::Binary {
+                op: BinOp::Add,
+                lhs,
+                rhs,
+                ..
+            } => self
+                .const_str_len_at(lhs, st, depth + 1)?
+                .checked_add(self.const_str_len_at(rhs, st, depth + 1)?),
+            Expr::Ident {
+                name,
+                span: id_span,
+            } => {
+                if let Some(sight) = self.resolve_local_binding_at(name, id_span.start) {
+                    let init_expr = sight.constant_initializer()?;
+                    if (sight.pos.line, sight.pos.col) == (id_span.start.line, id_span.start.col) {
+                        return None;
+                    }
+                    return self.const_str_len_at(init_expr, st, depth + 1);
+                }
+                if st.is_some_and(|s| s.env_lookup(name).is_some())
+                    || self.is_lexical_binder_at(name, id_span.start)
+                {
+                    return None;
+                }
+                let v = self.const_values.get(name)?;
+                self.const_str_len_at(v, None, depth + 1)
+            }
+            _ => None,
         }
     }
 
