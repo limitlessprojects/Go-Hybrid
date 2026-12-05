@@ -2040,6 +2040,27 @@ impl Emitter {
         }
     }
 
+    /// Does an arm ending in `s` never fall off its end (the Go spec's
+    /// terminating statements: `return`, a `panic` call, a block ending in
+    /// one, or an `if`/`else` whose branches both do)? Then an exhaustive
+    /// match needs the trailing `panic("unreachable")` or Go says `missing return`.
+    fn go_terminating(s: Option<&Stmt>) -> bool {
+        match s {
+            Some(Stmt::Return { .. }) => true,
+            Some(Stmt::Expr {
+                expr: Expr::Call { callee, .. },
+                ..
+            }) => matches!(&**callee, Expr::Ident { name, .. } if name == "panic"),
+            Some(Stmt::Block { block, .. }) => Self::go_terminating(block.stmts.last()),
+            Some(Stmt::If {
+                then,
+                otherwise: Some(e),
+                ..
+            }) => Self::go_terminating(then.stmts.last()) && Self::go_terminating(Some(e)),
+            _ => false,
+        }
+    }
+
     fn flush_loans_for_return(&mut self) {
         let mut stores: Vec<(String, String)> = Vec::new();
         for frame in self.loan_frames.iter().rev() {
@@ -2706,7 +2727,7 @@ impl Emitter {
                 }
             }
             let covers_all = exhausted || (seen_unguarded_some && seen_unguarded_none);
-            if covers_all && emitted_arms.iter().all(|a| matches!(a.body.stmts.last(), Some(Stmt::Return { .. }))) {
+            if covers_all && emitted_arms.iter().all(|a| Self::go_terminating(a.body.stmts.last())) {
                 self.push("panic(\"unreachable\")");
             }
         } else if simple_unguarded_chain {
@@ -2921,8 +2942,8 @@ impl Emitter {
                     self.push("}");
                     let all_return = reachable_some_arms
                         .iter()
-                        .all(|(_, a)| matches!(a.body.stmts.last(), Some(Stmt::Return { .. })))
-                        && matches!(arm.body.stmts.last(), Some(Stmt::Return { .. }));
+                        .all(|(_, a)| Self::go_terminating(a.body.stmts.last()))
+                        && Self::go_terminating(arm.body.stmts.last());
                     if all_return {
                         self.push("panic(\"unreachable\")");
                     }
@@ -3026,11 +3047,9 @@ impl Emitter {
                 self.push("}");
                 let all_return = reachable_some_arms
                     .iter()
-                    .all(|(_, a)| matches!(a.body.stmts.last(), Some(Stmt::Return { .. })))
-                    && none_arm.is_none_or(|a| {
-                        matches!(a.body.stmts.last(), Some(Stmt::Return { .. }))
-                    })
-                    && matches!(arm.body.stmts.last(), Some(Stmt::Return { .. }));
+                    .all(|(_, a)| Self::go_terminating(a.body.stmts.last()))
+                    && none_arm.is_none_or(|a| Self::go_terminating(a.body.stmts.last()))
+                    && Self::go_terminating(arm.body.stmts.last());
                 if all_return {
                     self.push("panic(\"unreachable\")");
                 }
