@@ -665,6 +665,10 @@ pub struct Emitter {
     /// Result shapes of closures bound by name in the current fn
     /// (`f := fn() error { … }`), so `f()?` knows its Go result count.
     closure_shapes: BTreeMap<String, (usize, bool)>,
+    /// First-result binding kind of fn VALUES in scope — a closure local
+    /// (`f := fn() map[string]int {…}`) or a fn-typed param — so `f()`
+    /// classifies like a user fn call does through `fn_shapes`.
+    fn_value_kinds: BTreeMap<String, BindingKind>,
     /// User-struct field types (Batch I): struct → (field, declared hy type
     /// name — dotted for shape-known fields, "" otherwise). Receiver typing
     /// for `stats.mu.lock()` (18).
@@ -705,6 +709,7 @@ pub(crate) struct ScopeSnapshot {
     var_struct: BTreeMap<String, String>,
     pointer_vars: BTreeSet<String>,
     loan_aliases: BTreeMap<String, BTreeSet<String>>,
+    fn_value_kinds: BTreeMap<String, BindingKind>,
 }
 
 impl Emitter {
@@ -736,6 +741,7 @@ impl Emitter {
             cur_fn_has_named_results: false,
             fn_shapes: BTreeMap::new(),
             closure_shapes: BTreeMap::new(),
+            fn_value_kinds: BTreeMap::new(),
             struct_fields: BTreeMap::new(),
             var_struct: BTreeMap::new(),
             var_ty: BTreeMap::new(),
@@ -764,6 +770,7 @@ impl Emitter {
             var_struct: self.var_struct.clone(),
             pointer_vars: self.pointer_vars.clone(),
             loan_aliases: self.loan_aliases.clone(),
+            fn_value_kinds: self.fn_value_kinds.clone(),
         }
     }
 
@@ -774,6 +781,7 @@ impl Emitter {
         self.var_struct = saved.var_struct;
         self.pointer_vars = saved.pointer_vars;
         self.loan_aliases = saved.loan_aliases;
+        self.fn_value_kinds = saved.fn_value_kinds;
     }
 
     pub(crate) fn shadow_local_name(&mut self, name: &str) {
@@ -784,6 +792,7 @@ impl Emitter {
             self.var_struct.remove(name);
             self.pointer_vars.remove(name);
             self.loan_aliases.remove(name);
+            self.fn_value_kinds.remove(name);
             for aliases in self.loan_aliases.values_mut() {
                 aliases.remove(name);
             }
@@ -1457,6 +1466,7 @@ impl Emitter {
         self.bindings.clear();
         self.var_struct.clear();
         self.closure_shapes.clear();
+        self.fn_value_kinds.clear();
         self.var_ty.clear();
         self.pointer_vars.clear();
         self.loan_aliases.clear();
@@ -1764,6 +1774,11 @@ impl Emitter {
                 self.pointer_vars.insert(p.name.clone());
             }
             self.register_var_ty(&p.name, &p.ty);
+            if let TypeExpr::Fn { results, .. } = self.resolve_type_alias(&p.ty) {
+                if let Some(kind) = results.first().and_then(|r| self.binding_kind_of_ty(r)) {
+                    self.fn_value_kinds.insert(p.name.clone(), kind);
+                }
+            }
         }
     }
 

@@ -1311,6 +1311,16 @@ impl Emitter {
                 self.pointer_vars.insert(name.clone());
             }
         }
+        if names.len() == values.len() {
+            for (name, v) in names.iter().zip(values) {
+                if let Expr::FnLit { results, .. } = Self::peel_parens(v) {
+                    let kind = results.first().and_then(|r| self.binding_kind_of_ty(&r.ty));
+                    if let Some(kind) = kind {
+                        self.fn_value_kinds.insert(name.clone(), kind);
+                    }
+                }
+            }
+        }
     }
 
     fn binding_kind_of(&self, e: &Expr) -> BindingKind {
@@ -1390,6 +1400,9 @@ impl Emitter {
             }
             _ => None,
         };
+        if let Some(kind) = fn_name.as_deref().and_then(|h| self.fn_value_kinds.get(h)) {
+            return *kind;
+        }
         if let Some(fn_head) = fn_name.as_deref().filter(|h| !self.local_vars.contains(*h)) {
             if let Some((_, _, Some(kind), _)) = self.fn_shapes.get(fn_head) { return *kind; }
         }
