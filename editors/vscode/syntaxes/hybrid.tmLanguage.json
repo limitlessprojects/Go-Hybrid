@@ -1,0 +1,60 @@
+{
+  "name": "Hybrid",
+  "scopeName": "source.go-hybrid",
+  "patterns": [{ "include": "#code" }],
+  "repository": {
+    "code": {
+      "patterns": [
+        { "name": "comment.line.double-slash.hybrid", "match": "//.*$" },
+        { "name": "comment.block.hybrid", "begin": "/\\*", "end": "\\*/" },
+        { "include": "#raw" },
+        { "include": "#string" },
+        { "include": "#rune" },
+        {
+          "match": "\\b(fn)([ \\t]+)([a-z_][a-z0-9_]*)\\b",
+          "captures": {
+            "1": { "name": "storage.type.function.hybrid" },
+            "3": { "name": "entity.name.function.hybrid" }
+          }
+        },
+        { "name": "keyword.control.hybrid", "match": "\\b(?:break|continue|defer|else|for|if|loop|match|return|select|task)\\b" },
+        { "name": "storage.type.hybrid", "match": "\\b(?:chan|const|enum|fn|import|let|managed|move|package|pub|struct|type|var)\\b" },
+        { "name": "constant.language.hybrid", "match": "\\b(?:false|nil|true)\\b" },
+        { "name": "support.type.hybrid", "match": "\\b(?:bool|byte|error|f32|f64|i(?:8|16|32|64)|int|option|rune|set|string|u(?:8|16|32|64)|uint)\\b" },
+        { "name": "keyword.operator.range.hybrid", "match": "\\.\\.=?" },
+        {
+          "name": "constant.numeric.hybrid",
+          "match": "(?<!\\w)(?:0[xX][0-9A-Fa-f](?:_?[0-9A-Fa-f])*|0[bB][01](?:_?[01])*|0[oO][0-7](?:_?[0-7])*|(?:[0-9](?:_?[0-9])*(?:\\.(?![.a-df-zA-DF-Z_])(?:[0-9](?:_?[0-9])*)?)?|\\.[0-9](?:_?[0-9])*)(?:[eE][+-]?[0-9](?:_?[0-9])*)?)(?!\\w)"
+        }
+      ]
+    },
+    "raw": {
+      "name": "string.quoted.other.raw.hybrid", "begin": "\u0060", "end": "\u0060"
+    },
+    "rune": {
+      "name": "string.quoted.single.hybrid", "begin": "'", "end": "'",
+      "patterns": [
+        { "name": "constant.character.escape.hybrid", "match": "\\\\(?:u\\{[0-9a-fA-F]+\\}|U[0-9a-fA-F]{8}|x[0-9a-fA-F]{2}|[0-7]{3}|.)" }
+      ]
+    },
+    "string": {
+      "name": "string.quoted.double.hybrid", "begin": "\"", "end": "\"",
+      "patterns": [
+        { "name": "constant.character.escape.hybrid", "match": "\\\\(?:u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|x[0-9a-fA-F]{2}|[0-7]{3}|.)|\\{\\{|\\}\\}" },
+        { "include": "#interpolation" }
+      ]
+    },
+    "interpolation": {
+      "name": "meta.interpolation.hybrid",
+      "begin": "\\{", "end": "\\}",
+      "beginCaptures": { "0": { "name": "punctuation.section.interpolation.begin.hybrid" } },
+      "endCaptures": { "0": { "name": "punctuation.section.interpolation.end.hybrid" } },
+      "contentName": "meta.embedded.line.hybrid",
+      "patterns": [{ "include": "#braced" }, { "include": "#code" }]
+    },
+    "braced": {
+      "begin": "\\{", "end": "\\}",
+      "patterns": [{ "include": "#braced" }, { "include": "#code" }]
+    }
+  }
+}
