@@ -3087,6 +3087,12 @@ impl<'a> Collector<'a> {
                 // deeper base (a call result, an index) recurses normally.
                 match unwrap_parens(base) {
                     Expr::Ident { name, .. } => self.read(name),
+                    // A method expression on an instantiated generic type
+                    // (`box[int].get`): the base is a type, not an index read.
+                    Expr::Index { base: ib, .. }
+                        if matches!(unwrap_parens(ib), Expr::Ident { name: n, .. }
+                            if self.ck.struct_type_params.get(n.as_str()).is_some_and(|p| !p.is_empty())
+                                && !self.scopes.iter().any(|l| l.contains_key(n.as_str()))) => {}
                     other => self.expr(other),
                 }
             }
