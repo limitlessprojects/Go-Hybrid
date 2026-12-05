@@ -651,6 +651,9 @@ fn check_fn(ck: &mut Checker<'_>, f: &FnDecl) {
                 ck.process_local(&mut st, l, idx, managed);
                 ck.record_local_borrow_aliases(&mut st, l);
                 ck.mark_slot_loans_local(&mut st, l);
+                // #4948: a define landing a receiver-owned result
+                // (`ab := w.available_buffer()`) is a non-owned view.
+                ck.record_receiver_owned_results(&mut st, l);
             }
 
             Stmt::Assign {
@@ -662,6 +665,15 @@ fn check_fn(ck: &mut Checker<'_>, f: &FnDecl) {
                 ck.process_assign(&mut st, targets, *op, values, *span, idx);
                 ck.record_assign_borrow_aliases(&mut st, targets, *op, values);
                 ck.mark_slot_loans_assign(&mut st, targets, *op, values);
+                // #4948: an assignment landing a receiver-owned result
+                // (`ab = w.available_buffer()`) rebinds a non-owned view.
+                if targets.len() == values.len() {
+                    for (t, v) in targets.iter().zip(values.iter()) {
+                        if let hy_syntax::PlaceKind::Ident(name) = &t.kind {
+                            ck.record_receiver_owned_result(&mut st, name, v);
+                        }
+                    }
+                }
             }
 
             Stmt::Return { values, span } => ck.process_return(&mut st, values, *span),

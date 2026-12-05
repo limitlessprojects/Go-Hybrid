@@ -167,6 +167,36 @@ pub(crate) fn package_mutated_arg(pkg: &str, method: &str) -> Option<usize> {
     }
 }
 
+/// The argument index a method call RETAINS (#4948): the receiver keeps a
+/// lasting alias of the argument's storage after the call returns
+/// (`sc.buffer(buf, n)` installs `buf` as the scanner's read buffer, and
+/// every later `scan()` writes into it). A retained argument shares storage
+/// with the receiver from the call on, so the caller records a may-share
+/// edge between the two bindings: a later `move` of either side then
+/// freezes the other (O5.2). `None` = the descriptor tables record no
+/// retention for this API.
+pub(crate) fn method_retained_arg(recv_type: &str, method: &str) -> Option<usize> {
+    match (recv_type, method) {
+        ("bufio.scanner" | "bufio.Scanner", "buffer" | "Buffer") => Some(0),
+        _ => None,
+    }
+}
+
+/// Whether a method call returns storage the RECEIVER still owns (#4948):
+/// the result aliases the receiver's internal buffer, so the binding it
+/// lands in is a non-owned view — `move` of it is HYB-E3004 (O5.1 / O5.4),
+/// because the receiver keeps writing that storage (`w.write_string(...)`
+/// after `w.available_buffer()`, `sc.scan()` after `sc.bytes()`,
+/// `r.read(...)` after `r.peek(n)`).
+pub(crate) fn method_result_is_receiver_owned(recv_type: &str, method: &str) -> bool {
+    matches!(
+        (recv_type, method),
+        ("bufio.writer" | "bufio.Writer", "available_buffer" | "AvailableBuffer")
+            | ("bufio.scanner" | "bufio.Scanner", "bytes" | "Bytes")
+            | ("bufio.reader" | "bufio.Reader", "peek" | "Peek")
+    )
+}
+
 /// Result shape of a package-level call (for defines / loop variables).
 pub(crate) fn package_result(pkg: &str, method: &str) -> TypeShape {
     match (pkg, method) {
@@ -197,6 +227,18 @@ pub(crate) fn package_result(pkg: &str, method: &str) -> TypeShape {
         ) => TypeShape::Unknown,
         ("errors", "new" | "wrap" | "New" | "Wrap") => TypeShape::ForeignOpaque("error".into()),
         ("errors", "is" | "Is") => TypeShape::Primitive,
+        ("bufio", "new_scanner" | "NewScanner") => {
+            TypeShape::ForeignOpaque("bufio.scanner".into())
+        }
+        ("bufio", "new_writer" | "new_writer_size" | "NewWriter" | "NewWriterSize") => {
+            TypeShape::ForeignOpaque("bufio.writer".into())
+        }
+        ("bufio", "new_reader" | "new_reader_size" | "NewReader" | "NewReaderSize") => {
+            TypeShape::ForeignOpaque("bufio.reader".into())
+        }
+        ("bufio", "new_read_writer" | "NewReadWriter") => {
+            TypeShape::ForeignOpaque("bufio.read_writer".into())
+        }
         ("json" | "encoding/json", "new_decoder" | "NewDecoder") => {
             TypeShape::ForeignOpaque("json.decoder".into())
         }
@@ -731,6 +773,13 @@ pub(crate) fn method_result(recv_type: &str, method: &str) -> TypeShape {
         ("serde_json.value" | "serde_json.view", "string") => TypeShape::Str,
         ("flate2.writer", "write") => TypeShape::Primitive,
         ("flate2.writer", "finish") => TypeShape::Slice(Box::new(TypeShape::Primitive)),
+        // #4948: results that alias the receiver's internal buffer (see
+        // `method_result_is_receiver_owned`) are plain byte slices.
+        ("bufio.writer" | "bufio.Writer", "available_buffer")
+        | ("bufio.scanner" | "bufio.Scanner", "bytes")
+        | ("bufio.reader" | "bufio.Reader", "peek") => {
+            TypeShape::Slice(Box::new(TypeShape::Primitive))
+        }
         ("url.url" | "url.URL", "query") => TypeShape::ForeignOpaque("url.values".into()),
         ("http.request" | "http.Request", "cookies")
         | ("http.response" | "http.Response", "cookies") => {

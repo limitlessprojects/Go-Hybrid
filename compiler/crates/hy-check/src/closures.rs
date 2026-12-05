@@ -497,6 +497,11 @@ fn check_stmt_boundaries<'a>(ck: &mut Checker<'_>, st: &mut FnState, stmt: &'a S
                 ck.record_copy_may_share(st, cr);
             }
         }
+        // #4948: closure bodies do not run the full process_call walk, so
+        // a retained-argument call (`sc.buffer(buf, n)`) must record its
+        // may-share edge here, or a later `move` inside the closure is
+        // granted as exclusive while the receiver keeps the storage.
+        ck.record_retained_arg_edge(st, cr);
         ck.record_callee_param_stores(st, cr);
     }
     // Issue #288 integration: closure bodies sit outside the Tier-0 flat
@@ -867,6 +872,10 @@ fn check_stmt_boundaries<'a>(ck: &mut Checker<'_>, st: &mut FnState, stmt: &'a S
                     ck.link_multi_value_return_aliases(st, v, &l.names);
                 }
             }
+            // #4948 parity with the flat walk: a define landing a
+            // receiver-owned result (`ab := w.available_buffer()`) is a
+            // non-owned view inside closure bodies too.
+            ck.record_receiver_owned_results(st, l);
             sync_nested_moves(st, nested);
         }
         Stmt::Task { callee, args, span } => {
@@ -1223,6 +1232,15 @@ fn check_stmt_boundaries<'a>(ck: &mut Checker<'_>, st: &mut FnState, stmt: &'a S
             sync_nested_moves(st, nested);
             collect_stmt_direct_fnlits(stmt, st, nested);
             ck.process_closure_assign(st, targets, *op, values);
+            // #4948 parity with the flat walk: an assignment landing a
+            // receiver-owned result rebinds a non-owned view.
+            if targets.len() == values.len() {
+                for (t, v) in targets.iter().zip(values.iter()) {
+                    if let hy_syntax::PlaceKind::Ident(name) = &t.kind {
+                        ck.record_receiver_owned_result(st, name, v);
+                    }
+                }
+            }
             sync_nested_moves(st, nested);
             if targets.len() == values.len() {
                 for (t, v) in targets.iter().zip(values.iter()) {

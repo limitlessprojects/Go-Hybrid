@@ -458,6 +458,14 @@ impl<'a> Checker<'a> {
                     // use-after-move/consume already reported at the use site
                     return;
                 }
+                // #4948: a method that RETAINS an argument (`sc.buffer(buf,
+                // n)`) installs the argument as the receiver's own storage —
+                // the receiver is a live, writable alias of the argument
+                // from here on. Record the may-share edge so a later `move`
+                // of either binding freezes the other (O5.2); without it the
+                // move was granted as an exclusive transfer while the
+                // receiver kept writing the same backing array.
+                self.apply_retained_arg(st, &root, &tname, &method, cr.args);
                 match foreign::method_mode(&tname, &method) {
                     CallMode::Borrow => {
                         let last = loop_end.unwrap_or(idx);
@@ -2829,6 +2837,115 @@ impl<'a> Checker<'a> {
                 }
             }
         }
+    }
+
+    /// #4948: record the may-share edge for a retained-argument method
+    /// call (see `foreign::method_retained_arg`): the receiver and the
+    /// retained argument's root binding share storage from the call on.
+    pub(crate) fn apply_retained_arg(
+        &self,
+        st: &mut FnState,
+        root: &str,
+        tname: &str,
+        method: &str,
+        args: &[hy_syntax::CallArg],
+    ) {
+        if let Some(arg_idx) = foreign::method_retained_arg(tname, method) {
+            if let Some(arg) = args.get(arg_idx) {
+                if let Some(arg_root) = arg.value.root_ident() {
+                    if arg_root != root {
+                        st.share_edge(root, arg_root);
+                    }
+                }
+            }
+        }
+    }
+
+    /// #4948 parity for closure bodies, which do not run the full
+    /// `process_call` walk (the #238 `copy` precedent): resolve one call
+    /// site and record its retained-argument edge, if it carries one.
+    pub(crate) fn record_retained_arg_edge(&self, st: &mut FnState, cr: &CallRef) {
+        if let Resolved::Method {
+            root,
+            method,
+            recv,
+            ..
+        } = self.resolve_call(st, cr)
+        {
+            if let Some(tname) = receiver_type_name(&recv) {
+                self.apply_retained_arg(st, &root, &tname, &method, cr.args);
+            }
+        }
+    }
+
+    /// #4948: if `value` is a call returning receiver-owned storage
+    /// (`w.available_buffer()`, `sc.bytes()`, `r.peek(n)`), the binding it
+    /// lands in is a non-owned view of the receiver's internal buffer:
+    /// record the origin so `move` of the binding is HYB-E3004 (O5.1 /
+    /// O5.4) and the origin propagates to aliases like every other
+    /// non-owned origin.
+    pub(crate) fn record_receiver_owned_result(
+        &self,
+        st: &mut FnState,
+        name: &str,
+        value: &Expr,
+    ) {
+        if name == "_" {
+            return;
+        }
+        let Some(origin) = self.receiver_owned_result_origin(st, value) else {
+            return;
+        };
+        if let Some(b) = st.env_lookup_mut(name) {
+            if b.non_owned_origin.is_none() {
+                b.non_owned_origin = Some(origin);
+            }
+        }
+    }
+
+    /// Apply `record_receiver_owned_result` to every (name, value) pair of
+    /// a local define. A single-value define with several names
+    /// (`b, err := r.peek(n)`) can only carry the view in its FIRST name —
+    /// the receiver-owned result is the first return value of every API in
+    /// the descriptor table.
+    pub(crate) fn record_receiver_owned_results(&self, st: &mut FnState, l: &LocalDecl) {
+        if l.names.len() == l.values.len() {
+            for (name, value) in l.names.iter().zip(l.values.iter()) {
+                self.record_receiver_owned_result(st, name, value);
+            }
+        } else if l.values.len() == 1 {
+            if let (Some(name), Some(value)) = (l.names.first(), l.values.first()) {
+                self.record_receiver_owned_result(st, name, value);
+            }
+        }
+    }
+
+    fn receiver_owned_result_origin(&self, st: &FnState, value: &Expr) -> Option<String> {
+        let value = unwrap_parens(value);
+        let value = match value {
+            Expr::Try { operand, .. } => unwrap_parens(operand),
+            e => e,
+        };
+        let Expr::Call { callee, .. } = value else {
+            return None;
+        };
+        let Expr::Field {
+            base,
+            name: method,
+            ..
+        } = unwrap_parens(callee)
+        else {
+            return None;
+        };
+        let tname = receiver_type_name(&self.shape_of_expr(st, base))?;
+        if !foreign::method_result_is_receiver_owned(&tname, method) {
+            return None;
+        }
+        let root = base.root_ident()?;
+        Some(format!(
+            "the internal buffer of `{}`, returned by `{}.{}` (the receiver owns that storage and keeps writing it)",
+            root, tname, method
+        ))
     }
 
     pub(crate) fn record_may_share(&self, st: &mut FnState, name: &str, value: &Expr) {
