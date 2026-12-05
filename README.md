@@ -103,6 +103,8 @@ emission** → `go build`. Rust-crate calls ride a generated bridge: a Rust
 `staticlib` linked into the same binary through assembly trampolines that
 skip the cgo runtime.
 
+### Evidence measured
+
 | design question | answer | status |
 |---|---|---|
 | What can Hybrid emit that Go links? | Go source + `//line` diagnostics; emitted Go assembly for trampolines | ✅ [spike 2: 14/14](spikes/spike2-go-linking/RESULTS.md) |
