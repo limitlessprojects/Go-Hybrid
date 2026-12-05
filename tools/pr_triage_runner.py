@@ -217,9 +217,12 @@ def main():
 
     with open(args.survey) as f: prs = json.load(f)
     now = datetime.now(timezone.utc)
+    # Eligibility and oldest-first ordering need the full elapsed interval.
     for p in prs:
-        p["_age_days"] = round((now - datetime.fromisoformat(p["createdAt"].replace("Z", "+00:00"))).total_seconds()/86400, 1)
-        p["_idle_days"] = round((now - datetime.fromisoformat(p["updatedAt"].replace("Z", "+00:00"))).total_seconds()/86400, 1)
+        created = datetime.fromisoformat(p["createdAt"].replace("Z", "+00:00"))
+        updated = datetime.fromisoformat(p["updatedAt"].replace("Z", "+00:00"))
+        p["_age_days"] = (now - created).total_seconds() / 86400
+        p["_idle_days"] = (now - updated).total_seconds() / 86400
 
     decisions = []
     for p in prs:
@@ -237,7 +240,7 @@ def main():
                   and not (set(p["_labels"]) & PROTECTED_LABELS)
                   and int(p["number"]) not in config_protected()]
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "land_candidates.json"), "w") as f:
-        json.dump([{"number": p["number"], "title": p["title"], "age_days": p["_age_days"],
+        json.dump([{"number": p["number"], "title": p["title"], "age_days": round(p["_age_days"], 1),
                     "author": (p.get("author") or {}).get("login")} for p in land_cands], f, indent=1)
     print(f"land candidates (green CI + CLEAN, open): {len(land_cands)} -> land_candidates.json")
     print(f"queue={len(prs)}  close-candidates={len([d for d in decisions if d[1]=='close'])}"
@@ -265,7 +268,7 @@ def main():
             print(f"  #{num} author active in last 3d -> survive (respect ongoing work)")
             summary["closes"].append({"number": num, "evidence": ev, "skipped": "author-active"}); continue
         body = reply_for(p, ev)
-        print(f"  #{num} CLOSE not_planned ev={ev} age={p['_age_days']}d idle={p['_idle_days']}d ci={p['_ci_rollup']} | {p['title'][:55]}")
+        print(f"  #{num} CLOSE not_planned ev={ev} age={p['_age_days']:.1f}d idle={p['_idle_days']:.1f}d ci={p['_ci_rollup']} | {p['title'][:55]}")
         if args.dry:
             summary["closes"].append({"number": num, "evidence": ev, "dry": True}); acted += 1; continue
         st, _ = rest(f"/repos/{REPO}/issues/{num}/comments", "POST", {"body": body})
