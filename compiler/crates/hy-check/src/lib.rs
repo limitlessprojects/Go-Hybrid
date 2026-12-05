@@ -274,13 +274,8 @@ fn build_tables(ck: &mut Checker<'_>) {
                 );
                 // Only top-level functions belong in `ck.fns` (methods have a
                 // receiver and must not overwrite or impersonate top-level fns).
-                if let Some(r) = &f.receiver {
-                    if let Some(base) = Checker::base_named_type(&r.ty) {
-                        ck.method_decls.insert((base, f.name.clone()), f);
-                    }
-                    // Issue #201-C/D: method-set dup + receiver validity.
-                    ck.declare_method(f);
-                } else {
+                // Methods register in pass 2, once every alias is known.
+                if f.receiver.is_none() {
                     ck.declare_pkg_name(&f.name, "fn", f.span);
                     if f.name.contains('.') {
                         // hy-emit lowers an associated `Type.name` to the
@@ -338,6 +333,15 @@ fn build_tables(ck: &mut Checker<'_>) {
             Decl::Fn(f) => {
                 if let Some(r) = &f.receiver {
                     ck.check_type_expr(&r.ty);
+                    // `fn (p point) m()` with `type point = pt` joins pt's set.
+                    if let Some(base) = ck
+                        .receiver_alias_struct(&r.ty)
+                        .or_else(|| Checker::base_named_type(&r.ty))
+                    {
+                        ck.method_decls.insert((base, f.name.clone()), f);
+                    }
+                    // Issue #201-C/D: method-set dup + receiver validity.
+                    ck.declare_method(f);
                 }
                 for p in &f.params {
                     ck.check_type_expr(&p.ty);
