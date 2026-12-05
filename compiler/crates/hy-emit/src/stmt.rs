@@ -1112,7 +1112,7 @@ impl Emitter {
             Expr::Ident { name, .. } => self
                 .fn_shapes
                 .get(name.as_str())
-                .map(|(n, err, _, _)| (*n, *err)),
+                .map(| (n, err, _, _, _)| (*n, *err)),
             _ => None,
         }
     }
@@ -1391,7 +1391,7 @@ impl Emitter {
             _ => None,
         };
         if let Some(fn_head) = fn_name.as_deref().filter(|h| !self.local_vars.contains(*h)) {
-            if let Some((_, _, Some(kind), _)) = self.fn_shapes.get(fn_head) { return *kind; }
+            if let Some( (_, _, Some(kind), _, _)) = self.fn_shapes.get(fn_head) { return *kind; }
         }
         // make(chan …) → Chan (single-var range emits the value directly).
         // Only classify as Chan if the first argument is a channel type.
@@ -2413,11 +2413,11 @@ impl Emitter {
         // (Batch E): Go's interface needs the HandlerFunc conversion.
         if let Some(key) = self.cur_fn_conv_result {
             if values.len() == 1 && matches!(values[0], Expr::FnLit { .. }) {
-                if let Some(conv) = lookup_conversion(key) {
+                if let Some(conv) = Some(key) {
                     self.pending_fnlit_conv = Some(conv);
                     let lit = self.emit_expr(&values[0], 0)?;
                     self.pending_fnlit_conv = None;
-                    self.use_package(key.split('.').next().unwrap_or(key));
+                    self.use_package(key.go.split('.').next().unwrap_or(key.go));
                     self.push(&format!("return {}({})", conv.go, lit));
                     return Ok(());
                 }

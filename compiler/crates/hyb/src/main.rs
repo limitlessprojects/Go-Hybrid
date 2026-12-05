@@ -14,7 +14,7 @@ use hy_diag::{Diagnostic, Pos, Span};
 /// environment row so a plain `cargo build` still enforces the right pins.
 const PINNED_GO: &str = match option_env!("HYB_PINNED_GO") {
     Some(v) => v,
-    None => "go1.26.9",
+    None => "go1.27.4",
 };
 const PINNED_RUST: &str = match option_env!("HYB_PINNED_RUST") {
     Some(v) => v,

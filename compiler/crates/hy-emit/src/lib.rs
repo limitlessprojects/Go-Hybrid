@@ -563,7 +563,7 @@ pub(crate) enum MemberSpecial {
 
 /// One fn's result shape row: (n_results, ends_in_error, first result's
 /// binding kind, per-param pointer-base types). See Emitter::fn_shapes.
-type FnShape = (usize, bool, Option<BindingKind>, Vec<Option<String>>);
+type FnShape = (usize, bool, Option<BindingKind>, Vec<Option<String>>, Vec<Option<TypeExpr>>);
 
 pub struct Emitter {
     /// Function/decl body under assembly (header assembled last — bug #1).
@@ -631,7 +631,7 @@ pub struct Emitter {
     /// The enclosing top-level fn's single result type, IF it is a
     /// conversion target (`fn logging(…) http.handler`) — `return fn(…)`
     /// wraps in the conversion (`return http.HandlerFunc(func…)`).
-    cur_fn_conv_result: Option<&'static str>,
+    cur_fn_conv_result: Option<&'static shapes::Conversion>,
     /// E3 expression-form hoists (Batch G): Try span start → the hoisted
     /// temp. emit_expr's Try branch substitutes the temp; cleared per fn.
     try_temps: BTreeMap<(u32, u32), String>,
@@ -944,6 +944,7 @@ impl Emitter {
                         _ => None,
                     })
                     .collect::<Vec<_>>();
+                let exp_tys = f.params.iter().map(|p| Some(p.ty.clone())).collect::<Vec<_>>();
                 // E3: a trailing error result is the error slot, not a value.
                 // `fn step() error` has ONE Go result; counting it as a value
                 // made the ? hoister emit `hyT0, hyErr1 := step()` against a
@@ -956,7 +957,7 @@ impl Emitter {
                         .unwrap_or_else(|| f.name.clone()),
                     None => f.name.clone(),
                 };
-                (key, (value_count, err, kind, ptr_params))
+                (key, (value_count, err, kind, ptr_params, exp_tys))
             })
             .collect();
 
@@ -1841,20 +1842,13 @@ impl Emitter {
 
     /// The conversion-target key of a result type (`http.handler`), if the
     /// type IS one — `return fn(…)` wrapping (Batch E).
-    fn result_conv_key(&self, t: &TypeExpr) -> Option<&'static str> {
+    fn result_conv_key(&self, t: &TypeExpr) -> Option<&'static shapes::Conversion> {
+        let t = self.resolve_type_alias(t);
         let name = match t {
             TypeExpr::Named { name, .. } => name.as_str(),
             _ => return None,
         };
-        if lookup_conversion(name).is_some() {
-            // Promote to 'static via the CONVERSIONS table's own key.
-            shapes::CONVERSIONS
-                .iter()
-                .find(|(k, _)| *k == name)
-                .map(|(k, _)| *k)
-        } else {
-            None
-        }
+        lookup_conversion(name)
     }
 
     fn type_is_foreign(&self, t: &TypeExpr) -> bool {
@@ -2372,3 +2366,6 @@ pub mod expr;
 pub mod stmt;
 #[cfg(test)]
 mod tests;
+
+
+

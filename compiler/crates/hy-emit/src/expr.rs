@@ -866,7 +866,7 @@ impl Emitter {
                         }
                         let (fn_head, _) = split_type_args(name);
                         if !self.local_vars.contains(fn_head) {
-                            if let Some((_, _, Some(BindingKind::ForeignTy(t)), _)) =
+                            if let Some((_, _, Some(BindingKind::ForeignTy(t)), _, _)) =
                                 self.fn_shapes.get(fn_head)
                             {
                                 return Some(t);
@@ -877,7 +877,7 @@ impl Emitter {
                     Expr::Field { base, name, .. } => {
                         let (head, _) = split_type_args(name);
                         if let Some(recv_sn) = self.user_struct_name_of(base) {
-                            if let Some((_, _, Some(BindingKind::ForeignTy(t)), _)) = self.fn_shapes.get(&format!("{recv_sn}.{head}")) { return Some(t); }
+                            if let Some((_, _, Some(BindingKind::ForeignTy(t)), _, _)) = self.fn_shapes.get(&format!("{recv_sn}.{head}")) { return Some(t); }
                         }
                         if let Expr::Ident { name: pkg, .. } = Self::unwrap_parens(base) {
                             if self.is_unshadowed_pkg_root(pkg) {
@@ -901,7 +901,7 @@ impl Emitter {
                                     _ => None,
                                 };
                             } else if !self.local_vars.contains(pkg) && !self.bindings.contains_key(pkg) {
-                                if let Some((_, _, Some(BindingKind::ForeignTy(t)), _)) = self.fn_shapes.get(&format!("{pkg}.{head}")) { return Some(t); }
+                                if let Some((_, _, Some(BindingKind::ForeignTy(t)), _, _)) = self.fn_shapes.get(&format!("{pkg}.{head}")) { return Some(t); }
                             }
                         }
                         None
@@ -1239,16 +1239,19 @@ impl Emitter {
         // own method-receiver auto-address precedent, pinned by the
         // pre-registered corpus).
         let mut ptr_params: Vec<bool> = Vec::new();
+        let mut exp_tys: Vec<Option<TypeExpr>> = Vec::new();
         if let Expr::Ident { name, .. } = callee {
             let (fn_head, _) = split_type_args(name);
-            if let Some((_, _, _, params)) = self.fn_shapes.get(fn_head) {
-                ptr_params = params.iter().map(|p| p.is_some()).collect();
+            if let Some((_, _, _, ptrs, tys)) = self.fn_shapes.get(fn_head) {
+                ptr_params = ptrs.iter().map(|p| p.is_some()).collect();
+                exp_tys = tys.clone();
             }
         }
         let c = self.emit_expr(raw_callee, ATOM)?;
         let mut parts = Vec::new();
         for (i, a) in args.iter().enumerate() {
-            let t = self.emit_call_arg(a)?;
+            let exp_ty = exp_tys.get(i).and_then(|t| t.as_ref());
+            let t = self.emit_expr_exp(&a.value, 0, exp_ty)?;
             let wants_ptr = ptr_params.get(i).copied().unwrap_or(false);
             let already_ptr = self.expr_is_pointer(&a.value);
             let addressable = matches!(
@@ -1659,3 +1662,5 @@ impl Emitter {
         }
     }
 }
+
+
