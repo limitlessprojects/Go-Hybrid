@@ -126,6 +126,10 @@ impl<'a> Checker<'a> {
     /// the reference interior is shared. Used by the freeze rule's alias
     /// tracking so `h2 := h1; task f(move h1)` freezes `h2` too.
     ///
+    /// `ForeignOpaque` is conservatively may-share (#4982): Go stdlib types
+    /// such as `httptest.ResponseRecorder` can own mutable maps/buffers and
+    /// return aliased views via typed method calls.
+    ///
     /// `Unknown` is deliberately NOT may-share: an unresolvable shape makes
     /// no aliasing claim (the boundary rules still fail closed on it). The
     /// depth guard is conservative (deep/recursive struct types claim
@@ -140,7 +144,7 @@ impl<'a> Checker<'a> {
         }
         if shape.is_reference_alias()
             || shape.is_handle()
-            || matches!(shape, TypeShape::Closure)
+            || matches!(shape, TypeShape::Closure | TypeShape::ForeignOpaque(_))
         {
             return true;
         }
