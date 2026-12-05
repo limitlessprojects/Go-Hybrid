@@ -718,6 +718,7 @@ impl Emitter {
             | Expr::Move { operand, .. }
             | Expr::AddrOf { operand, .. }
             | Expr::Unary { op: UnOp::Addr, operand, .. } => self.user_struct_name_of(operand),
+            Expr::Index { base, .. } => self.elem_struct_of(base),
             Expr::Field { base, name, .. } => {
                 let sn = self.user_struct_name_of(base)?;
                 let fty = self
@@ -761,6 +762,33 @@ impl Emitter {
                     }
                     _ => None,
                 }
+            }
+            _ => None,
+        }
+    }
+
+    /// User-struct name of the elements of `ty`: a slice, array or map
+    /// (value) of a struct or of a pointer to one.
+    pub(crate) fn elem_struct_of_ty(&self, ty: &TypeExpr) -> Option<&str> {
+        match self.n5_resolve_alias(ty) {
+            TypeExpr::Slice { elem, .. }
+            | TypeExpr::Array { elem, .. }
+            | TypeExpr::Map { value: elem, .. } => {
+                self.resolve_to_struct_name(&super::base_ty_name(&elem)?)
+            }
+            _ => None,
+        }
+    }
+
+    /// User-struct name of the elements of the collection `e`: a local
+    /// (`hs`) or a struct field (`x.arr`).
+    pub(crate) fn elem_struct_of(&self, e: &Expr) -> Option<&str> {
+        match Self::unwrap_parens(e) {
+            Expr::Ident { name, .. } => self.var_elem_struct.get(name).map(String::as_str),
+            Expr::Field { base, name, .. } => {
+                let sn = self.user_struct_name_of(base)?;
+                let f = self.n5_structs.get(sn)?.iter().find(|f| f.name == *name)?;
+                self.elem_struct_of_ty(&f.ty)
             }
             _ => None,
         }
@@ -1009,7 +1037,9 @@ impl Emitter {
             // three-level `o.sub.thing.pop()` look like a builtin pop and
             // rewrite to `hy_pop(&o.sub.thing)` — Go has no such method on
             // a user struct field.
-            Expr::Field { .. } | Expr::Call { .. } => self.user_struct_name_of(e).is_some(),
+            Expr::Field { .. } | Expr::Call { .. } | Expr::Index { .. } => {
+                self.user_struct_name_of(e).is_some()
+            }
             _ => false,
         }
     }

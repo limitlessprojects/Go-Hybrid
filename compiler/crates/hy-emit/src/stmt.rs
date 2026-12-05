@@ -1305,6 +1305,19 @@ impl Emitter {
             } else if let Some(sn) = self.user_struct_name_of(&values[0]).map(str::to_string) {
                 self.var_struct.insert(names[0].clone(), sn);
             }
+            let elem_sn = match values.first().map(Self::peel_parens) {
+                Some(v @ Expr::SliceLit { elem: Some(t), .. }) => match v.as_array_lit() {
+                    Some((_, _, arr)) => self.elem_struct_of_ty(arr),
+                    None => super::base_ty_name(t).and_then(|n| self.resolve_to_struct_name(&n)),
+                },
+                Some(Expr::MapLit { value, .. }) => {
+                    super::base_ty_name(value).and_then(|n| self.resolve_to_struct_name(&n))
+                }
+                _ => None,
+            };
+            if let Some(sn) = elem_sn.map(str::to_string) {
+                self.var_elem_struct.insert(names[0].clone(), sn);
+            }
         }
         for (name, is_ptr) in names.iter().zip(ptr_flags) {
             if name != "_" && is_ptr {
@@ -2304,6 +2317,18 @@ impl Emitter {
                         )))
                     }
                 };
+                // A range value over a collection of structs is that struct,
+                // so `p.pop()` on it stays a method call.
+                let value_var = match vars.len() {
+                    2 => Some(&vars[1]),
+                    _ if !self.is_map_expr(expr) => Some(&vars[0]),
+                    _ => None,
+                };
+                if let Some(v) = value_var.filter(|v| *v != "_") {
+                    if let Some(sn) = self.elem_struct_of(expr).map(str::to_string) {
+                        self.var_struct.insert(v.clone(), sn);
+                    }
+                }
                 core
             }
         };
