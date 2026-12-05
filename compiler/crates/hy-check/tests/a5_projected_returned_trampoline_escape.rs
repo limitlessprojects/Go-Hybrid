@@ -107,6 +107,28 @@ fn nested_projection_rejects_e3013() {
 }
 
 #[test]
+fn pointer_struct_field_projection_rejects_e3013() {
+    assert_e3013(&main_with_foreign_sink(
+        r#"struct box { g fn() }
+
+fn trampoline(f fn()) fn() {
+    b := &box{g: fn() { f() }}
+    return b.g
+}"#,
+    ));
+}
+
+#[test]
+fn reslice_projection_rejects_e3013() {
+    assert_e3013(&main_with_foreign_sink(
+        r#"fn trampoline(f fn()) fn() {
+    fs := []fn(){fn() { f() }}
+    return fs[:][0]
+}"#,
+    ));
+}
+
+#[test]
 fn projected_closure_called_in_language_accepts() {
     assert_clean(
         r#"
@@ -133,6 +155,27 @@ import "time"
 
 fn trampoline() fn() {
     return []fn(){fn() { println("ok") }}[0]
+}
+
+fn main() {
+    _ = time.after_func(time.milliseconds(10), trampoline())
+    time.sleep(time.milliseconds(100))
+}
+"#,
+    );
+}
+
+#[test]
+fn pointer_struct_read_only_projection_accepts() {
+    assert_clean(
+        r#"
+import "time"
+
+struct box { g fn() }
+
+fn trampoline() fn() {
+    b := &box{g: fn() { println("ok") }}
+    return b.g
 }
 
 fn main() {

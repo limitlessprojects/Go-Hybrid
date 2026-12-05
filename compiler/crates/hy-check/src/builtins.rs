@@ -984,6 +984,8 @@ impl<'a> Checker<'a> {
             },
             Expr::Field { base, name, .. } => self.visit_projected_returned_closure(r_sa, ef, rspan, base, &prepend_proj(Proj::Field(name.clone()), proj), depth + 1, f),
             Expr::Index { base, index, .. } => self.visit_projected_returned_closure(r_sa, ef, rspan, base, &prepend_proj(Proj::Index(const_idx(index)), proj), depth + 1, f),
+            Expr::AddrOf { operand, .. } | Expr::Unary { op: UnOp::Addr, operand, .. } => self.visit_projected_returned_closure(r_sa, ef, rspan, operand, proj, depth + 1, f),
+            Expr::Slice { base, .. } => self.visit_projected_returned_closure(r_sa, ef, rspan, base, proj, depth + 1, f),
             _ => false,
         }
     }
