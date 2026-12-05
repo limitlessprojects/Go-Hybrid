@@ -838,11 +838,38 @@ impl Emitter {
         Ok(())
     }
 
+    /// Preserve left-to-right evaluation order for an addressable expression
+    /// (a method receiver or auto-addressed pointer-parameter argument)
+    /// without copying the addressable value into a temporary.
+    ///
+    /// For `Index` / `Field` chains (e.g. `cs[pick()]`, `cs[pick()].c`,
+    /// `get_holder().c`, `get_slice()[pick()]`), hoist only the non-addressable
+    /// subexpressions so the emitted place stays addressable and pointer
+    /// mutations apply to the original storage rather than a value copy.
+    fn hoist_addressable_before_try(&mut self, e: &Expr) -> Result<(), EmitError> {
+        match Self::peel_parens(e) {
+            Expr::Index { base, index, .. } => {
+                self.hoist_addressable_before_try(base)?;
+                self.hoist_order_before_try(index)
+            }
+            Expr::Field { base, .. } => self.hoist_addressable_before_try(base),
+            Expr::AddrOf { operand, .. }
+            | Expr::Unary {
+                op: UnOp::Addr,
+                operand,
+                ..
+            } => self.hoist_addressable_before_try(operand),
+            Expr::Move { operand, .. } => self.hoist_addressable_before_try(operand),
+            _ => self.hoist_order_before_try(e),
+        }
+    }
+
     fn hoist_tries_call(&mut self, callee: &Expr, args: &[CallArg]) -> Result<(), EmitError> {
         let any_arg_has_try = args.iter().any(|a| Self::expr_has_hoistable_try(&a.value));
+        let peeled_callee = Self::peel_parens(callee);
         if any_arg_has_try {
-            match Self::peel_parens(callee) {
-                Expr::Field { base, .. } => self.hoist_order_before_try(base)?,
+            match peeled_callee {
+                Expr::Field { base, .. } => self.hoist_addressable_before_try(base)?,
                 Expr::Ident { .. } | Expr::Lit { .. } | Expr::FnLit { .. } => {
                     self.hoist_tries_expr(callee)?
                 }
@@ -851,12 +878,32 @@ impl Emitter {
         } else {
             self.hoist_tries_expr(callee)?;
         }
+        let ptr_params: Vec<bool> = match peeled_callee {
+            Expr::Ident { name, .. } => {
+                let (fn_head, _) = super::expr::split_type_args(name);
+                self.fn_shapes
+                    .get(fn_head)
+                    .map(|(_, _, _, params)| params.iter().map(|p| p.is_some()).collect())
+                    .unwrap_or_default()
+            }
+            _ => Vec::new(),
+        };
         for (idx, a) in args.iter().enumerate() {
             let later_has_try = args[idx + 1..]
                 .iter()
                 .any(|rest| Self::expr_has_hoistable_try(&rest.value));
             if later_has_try {
-                self.hoist_order_before_try(&a.value)?;
+                let wants_ptr = ptr_params.get(idx).copied().unwrap_or(false);
+                let already_ptr = self.expr_is_pointer(&a.value);
+                let addressable = matches!(
+                    a.value,
+                    Expr::Ident { .. } | Expr::Field { .. } | Expr::Index { .. }
+                );
+                if wants_ptr && !already_ptr && addressable {
+                    self.hoist_addressable_before_try(&a.value)?;
+                } else {
+                    self.hoist_order_before_try(&a.value)?;
+                }
             } else {
                 self.hoist_tries_expr(&a.value)?;
             }
