@@ -145,17 +145,33 @@ const KEYWORDS: &[&str] = &[
 /// Lex a whole source file. On success the token stream ends with a single
 /// `Tok::Eof`. On failure returns every lexical diagnostic collected.
 pub fn lex(path: &str, src: &str) -> Result<Vec<Token>, Vec<Diagnostic>> {
+    lex_with_pub_docs(path, src).map(|(tokens, _)| tokens)
+}
+
+// Key by token index so two declarations on the same line stay distinct.
+pub(crate) type PubDocs = std::collections::BTreeMap<usize, String>;
+
+pub(crate) fn lex_with_pub_docs(
+    path: &str,
+    src: &str,
+) -> Result<(Vec<Token>, PubDocs), Vec<Diagnostic>> {
     let mut lx = Lexer::new(path, src);
+    let mut docs = PubDocs::new();
     let mut toks = Vec::new();
     while let Some(t) = lx.produce() {
         let is_eof = matches!(t.tok, Tok::Eof);
+        if matches!(t.tok, Tok::Kw("pub")) {
+            if let Some(range) = lx.leading_comments.take() {
+                docs.insert(toks.len(), lx.chars[range].iter().collect());
+            }
+        }
         toks.push(t);
         if is_eof {
             break;
         }
     }
     if lx.diags.is_empty() {
-        Ok(toks)
+        Ok((toks, docs))
     } else {
         Err(lx.diags)
     }
@@ -194,6 +210,7 @@ struct Lexer<'a> {
     /// InterpOpen in the same segment scan).
     pending: Option<Token>,
     eof_done: bool,
+    leading_comments: Option<std::ops::Range<usize>>,
     _src: &'a str,
 }
 
@@ -209,6 +226,7 @@ impl<'a> Lexer<'a> {
             frames: Vec::new(),
             pending: None,
             eof_done: false,
+            leading_comments: None,
             _src: src,
         }
     }
@@ -315,20 +333,36 @@ impl<'a> Lexer<'a> {
     // -- code mode (top level and inside interpolations) ---------------------
 
     fn skip_trivia(&mut self) {
+        self.leading_comments = None;
+        let mut line_start = self.col == 1;
         loop {
             match self.at(0) {
                 Some(c) if c.is_whitespace() => {
+                    if c == '\n' {
+                        if line_start {
+                            self.leading_comments = None;
+                        }
+                        line_start = true;
+                    }
                     self.bump();
                 }
                 Some('/') if self.at(1) == Some('/') => {
+                    let start = self.i;
                     while let Some(c) = self.at(0) {
                         if c == '\n' {
                             break;
                         }
                         self.bump();
                     }
+                    if line_start {
+                        let comments = self.leading_comments.get_or_insert(start..self.i);
+                        comments.end = self.i;
+                    }
+                    line_start = false;
                 }
                 Some('/') if self.at(1) == Some('*') => {
+                    self.leading_comments = None;
+                    line_start = false;
                     let start = self.pos();
                     self.bump();
                     self.bump();
