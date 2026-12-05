@@ -81,6 +81,8 @@ def scan_file(path):
             for n, line in enumerate(f, 1):
                 stripped = line.rstrip("\n")
                 if START_RE.match(stripped):
+                    if open_start is not None:
+                        hits.append(open_start)
                     open_start = (n, stripped)
                 elif END_RE.match(stripped) and open_start is not None:
                     hits.append(open_start)
@@ -99,8 +101,9 @@ def scan_workflow_file(path):
     A workflow's top level is a mapping, so a non-blank line with zero
     indentation is only legal if it opens a key, is a comment, or is a
     document marker. Anything else — most often a shell line that fell out of
-    a `run: |` block — makes the whole workflow unparseable, which is the
-    failure this check exists to catch.
+    a `run: |` block, or a tab-indented line (YAML forbids tabs for
+    indentation) — makes the whole workflow unparseable, which is the failure
+    this check exists to catch.
     """
     hits = []
     try:
@@ -109,7 +112,7 @@ def scan_workflow_file(path):
                 stripped = line.rstrip("\n")
                 if not stripped.strip():
                     continue
-                if stripped[0] in " \t":
+                if stripped[0] == " ":
                     continue
                 if (
                     stripped.startswith("#")
