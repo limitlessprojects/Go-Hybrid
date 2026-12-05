@@ -542,7 +542,7 @@ impl Emitter {
                 Ok(out)
             }
 
-            Expr::Paren { inner, .. } => {
+                Expr::Paren { inner, .. } => {
                 if let Some(t) = self.expr_temps.get(&Self::expr_key(inner)) {
                     return Ok(t.clone());
                 }
@@ -1245,7 +1245,27 @@ impl Emitter {
                 ptr_params = params.iter().map(|p| p.is_some()).collect();
             }
         }
-        let c = self.emit_expr(raw_callee, ATOM)?;
+        let mut c = self.emit_expr(raw_callee, ATOM)?;
+        if let Expr::Ident { name, .. } = callee {
+            let (fn_head, _) = split_type_args(name);
+            if !self.local_vars.contains(fn_head) {
+                if let Some(conv) = self.result_conv_key_by_name(fn_head) {
+                    c = format!("{}({})", conv.go, c);
+                }
+            }
+        } else if let Expr::Field { base, name, .. } = callee {
+            if let Some(recv_sn) = self.user_struct_name_of(base) {
+                if let Some(conv) = self.result_conv_key_by_name(&format!("{recv_sn}.{name}")) {
+                    c = format!("{}({})", conv.go, c);
+                }
+            } else if let Expr::Ident { name: pkg, .. } = Self::unwrap_parens(base) {
+                if !self.local_vars.contains(pkg) && !self.bindings.contains_key(pkg) {
+                    if let Some(conv) = self.result_conv_key_by_name(&format!("{pkg}.{name}")) {
+                        c = format!("{}({})", conv.go, c);
+                    }
+                }
+            }
+        }
         let mut parts = Vec::new();
         for (i, a) in args.iter().enumerate() {
             let t = self.emit_call_arg(a)?;

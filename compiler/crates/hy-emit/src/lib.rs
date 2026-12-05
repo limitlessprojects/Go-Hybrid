@@ -1857,6 +1857,10 @@ impl Emitter {
         }
     }
 
+    pub(crate) fn result_conv_key_by_name(&self, name: &str) -> Option<&'static Conversion> {
+        lookup_conversion(name)
+    }
+
     fn type_is_foreign(&self, t: &TypeExpr) -> bool {
         match t {
             TypeExpr::Named { name, .. } => name.contains('.'),
