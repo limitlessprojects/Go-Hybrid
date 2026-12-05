@@ -1,5 +1,9 @@
 # Hybrid Language: Development Plan
 
+## Contributor validation — queue snapshot label pagination (2026-12-01)
+
+- Base `a0df9940` keeps only the first 20 labels per PR. The offline survey fixture places `triage:keep` at position 21, follows two label cursors and checks the saved labels and REST selection. An incomplete label lookup aborts before opening the snapshot. The queue tests and test-registration guard pass locally.
+
 ## Contributor validation — triage board target (2026-11-06)
 
 - Base `973453c5`: an offline `cmd_board` reproduction overwrote an unrelated issue that quoted the board marker and ranked first in search. Posting now validates the configured `board_issue` (940 for this repository), or requires one trusted exact-title/marker candidate from a complete search. Missing, closed, invalid and ambiguous targets fail before a write. Twelve offline tests pass; baseline produced 15 failed subtest assertions and three passing controls. No live GitHub writes or compiler tests were run; hosted CI, review and any bounty award remain pending.
