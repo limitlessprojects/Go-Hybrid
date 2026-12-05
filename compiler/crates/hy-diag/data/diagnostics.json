@@ -155,7 +155,8 @@
       "summary": "A builtin call (`make`, `len`, `cap`, `delete`, `close`, `new`) with a compile-time-detectable bad arity or literal argument is rejected: Go refuses to compile the emitted call, so an accepted Hybrid program would emit unbuildable Go (issue #187). Only literal / arity misuse is in scope — variable operands stay a run-time concern, matching Go.",
       "fixits": [
         "for `make`, pass a non-negative integer size (or omit size / use a variable); slices may also use the 3-argument form `make([]T, len, cap)`",
-        "for `len`/`cap`, pass a string, slice, map, array, or channel — not a number or bool literal",
+        "for `len`, pass a string, slice, array, pointer to an array, map, `set[T]`, or channel",
+        "for `cap`, pass a slice, array, pointer to an array, or channel",
         "for `delete`, pass both the map and the key: `delete(m, k)`",
         "for `close`, pass a channel value — not a literal",
         "for `new`, pass a type name — not a value literal"
