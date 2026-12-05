@@ -80,6 +80,85 @@ fn render[t](xs []t) (string, error) {
 }
 
 #[test]
+fn slice_index_type_param_to_boundary_rejects_e7002() {
+    assert_e7002(
+        r#"
+import "rust/serde_json"
+
+fn render[t](v t) (string, error) {
+    xs := []t{v}
+    s, err := serde_json.to_string_pretty(xs[0])
+    if err != nil {
+        return "", err
+    }
+    return s, nil
+}
+"#,
+    );
+}
+
+#[test]
+fn map_index_type_param_to_boundary_rejects_e7002() {
+    assert_e7002(
+        r#"
+import "rust/serde_json"
+
+fn render[t](v t) (string, error) {
+    m := map[string]t{"x": v}
+    s, err := serde_json.to_string_pretty(m["x"])
+    if err != nil {
+        return "", err
+    }
+    return s, nil
+}
+"#,
+    );
+}
+
+#[test]
+fn generic_call_result_to_boundary_rejects_e7002() {
+    assert_e7002(
+        r#"
+import "rust/serde_json"
+
+fn id[t](v t) t {
+    return v
+}
+
+fn render[t](v t) (string, error) {
+    s, err := serde_json.to_string_pretty(id(v))
+    if err != nil {
+        return "", err
+    }
+    return s, nil
+}
+"#,
+    );
+}
+
+#[test]
+fn generic_call_with_concrete_result_accepts() {
+    assert_clean(
+        r#"
+import "rust/serde_json"
+
+fn wrap[t](v t) serde_json.value {
+    _ = v
+    return serde_json.new_object()
+}
+
+fn render[t](v t) (string, error) {
+    s, err := serde_json.to_string_pretty(wrap(v))
+    if err != nil {
+        return "", err
+    }
+    return s, nil
+}
+"#,
+    );
+}
+
+#[test]
 fn concrete_boundary_call_accepts() {
     assert_clean(
         r#"
