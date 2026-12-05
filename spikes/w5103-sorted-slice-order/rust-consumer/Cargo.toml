@@ -1,0 +1,9 @@
+[package]
+name = "sorted-consumer"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "sorted-consumer"
+path = "src/main.rs"
