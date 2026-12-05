@@ -9736,6 +9736,8 @@ impl<'a> Collector<'a> {
             "min" | "max" => {
                 let mut first_arg: Option<(&Expr, OpKind)> = None;
                 let mut first_typed_scalar: Option<(&Expr, &'static str)> = None;
+                let mut saw_non_integral_float = false;
+                let mut saw_typed_int = false;
                 for arg in args {
                     if let Some(tp) = self.expr_type_param(&arg.value) {
                         self.emit_e2005(
@@ -9766,13 +9768,38 @@ impl<'a> Collector<'a> {
                         );
                         return;
                     }
+                    let is_non_integral_float =
+                        k == OpKind::Float && !is_integral_untyped_float_lit(&arg.value);
+                    let is_typed_int = k == OpKind::Int && !self.is_untyped_int_const(&arg.value);
+                    if (is_non_integral_float && saw_typed_int)
+                        || (is_typed_int && saw_non_integral_float)
+                    {
+                        self.emit_e1002(
+                            span,
+                            format!(
+                                "mismatched types `{}` and `{}` in `{name}` (HYB-E1002)",
+                                if saw_typed_int { "int" } else { "float" },
+                                k.label()
+                            ),
+                            "all arguments to `min` and `max` must have matching ordered types",
+                        );
+                        return;
+                    }
+                    if is_non_integral_float {
+                        saw_non_integral_float = true;
+                    }
+                    if is_typed_int {
+                        saw_typed_int = true;
+                    }
                     if let Some((prev_arg, prev_k)) = &first_arg {
                         let is_compatible = if *prev_k == k {
                             true
                         } else if *prev_k == OpKind::Float && k == OpKind::Int {
                             self.is_untyped_int_const(&arg.value)
+                                || is_integral_untyped_float_lit(prev_arg)
                         } else if *prev_k == OpKind::Int && k == OpKind::Float {
                             self.is_untyped_int_const(prev_arg)
+                                || is_integral_untyped_float_lit(&arg.value)
                         } else {
                             false
                         };
@@ -10406,6 +10433,32 @@ mod operand_kind_tests {
     }
 
     #[test]
+    fn rejects_mixed_untyped_int_and_float_with_typed_int_in_min_max() {
+        for src in [
+            "fn main() {\n    x := 3\n    fmt.println(min(1, 2.5, x))\n}\n",
+            "fn main() {\n    x := 3\n    fmt.println(min(1, x, 2.5))\n}\n",
+            "fn main() {\n    x := 3\n    f := 4.5\n    fmt.println(max(1, x, f))\n}\n",
+            "fn main() {\n    x := 3\n    f := 4.5\n    fmt.println(max(1, f, x))\n}\n",
+        ] {
+            let r = check(src);
+            assert_eq!(r.verdict, Verdict::Reject, "expected reject for:\n{src}");
+            assert!(
+                error_codes(&r).contains(&"HYB-E1002".to_string()),
+                "expected HYB-E1002, got {:?} for:\n{src}",
+                error_codes(&r)
+            );
+        }
+        // Valid Go controls: integral untyped float with typed int, or untyped int + float with float64.
+        for src in [
+            "fn main() {\n    x := 3\n    fmt.println(min(1, 2.0, x))\n}\n",
+            "fn main() {\n    f := 3.0\n    fmt.println(min(1, 2.5, f))\n}\n",
+        ] {
+            let r = check(src);
+            assert_eq!(r.verdict, Verdict::Accept, "expected accept for:\n{src}");
+        }
+    }
+
+    #[test]
     fn accepts_valid_operand_and_builtin_controls() {
         let src = "\
 fn main() {
@@ -10687,6 +10740,28 @@ fn stmt_has_try(s: &Stmt) -> bool {
         }),
         Stmt::Break { .. } | Stmt::Continue { .. } => false,
     }
+}
+
+fn is_integral_untyped_float_lit(e: &Expr) -> bool {
+    let bare = match unwrap_parens(e) {
+        Expr::Unary {
+            op: UnOp::Neg,
+            operand,
+            ..
+        } => unwrap_parens(operand),
+        other => other,
+    };
+    if let Expr::Lit {
+        kind: LitKind::Float(s),
+        ..
+    } = bare
+    {
+        let clean = s.replace('_', "");
+        if let Ok(v) = clean.parse::<f64>() {
+            return v.is_finite() && v.fract() == 0.0;
+        }
+    }
+    false
 }
 
 fn place_has_try(p: &Place) -> bool {
