@@ -294,6 +294,81 @@ class Doc(unittest.TestCase):
         self.assertIn("does not exist", joined(problems_of(root)))
 
 
+class CellEscaping(unittest.TestCase):
+    """A literal pipe must not split a table row (issue #5021).
+
+    GFM separates cells on every unescaped `|`, inline code spans included,
+    so a surface written `` `x | y` `` used to render as a six-cell row
+    under a five-cell header. GitHub discards the cells past the header
+    width, which silently detached the claim from its evidence while this
+    guard still reported a clean tree.
+    """
+
+    def rendered_row(self, root):
+        doc = (root / "GUARANTEES.md").read_text(encoding="utf-8")
+        return next(line for line in doc.splitlines() if line.startswith("| 1 |"))
+
+    @staticmethod
+    def delimiters(rendered):
+        """Number of pipes GFM treats as cell separators on this row.
+
+        An escaped `\\|` is cell content, not a delimiter, so it does not
+        count. A five-column row has six separators, the trailing one
+        included.
+        """
+        count = 0
+        backslashes = 0
+        for ch in rendered:
+            if ch == "\\":
+                backslashes += 1
+                continue
+            if ch == "|" and backslashes % 2 == 0:
+                count += 1
+            backslashes = 0
+        return count
+
+    def test_pipe_in_a_cell_cannot_add_a_column(self):
+        tmp, root = build(rows=[row(surface="`x | y`", evidence=f"[Corpus]({FIXTURE_1})")])
+        self.addCleanup(tmp.cleanup)
+        rendered = self.rendered_row(root)
+        self.assertIn("`x \\| y`", rendered)
+        # five cells, so exactly six delimiters: the trailing one included
+        self.assertEqual(self.delimiters(rendered), 6, rendered)
+        self.assertIn(f"[Corpus]({FIXTURE_1})", rendered)
+
+    def test_escaped_cell_still_satisfies_the_doc_check(self):
+        tmp, root = build(rows=[row(surface="`x | y`")])
+        self.addCleanup(tmp.cleanup)
+        self.assertEqual(problems_of(root), [])
+
+    def test_rendering_twice_does_not_grow_the_escape(self):
+        tmp, root = build(rows=[row(surface="`x | y`")])
+        self.addCleanup(tmp.cleanup)
+        once = self.rendered_row(root)
+        MOD.write_doc(root, root / "guarantees.json")
+        self.assertEqual(self.rendered_row(root), once)
+        self.assertEqual(problems_of(root), [])
+
+    def test_an_already_escaped_pipe_is_left_alone(self):
+        tmp, root = build(rows=[row(surface="`x \\| y`")])
+        self.addCleanup(tmp.cleanup)
+        self.assertIn("`x \\| y`", self.rendered_row(root))
+
+    def test_newlines_are_collapsed_into_the_cell(self):
+        tmp, root = build(rows=[row(does="first line\nsecond line")])
+        self.addCleanup(tmp.cleanup)
+        rendered = self.rendered_row(root)
+        self.assertIn("first line second line", rendered)
+        self.assertEqual(self.delimiters(rendered), 6, rendered)
+
+    def test_pipes_outside_cells_are_untouched(self):
+        self.assertEqual(MOD.escape_cell("a | b"), "a \\| b")
+        self.assertEqual(MOD.escape_cell("a \\| b"), "a \\| b")
+        # an escaped backslash is two literal backslashes, so the pipe after
+        # them is still a live delimiter and takes one more escape
+        self.assertEqual(MOD.escape_cell("a \\\\| b"), "a \\\\\\| b")
+
+
 class Misuse(unittest.TestCase):
     def test_invalid_table_json_is_misuse(self):
         tmp, root = make_tree({"guarantees.json": "{not json"})
