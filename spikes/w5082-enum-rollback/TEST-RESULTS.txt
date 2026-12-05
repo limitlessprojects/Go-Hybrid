@@ -1,0 +1,23 @@
+go version go1.23.2 linux/amd64
+=== RUN   TestGoldenRankStream
+--- PASS: TestGoldenRankStream (0.00s)
+=== RUN   TestReportDoesNotExposeState
+--- PASS: TestReportDoesNotExposeState (0.00s)
+=== RUN   TestSameVersionsRejected
+--- PASS: TestSameVersionsRejected (0.00s)
+=== RUN   TestEmptyBatch
+--- PASS: TestEmptyBatch (0.00s)
+=== RUN   TestFixture
+    bridge_test.go:51: 7 records: 10 rank bits, 2 payload bytes, 34 total bytes including fingerprint; old uint32 IDs 28 bytes
+--- PASS: TestFixture (0.00s)
+=== RUN   TestRejectMalformed
+--- PASS: TestRejectMalformed (0.00s)
+=== RUN   TestInvalidMaps
+--- PASS: TestInvalidMaps (0.00s)
+=== RUN   TestZeroBits
+--- PASS: TestZeroBits (0.00s)
+=== RUN   TestExhaustive
+    bridge_test.go:165: 6684 maps, 37626 old-tag round trips
+--- PASS: TestExhaustive (0.03s)
+PASS
+ok  	enumrollback	0.033s
