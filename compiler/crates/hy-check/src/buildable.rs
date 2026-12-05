@@ -4656,6 +4656,115 @@ impl<'a> Collector<'a> {
         }
     }
 
+    // Full `strings` call surface — every member blessed in foreign.rs's
+    // supported-member table, arity-checked at `hyb check` time. Under Row 13
+    // BUILDABLE, `strings.split()` with no arguments must not reach `go build`
+    // (issue #4184): the package is curated, so the checker owes the same
+    // E1002 it already gives `strconv`/`sort`/`filepath`.
+    //
+    // Arity comes from `go doc strings` at the pinned toolchain (go1.26.9).
+    // `new_replacer` is the one variadic member: `NewReplacer(oldnew ...string)`
+    // accepts any count, so it is exempt from the exact-count rule but still
+    // takes no `...` spread from Hybrid source.
+    fn check_strings_package_call(&mut self, member: &str, args: &[CallArg], span: Span) {
+        // Package-level types and values are not callable.
+        if matches!(member, "builder" | "reader" | "replacer") {
+            self.emit_e1002(
+                span,
+                format!("cannot call `strings.{member}`: `strings.{member}` is a type, not a function (HYB-E1002)"),
+                &format!("`strings.{member}` is a type name — call its constructor or method instead"),
+            );
+            return;
+        }
+
+        if member == "new_replacer" {
+            // `NewReplacer(oldnew ...string)` — variadic in Go, so no exact
+            // count. Rejecting a spread here mirrors the other members: the
+            // emitted call site never carries `...`.
+            if args.iter().any(|a| a.spread) {
+                self.emit_e1002(
+                    span,
+                    "cannot use `...` in call to `strings.new_replacer` (HYB-E1002)".to_string(),
+                    "pass the replacement pairs as separate arguments: `strings.new_replacer(\"a\", \"b\", \"c\", \"d\")`",
+                );
+            }
+            return;
+        }
+
+        let expected_arity = match member {
+            // 1 arg: Clone(s), Fields(s), FieldsFunc(s, f) is 2 — see below,
+            // ToLower(s), ToTitle(s), ToUpper(s), ToValidUTF8(s, replacement)
+            // is 2, TrimSpace(s), Title(s)
+            "clone" | "fields" | "title" | "to_lower" | "to_title" | "to_upper" | "trim_space" => {
+                Some(1)
+            }
+            // 2 args: Compare(a,b), Contains(s,substr), ContainsAny(s,chars),
+            // ContainsFunc(s,f), ContainsRune(s,r), Count(s,substr),
+            // Cut(s,sep), CutPrefix(s,prefix), CutSuffix(s,suffix),
+            // EqualFold(s,t), FieldsFunc(s,f), HasPrefix(s,prefix),
+            // HasSuffix(s,suffix), Index(s,substr), IndexAny(s,chars),
+            // IndexByte(s,c), IndexFunc(s,f), IndexRune(s,r), Join(elems,sep),
+            // LastIndex(s,substr), LastIndexAny(s,chars), LastIndexByte(s,c),
+            // LastIndexFunc(s,f), Map(mapping,s), NewReader(s), Repeat(s,count),
+            // Split(s,sep), SplitAfter(s,sep), Trim(s,cutset), TrimFunc(s,f),
+            // TrimLeft(s,cutset), TrimLeftFunc(s,f), TrimPrefix(s,prefix),
+            // TrimRight(s,cutset), TrimRightFunc(s,f), TrimSuffix(s,suffix),
+            // ToLowerSpecial(c,s), ToTitleSpecial(c,s), ToUpperSpecial(c,s),
+            // ToValidUTF8(s,replacement)
+            "compare" | "contains" | "contains_any" | "contains_func" | "contains_rune" | "count"
+            | "cut" | "cut_prefix" | "cut_suffix" | "equal_fold" | "fields_func" | "has_prefix"
+            | "has_suffix" | "index" | "index_any" | "index_byte" | "index_func" | "index_rune"
+            | "join" | "last_index" | "last_index_any" | "last_index_byte" | "last_index_func"
+            | "map" | "new_reader" | "repeat" | "split" | "split_after" | "to_lower_special"
+            | "to_title_special" | "to_upper_special" | "to_valid_utf8" | "trim" | "trim_func"
+            | "trim_left" | "trim_left_func" | "trim_prefix" | "trim_right" | "trim_right_func"
+            | "trim_suffix" => Some(2),
+            // 3 args: SplitAfterN(s,sep,n), SplitN(s,sep,n), ReplaceAll(s,old,new)
+            "split_after_n" | "split_n" | "replace_all" => Some(3),
+            // 4 args: Replace(s,old,new,n)
+            "replace" => Some(4),
+            _ => None,
+        };
+
+        if let Some(expected) = expected_arity {
+            if args.iter().any(|a| a.spread) {
+                self.emit_e1002(
+                    span,
+                    format!("cannot use `...` in call to non-variadic `strings.{member}` (HYB-E1002)"),
+                    &format!("`strings.{member}` does not accept variadic spread arguments"),
+                );
+            } else if args.len() != expected {
+                let go_name = {
+                    // mirror hy-emit's to_go_name without a cross-crate dep
+                    // (hy-check must not depend on hy-emit).
+                    let mut out = String::new();
+                    for part in member.split('_') {
+                        if part.is_empty() {
+                            continue;
+                        }
+                        let mut cs = part.chars();
+                        if let Some(c) = cs.next() {
+                            out.extend(c.to_uppercase());
+                        }
+                        out.push_str(cs.as_str());
+                    }
+                    out
+                };
+                self.emit_e1002(
+                    span,
+                    format!(
+                        "`strings.{member}` takes exactly {expected} argument{}, got {} (HYB-E1002)",
+                        if expected == 1 { "" } else { "s" },
+                        args.len()
+                    ),
+                    &format!(
+                        "match the arity of the Go function this lowers to (`strings.{go_name}`)"
+                    ),
+                );
+            }
+        }
+    }
+
     fn check_sync_package_call(&mut self, member: &str, args: &[CallArg], span: Span) {
         if matches!(
             member,
@@ -8445,6 +8554,12 @@ impl<'a> Collector<'a> {
                     }
                     if pkg == "sync" && self.lookup_kind(pkg).is_none() {
                         self.check_sync_package_call(name.as_str(), args, span);
+                    }
+                    if pkg == "strings"
+                        && self.lookup_kind(pkg).is_none()
+                        && !self.is_pkg_symbol_shadowed("strings")
+                    {
+                        self.check_strings_package_call(name.as_str(), args, span);
                     }
                     if (pkg == "sha3" || pkg == "rust/sha3") && self.lookup_kind(pkg).is_none() {
                         self.check_sha3_package_call(name.as_str(), args, span);
