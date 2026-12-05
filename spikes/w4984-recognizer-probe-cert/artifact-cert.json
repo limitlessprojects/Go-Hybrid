@@ -1,0 +1,41 @@
+{
+  "issue": 4984,
+  "corpus_classes": 6,
+  "universe_size": 48,
+  "clean_pack_size": 5,
+  "triplicated_clean_calls": 15,
+  "distance3_cert_size": null,
+  "distance3_cert_pack": null,
+  "single_fault_trials": 0,
+  "single_fault_recovered": 0,
+  "refuting_pairs_lt_3": [
+    {
+      "pair": [
+        "C2_aa1ff370",
+        "C3_ce97c9ea"
+      ],
+      "full_distance": 2
+    },
+    {
+      "pair": [
+        "C4_415e5c61",
+        "C5_ea861894"
+      ],
+      "full_distance": 1
+    },
+    {
+      "pair": [
+        "C4_415e5c61",
+        "C6_ec279edd"
+      ],
+      "full_distance": 1
+    },
+    {
+      "pair": [
+        "C5_ea861894",
+        "C6_ec279edd"
+      ],
+      "full_distance": 2
+    }
+  ]
+}
