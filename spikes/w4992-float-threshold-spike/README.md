@@ -21,3 +21,6 @@ go test -run '^$' -bench . -benchmem -count=5
 `PREREGISTRATION.md` was committed before the implementation and records the
 positive controls and falsifiers. `RESULTS.md` records the observed outcome.
 
+The result is conditional: far thresholds can justify parallel evaluation on
+this host, while a value near the threshold pays for a second source-order pass.
+
