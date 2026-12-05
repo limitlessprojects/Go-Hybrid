@@ -78,6 +78,25 @@ class CheckClaimsLinksTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
                 self.assertIn({"row": 1, "kind": "missing", "target": target}, report["issues"])
 
+    def test_url_encoded_path_before_fragment_is_checked(self):
+        target = "evidence #1+100%.md"
+        claims = CLAIMS.replace(
+            "[spec](SPEC-LANGUAGE.md)", "[spec](evidence%20%231+100%25.md#details)"
+        )
+        (self.root / "GUARANTEES.md").write_text(claims, encoding="utf-8")
+        (self.root / target).write_text("# Details\n", encoding="utf-8")
+
+        result = self.run_tool()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(json.loads(result.stdout)["links"], 4)
+
+        (self.root / target).unlink()
+        result = self.run_tool()
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(json.loads(result.stdout)["issues"], [
+            {"row": 1, "kind": "missing", "target": target},
+        ])
+
     def test_angle_delimited_external_and_fragment_links_are_skipped(self):
         claims = CLAIMS.replace("(https://example.com/spec)", "(<https://example.com/spec>)")
         claims = claims.replace("(#row-2)", "(<#row-2>)")
