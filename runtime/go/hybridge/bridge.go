@@ -22,6 +22,139 @@
 package hybridge
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+// SemanticFact represents a recorded fact used by Tier-0 during function verification.
+type SemanticFact struct {
+	QueryID          string `json:"query_id"`
+	BindingResolved  bool   `json:"binding_resolved"`
+	BindingName      string `json:"binding_name"`
+	CalleeProvenance string `json:"callee_provenance"`
+	SourceDigest     string `json:"source_digest"`
+}
+
+// Tier0VerdictCache implements incremental Tier-0 decision carrying across edits
+// by rechecking recorded semantic facts and binding-aware IR (Wildcard #4656).
+type Tier0VerdictCache struct {
+	mu            sync.Mutex
+	verdicts      map[string]cachedVerdict
+	fullCheckCost time.Duration
+	recheckCost   time.Duration
+	fullCheckHits int
+	cacheHits     int
+	cacheMisses   int
+}
+
+type cachedVerdict struct {
+	FunctionName string
+	IRHash       string
+	Facts        []SemanticFact
+	Diagnostics  []string
+	Accepted     bool
+	Timestamp    time.Time
+}
+
+// NewTier0VerdictCache creates a fresh Tier-0 verdict cache.
+func NewTier0VerdictCache() *Tier0VerdictCache {
+	return &Tier0VerdictCache{
+		verdicts: make(map[string]cachedVerdict),
+	}
+}
+
+// ComputeIRHash computes a normalized function IR and configuration hash.
+func ComputeIRHash(funcName, normalizedIR, checkerVersion, buildConfig string) string {
+	h := sha256.New()
+	h.Write([]byte(checkerVersion))
+	h.Write([]byte("|"))
+	h.Write([]byte(buildConfig))
+	h.Write([]byte("|"))
+	h.Write([]byte(funcName))
+	h.Write([]byte("|"))
+	h.Write([]byte(normalizedIR))
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// CheckOrReuse attempts to reuse a cached verdict if IR and recorded facts match source snapshot.
+func (c *Tier0VerdictCache) CheckOrReuse(
+	funcName string,
+	normalizedIR string,
+	checkerVersion string,
+	buildConfig string,
+	facts []SemanticFact,
+	evaluateQuery func(SemanticFact) (bool, string),
+	fullCheck func() (bool, []string),
+) (bool, []string, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	irHash := ComputeIRHash(funcName, normalizedIR, checkerVersion, buildConfig)
+	key := funcName + ":" + irHash
+
+	if cv, ok := c.verdicts[key]; ok {
+		// Re-evaluate recorded queries against current source snapshot
+		t0 := time.Now()
+		allValid := true
+		for _, fact := range cv.Facts {
+			okResolved, currentProvenance := evaluateQuery(fact)
+			if !okResolved || currentProvenance != fact.CalleeProvenance {
+				allValid = false
+				break
+			}
+		}
+		c.recheckCost += time.Since(t0)
+
+		if allValid {
+			c.cacheHits++
+			return cv.Accepted, cv.Diagnostics, true
+		}
+	}
+
+	c.cacheMisses++
+	t0 := time.Now()
+	accepted, diags := fullCheck()
+	c.fullCheckCost += time.Since(t0)
+	c.fullCheckHits++
+
+	c.verdicts[key] = cachedVerdict{
+		FunctionName: funcName,
+		IRHash:       irHash,
+		Facts:        facts,
+		Diagnostics:  diags,
+		Accepted:     accepted,
+		Timestamp:    time.Now(),
+	}
+
+	return accepted, diags, false
+}
+
+// Stats returns cache metrics for editor workload telemetry.
+func (c *Tier0VerdictCache) Stats() map[string]interface{} {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	total := c.cacheHits + c.cacheMisses
+	hitRate := 0.0
+	if total > 0 {
+		hitRate = float64(c.cacheHits) / float64(total) * 100.0
+	}
+	return map[string]interface{}{
+		"cache_hits":      c.cacheHits,
+		"cache_misses":    c.cacheMisses,
+		"hit_rate_pct":    hitRate,
+		"full_check_hits": c.fullCheckHits,
+		"cache_size":      len(c.verdicts),
+		"recheck_cost_ms": float64(c.recheckCost.Milliseconds()),
+		"full_check_cost_ms": float64(c.fullCheckCost.Milliseconds()),
+	}
+}
+
+import (
 	"sync/atomic"
 	"unsafe"
 )
