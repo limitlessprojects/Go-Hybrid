@@ -1,5 +1,11 @@
 # Hybrid Language: Development Plan
 
+## Offline diagnostic reference
+
+On `42878b7a`, `hyb explain --list` exited with status 2. A reader had to know a code or machine name before looking up a page. The new command prints one tab-separated row per registered page in code order. Both the usage text and an unknown-code error point to the list.
+
+Three of the four CLI tests failed on that base. All four now pass. An offline check found 48 rows and opened the corresponding page with all 192 supported code or name spellings. With Rust 1.99.0 and Go 1.26.9 the workspace passed 3,295 tests, the corpus matched 139/139 verdicts, and the differential loop passed 47 build-and-run cases and 92 rejections.
+
 ## Contributor validation — triage board target (2026-11-06)
 
 - Base `973453c5`: an offline `cmd_board` reproduction overwrote an unrelated issue that quoted the board marker and ranked first in search. Posting now validates the configured `board_issue` (940 for this repository), or requires one trusted exact-title/marker candidate from a complete search. Missing, closed, invalid and ambiguous targets fail before a write. Twelve offline tests pass; baseline produced 15 failed subtest assertions and three passing controls. No live GitHub writes or compiler tests were run; hosted CI, review and any bounty award remain pending.

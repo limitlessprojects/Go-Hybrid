@@ -56,7 +56,7 @@ fn main() -> ExitCode {
             eprintln!("  hyb check <file.hy> [--json] [--report-managed] [--deny-managed]");
             eprintln!("  hyb generate [--check] [--binding-prefix <path>] <paths...>  (existing go.mod projects)");
             eprintln!("  hyb vendor-runtime <dir>  (vendored runtime for a go.mod project)");
-            eprintln!("  hyb explain <HYB-Exxxx | Exxxx | xxxx | machine-name>");
+            eprintln!("  {EXPLAIN_USAGE}");
             eprintln!("  hyb build <file.hy> -o <bin-path> [--emit-go] [--race]");
             eprintln!("  hyb bench-overhead");
             eprintln!();
@@ -69,21 +69,42 @@ fn main() -> ExitCode {
     }
 }
 
+const EXPLAIN_USAGE: &str =
+    "hyb explain <HYB-Exxxx | Exxxx | xxxx | machine-name>  or  hyb explain --list";
+
 fn cmd_explain(args: &[String]) -> ExitCode {
-    let Some(code) = args.first() else {
-        eprintln!("usage: hyb explain <code>");
+    let [code] = args else {
+        eprintln!("usage: {EXPLAIN_USAGE}");
         return ExitCode::from(2);
     };
-    match hy_diag::Registry::global().explain(code) {
+    let registry = hy_diag::Registry::global();
+    if code == "--list" {
+        use std::io::{self, Write};
+
+        let mut entries: Vec<_> = registry.entries().iter().collect();
+        entries.sort_unstable_by_key(|entry| &entry.code);
+        let mut out = io::stdout().lock();
+        for entry in entries {
+            if let Err(err) = writeln!(out, "{}\t{}\t{}", entry.code, entry.name, entry.title) {
+                if err.kind() == io::ErrorKind::BrokenPipe {
+                    return ExitCode::SUCCESS;
+                }
+                eprintln!("error writing diagnostic list: {err}");
+                return ExitCode::FAILURE;
+            }
+        }
+        return ExitCode::SUCCESS;
+    }
+    match registry.explain(code) {
         Some(page) => {
             print!("{}", page);
             ExitCode::SUCCESS
         }
         None => {
             eprintln!(
-                "unknown diagnostic code: {} (registry has {} codes)",
+                "unknown diagnostic code: {} (registry has {} codes; see `hyb explain --list`)",
                 code,
-                hy_diag::Registry::global().entries().len()
+                registry.entries().len()
             );
             ExitCode::from(2)
         }
