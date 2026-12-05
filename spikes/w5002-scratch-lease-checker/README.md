@@ -22,3 +22,6 @@ go test -run '^$' -bench . -benchmem -count=5
 `PREREGISTRATION.md` was committed before implementation. `RESULTS.md` records
 the observed outcome and limits.
 
+The result is a fail-closed certificate checker plus the motivating runtime
+fixture. It does not claim that Hybrid already extracts the leases.
+
