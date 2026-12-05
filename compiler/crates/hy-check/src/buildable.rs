@@ -8981,6 +8981,19 @@ impl<'a> Collector<'a> {
                             "a method with a pointer receiver cannot be called or bound as a value-type method expression: call it on an addressable value or pointer",
                         );
                     }
+                } else if self.ck.structs.contains_key(tn.as_str())
+                    && !self.ck.fns.contains_key(&format!("{tn}.{head}"))
+                {
+                    // A struct has no promoted methods (no embedding), so a
+                    // selector on the type itself that names no declared
+                    // method or associated fn is not a method expression.
+                    self.emit_e1002(
+                        span,
+                        format!(
+                            "`{tn}.{name}` is undefined — `{tn}` has no method `{name}`; Go refuses `{tn}.{name} undefined (type {tn} has no method {name})` (HYB-E1002)"
+                        ),
+                        "declare the method on the type, or select it from a value (`v.field`)",
+                    );
                 }
             }
         }
