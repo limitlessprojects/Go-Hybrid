@@ -143,8 +143,8 @@ impl Emitter {
         match e {
             Expr::Binary { op, .. } => bin_prec(*op),
             Expr::Call { callee, args, .. } if args.len() == 1 => {
-                if let Expr::Field { base, name, .. } = callee.as_ref() {
-                    if let Expr::Ident { name: pkg, .. } = base.as_ref() {
+                if let Expr::Field { base, name, .. } = Self::unwrap_parens(callee.as_ref()) {
+                    if let Expr::Ident { name: pkg, .. } = Self::unwrap_parens(base.as_ref()) {
                         if self.is_unshadowed_pkg_root(pkg)
                             && matches!(special_member(pkg, name), Some(MemberSpecial::Duration(_)))
                         {
