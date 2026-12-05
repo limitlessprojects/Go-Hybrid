@@ -2194,9 +2194,24 @@ impl Emitter {
                 {
                     format!("for {} := {}; {} < {}; {}++ {{", v, lo_t, v, hi_t, v)
                 } else {
+                    // #5098: `hi` is hoisted out of the loop head, so `lo` must
+                    // be evaluated before it or the order flips (`hyHi := hi`
+                    // would run before a `lo` left inline in the head). A
+                    // literal `lo` is exempt: evaluating a literal later is
+                    // unobservable, and keeping it inline preserves the #730
+                    // emission for `for i in 0..bound()`.
                     let hi_once = self.next_temp("hyHi");
+                    let lo_once = if matches!(lo, Expr::Lit { .. }) {
+                        None
+                    } else {
+                        Some(self.next_temp("hyLo"))
+                    };
+                    if let Some(lo_name) = &lo_once {
+                        self.push(&format!("{} := {}", lo_name, lo_t));
+                    }
                     self.push(&format!("{} := {}", hi_once, hi_t));
-                    format!("for {} := {}; {} < {}; {}++ {{", v, lo_t, v, hi_once, v)
+                    let head_lo = lo_once.as_deref().unwrap_or(lo_t.as_str());
+                    format!("for {} := {}; {} < {}; {}++ {{", v, head_lo, v, hi_once, v)
                 }
             }
             ForKind::Iterate { vars, expr } => {
