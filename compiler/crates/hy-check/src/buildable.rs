@@ -6817,6 +6817,13 @@ impl<'a> Collector<'a> {
                     _ => ">>",
                 };
                 let is_shift = matches!(op, BinOp::Shl | BinOp::Shr);
+                // Go: an untyped constant shift count only has to be
+                // representable as `uint`, so `1 << 2.0` is legal.
+                let rk = if is_shift {
+                    self.adapt_const_kind(&OpKind::Int, rk, rhs)
+                } else {
+                    rk
+                };
                 if !matches!(lk, OpKind::Unknown | OpKind::Int)
                     || !matches!(rk, OpKind::Unknown | OpKind::Int)
                     || (!is_shift && self.scalar_conflict(lhs, rhs))
@@ -7251,6 +7258,7 @@ impl<'a> Collector<'a> {
             if **key_kind != OpKind::Unknown
                 && *ik != OpKind::Unknown
             {
+                let ik = &self.adapt_const_kind(key_kind, ik.clone(), index);
                 let is_untyped_int_to_float = **key_kind == OpKind::Float
                     && *ik == OpKind::Int
                     && self.is_untyped_int_const(index);
@@ -7304,6 +7312,7 @@ impl<'a> Collector<'a> {
         };
         let is_array = is_array_kind || const_arr_len.is_some();
         let needs_int_idx = needs_int_idx || is_array;
+        let ik = &self.adapt_const_kind(&OpKind::Int, ik.clone(), index);
         if needs_int_idx && !matches!(ik, OpKind::Unknown | OpKind::Int | OpKind::Void) {
             self.emit_e1002(
                 index.span(),
@@ -7446,7 +7455,7 @@ impl<'a> Collector<'a> {
         for (idx, bound_opt) in [lo, hi].into_iter().enumerate() {
             let Some(bound) = bound_opt else { continue };
             self.check_single_value_position(bound, "a slice bound", /*binding_position=*/ false);
-            let k = self.kind_of_expr(bound);
+            let k = self.adapt_const_kind(&OpKind::Int, self.kind_of_expr(bound), bound);
             if !matches!(k, OpKind::Unknown | OpKind::Int | OpKind::Void) {
                 self.emit_e1002(
                     bound.span(),
