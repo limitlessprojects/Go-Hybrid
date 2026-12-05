@@ -1300,7 +1300,11 @@ fn set_insert_uses_prelude() {
         "set prelude:\n{}",
         go
     );
-    assert!(go.contains("seen := set[node_id]{}"), ":\n{}", go);
+    assert!(
+        go.contains("seen := set[node_id]{m: map[node_id]struct{}{}}"),
+        ":\n{}",
+        go
+    );
     assert!(go.contains("return seen.insert(3)"), ":\n{}", go);
 }
 
