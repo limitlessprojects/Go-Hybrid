@@ -67,9 +67,50 @@ fn ty_reads(t: &TypeExpr, target: &str) -> bool {
     }
 }
 
+/// The parser folds `[…]` suffixes that precede `(` or `{` into the callee
+/// name itself (`fns[i](x)` becomes `Ident("fns[i]")`, `r.fns[i](x)` becomes
+/// `Field { base: r, name: "fns[i]" }` — see `peek_generic_args` /
+/// `fold_type_args`). Those brackets hold real expressions, so identifiers
+/// inside them are reads of `target` just like any other subexpression.
+/// `head_is_read` distinguishes the two carriers: an `Ident`'s head is the
+/// variable itself (`fns[i]` reads `fns`), while a `Field`'s head is a
+/// selector name (`r.fns[i]` reads `r`, not `fns`).
+fn folded_suffix_reads(name: &str, target: &str, head_is_read: bool) -> bool {
+    let Some(bracket) = name.find('[') else {
+        return head_is_read && name == target;
+    };
+    if head_is_read && name[..bracket] == *target {
+        return true;
+    }
+    let bytes = name.as_bytes();
+    let mut i = bracket;
+    let mut depth = 0usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'[' => depth += 1,
+            b']' => depth = depth.saturating_sub(1),
+            b'a'..=b'z' | b'A'..=b'Z' | b'_' if depth > 0 => {
+                let start = i;
+                while i < bytes.len()
+                    && matches!(bytes[i], b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_')
+                {
+                    i += 1;
+                }
+                if &name[start..i] == target {
+                    return true;
+                }
+                continue;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    false
+}
+
 pub(crate) fn expr_reads(e: &Expr, target: &str) -> bool {
     match e {
-        Expr::Ident { name, .. } => name == target,
+        Expr::Ident { name, .. } => folded_suffix_reads(name, target, true),
         Expr::Lit { .. } => false,
         Expr::Interp { parts, .. } => parts.iter().any(|p| match p {
             InterpPart::Expr(x) => expr_reads(x, target),
@@ -87,7 +128,9 @@ pub(crate) fn expr_reads(e: &Expr, target: &str) -> bool {
                 || lo.as_ref().is_some_and(|x| expr_reads(x, target))
                 || hi.as_ref().is_some_and(|x| expr_reads(x, target))
         }
-        Expr::Field { base, .. } => expr_reads(base, target),
+        Expr::Field { base, name, .. } => {
+            expr_reads(base, target) || folded_suffix_reads(name, target, false)
+        }
         Expr::Call { callee, args, .. } => {
             expr_reads(callee, target) || args.iter().any(|a| expr_reads(&a.value, target))
         }
