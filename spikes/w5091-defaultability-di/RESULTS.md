@@ -43,4 +43,57 @@ The proposed flow rule is: a nondefaultable binding is readable only on paths wh
 
 ## Raw results
 
-Pending. This file will be updated after the pre-registered checks are run.
+The pre-registration above was committed as `9a5ed0a` before the implementation or measurements were added.
+
+### P1 — defaultability table: PASS
+
+- 17/17 hand-derived cases agreed.
+- Covered primitive, map, function, interface, payload-free and payload-carrying enum, zero/non-zero arrays, structs carrying maps or functions, named `option`-terminated and slice-terminated recursion, and an unterminated structural cycle.
+- The channel row is exposed as an explicit policy switch: defaultable when preserving Go's zero-channel idiom, nondefaultable under the alternative M1 rule.
+
+### P2 — generated differential corpus: PASS
+
+Command:
+
+```bash
+python3 spikes/w5091-defaultability-di/defaultability_di.py --check --random-cases 10000 --live-sample 120
+```
+
+| Metric | Result |
+|---|---:|
+| generated programs | 10,000 |
+| exhaustive path cases checked | 173,535 |
+| checker accepted | 4,215 |
+| oracle accepted | 4,215 |
+| both accepted / both rejected | 4,215 / 5,785 |
+| unsound accepts | **0** |
+| false rejects | **0** |
+
+The independent oracle explores every conditional outcome and loop trip count in the finite initialization-state closure. No reachable use-before-initialization escaped the checker, and the checker did not reject a program that the oracle found safe in this corpus.
+
+### P3 — live Go canary: PASS
+
+- 120 generated programs accepted by the analyzer were emitted as ordinary Go with no N5 allocation helper.
+- The harness exercised 256 branch/trip schedules per function (30,720 calls).
+- `go run` completed successfully; no nil-map panic occurred and the generated source compiled.
+
+### P4 — mutation sensitivity: PASS
+
+| Deliberate weakening | Expected consequence | Observed |
+|---|---|---|
+| merge branch states with union instead of preserving paths | accept one-branch initialization | KILLED |
+| assume every loop executes at least once | accept body-only initialization followed by a use | KILLED |
+| remove the use-before-initialization check | accept an immediate read of an uninitialized map | KILLED |
+
+## Interpretation
+
+For the admitted fragment, the design survived the pre-registered tests: the type-level rule removes the N5 allocation obligation while definite initialization remains sound against an independent path oracle. The result is evidence for the semantic core of #5091, not evidence that an implementation in Hybrid will be inexpensive.
+
+## Remaining obligations before a production decision
+
+- Integrate with the real parser, AST, named-type environment, generics, closures, method receivers, named results, `?` propagation, and short-circuit expressions.
+- Implement the DI-2 slice/array construction rules and DI-3 checked map/closed-channel reads.
+- Define and test DI-4 success/error correlation and DI-5 foreign/interface boundaries.
+- Measure migration cost over the Hybrid corpus and emitted code size, allocations, and differential behavior.
+- Produce production diagnostics for every newly rejected construction and decide the open channel row.
+- Add a complete 10,000-program compiler-level differential leg; this spike’s generated programs are an isolated typed AST, not Hybrid source programs.
