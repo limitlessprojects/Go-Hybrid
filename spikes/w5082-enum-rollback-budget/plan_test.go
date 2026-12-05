@@ -38,10 +38,10 @@ func TestExhaustiveFiniteModel(t *testing.T) {
 				if err != nil {
 					t.Fatalf("compile reordered old=%d new=%d code=%d: %v", oldCount, newCount, code, err)
 				}
-				if plan.MapDigest != reorderedPlan.MapDigest {
+				if plan.MappingDigest() != reorderedPlan.MappingDigest() {
 					t.Fatalf("declaration order changed map digest: old=%d new=%d code=%d", oldCount, newCount, code)
 				}
-				for _, newID := range plan.NewIDs {
+				for _, newID := range plan.NewWireIDs() {
 					group, _ := plan.Group(newID)
 					reorderedGroup, _ := reorderedPlan.Group(newID)
 					if !reflect.DeepEqual(group, reorderedGroup) {
@@ -59,10 +59,11 @@ func TestExhaustiveFiniteModel(t *testing.T) {
 					}
 				}
 
-				oldIDs := make([]uint16, 0, len(plan.OldIDs))
-				roundTripped := make([]uint16, 0, len(plan.OldIDs))
-				newIDs := make([]uint16, 0, len(plan.OldIDs))
-				for _, oldID := range plan.OldIDs {
+				planOldIDs := plan.OldWireIDs()
+				oldIDs := make([]uint16, 0, len(planOldIDs))
+				roundTripped := make([]uint16, 0, len(planOldIDs))
+				newIDs := make([]uint16, 0, len(planOldIDs))
+				for _, oldID := range planOldIDs {
 					oldIDs = append(oldIDs, oldID)
 					rollback, err := plan.Upgrade(oldID)
 					if err != nil {
@@ -172,6 +173,12 @@ func TestValidationAndDefensiveCopies(t *testing.T) {
 	if groupsAgain[0].OldIDs[0] == 0 {
 		t.Fatal("Groups returned mutable internal storage")
 	}
+	oldIDs := plan.OldWireIDs()
+	newIDs := plan.NewWireIDs()
+	oldIDs[0], newIDs[0] = 0, 0
+	if plan.OldWireIDs()[0] == 0 || plan.NewWireIDs()[0] == 0 {
+		t.Fatal("wire-ID accessors returned mutable internal storage")
+	}
 
 	m := fiveTagMapping()
 	m.New = append(m.New, Tag{ID: 400, Name: "NewOnly"})
@@ -217,7 +224,7 @@ func TestEvidenceSummary(t *testing.T) {
 		{name: "256 old tags / two groups", plan: plan256},
 	}
 	for _, fixture := range fixtures {
-		sequence := append([]uint16(nil), fixture.plan.OldIDs...)
+		sequence := fixture.plan.OldWireIDs()
 		one, err := fixture.plan.Layout(sequence)
 		if err != nil {
 			t.Fatalf("%s: %v", fixture.name, err)

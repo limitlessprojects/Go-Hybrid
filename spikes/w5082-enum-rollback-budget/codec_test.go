@@ -149,7 +149,7 @@ func TestThirtyTwoTagBitBudget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, newID := range plan.NewIDs {
+	for _, newID := range plan.NewWireIDs() {
 		width, err := plan.RollbackWidth(newID)
 		if err != nil {
 			t.Fatal(err)
@@ -158,15 +158,16 @@ func TestThirtyTwoTagBitBudget(t *testing.T) {
 			t.Fatalf("new %d width=%d, want 3", newID, width)
 		}
 	}
-	sidecar, err := plan.Encode(plan.OldIDs)
+	oldIDs := plan.OldWireIDs()
+	sidecar, err := plan.Encode(oldIDs)
 	if err != nil {
 		t.Fatal(err)
 	}
-	decoded, err := plan.Decode(groupedNewIDs(plan, plan.OldIDs), sidecar)
+	decoded, err := plan.Decode(groupedNewIDs(plan, oldIDs), sidecar)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(decoded, plan.OldIDs) {
+	if !reflect.DeepEqual(decoded, oldIDs) {
 		t.Fatal("32-tag sidecar did not round trip")
 	}
 }

@@ -135,11 +135,11 @@ Observed on Go 1.27.4 linux/amd64:
 
 - `go test ./... -v`: pass; 6,684 mappings / 37,626 records / 0 mismatches.
 - Exhaustive test repeated five times: pass.
-- `go test -race ./...`: pass in 2.790 s.
+- `go test -race ./...`: pass in 2.643 s.
 - `go test -run '^$' -fuzz FuzzDecodeNeverPanics -fuzztime=5s`: pass;
-  **179,206 executions**, no panic or crash.
+  **188,702 executions**, no panic or crash.
 - `go vet ./...`: pass.
-- `go test -cover ./...`: pass, **92.5% statement coverage**.
+- `go test -cover ./...`: pass, **92.0% statement coverage**.
 - `gofmt -l spikes/w5082-enum-rollback-budget` and scoped
   `git diff --check`: clean.
 

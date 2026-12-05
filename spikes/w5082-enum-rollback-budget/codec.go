@@ -60,7 +60,7 @@ func (p *Plan) Layout(oldIDs []uint16) (Layout, error) {
 func (p *Plan) layoutForPayload(recordCount, payloadBits int) Layout {
 	payloadBytes := (payloadBits + 7) / 8
 	rawWidth := 0
-	for _, oldID := range p.OldIDs {
+	for _, oldID := range p.oldIDs {
 		rawWidth = max(rawWidth, bits.Len16(oldID))
 	}
 	rawBits := recordCount * rawWidth
@@ -132,11 +132,11 @@ func (p *Plan) encodeDecisions(decisions []rankDecision) ([]byte, error) {
 	out := make([]byte, total)
 	copy(out[:4], sidecarMagic[:])
 	out[4] = SidecarVersion
-	copy(out[8:16], p.OldSchema[:])
-	copy(out[16:24], p.NewSchema[:])
-	copy(out[24:32], p.MapDigest[:])
-	binary.LittleEndian.PutUint16(out[32:34], uint16(len(p.OldIDs)))
-	binary.LittleEndian.PutUint16(out[34:36], uint16(len(p.NewIDs)))
+	copy(out[8:16], p.oldSchema[:])
+	copy(out[16:24], p.newSchema[:])
+	copy(out[24:32], p.mapDigest[:])
+	binary.LittleEndian.PutUint16(out[32:34], uint16(len(p.oldIDs)))
+	binary.LittleEndian.PutUint16(out[34:36], uint16(len(p.newIDs)))
 	binary.LittleEndian.PutUint32(out[36:40], uint32(len(decisions)))
 	binary.LittleEndian.PutUint32(out[40:44], uint32(payloadBytes))
 
@@ -168,13 +168,13 @@ func (p *Plan) Decode(newIDs []uint16, sidecar []byte) ([]uint16, error) {
 	if sidecar[5] != 0 || sidecar[6] != 0 || sidecar[7] != 0 || !allZero(sidecar[44:48]) {
 		return nil, fmt.Errorf("%w: reserved header fields are nonzero", ErrMalformedSidecar)
 	}
-	if !bytes.Equal(sidecar[8:16], p.OldSchema[:]) || !bytes.Equal(sidecar[16:24], p.NewSchema[:]) {
+	if !bytes.Equal(sidecar[8:16], p.oldSchema[:]) || !bytes.Equal(sidecar[16:24], p.newSchema[:]) {
 		return nil, ErrSchemaPair
 	}
-	if !bytes.Equal(sidecar[24:32], p.MapDigest[:]) {
+	if !bytes.Equal(sidecar[24:32], p.mapDigest[:]) {
 		return nil, ErrMappingDigest
 	}
-	if binary.LittleEndian.Uint16(sidecar[32:34]) != uint16(len(p.OldIDs)) || binary.LittleEndian.Uint16(sidecar[34:36]) != uint16(len(p.NewIDs)) {
+	if binary.LittleEndian.Uint16(sidecar[32:34]) != uint16(len(p.oldIDs)) || binary.LittleEndian.Uint16(sidecar[34:36]) != uint16(len(p.newIDs)) {
 		return nil, fmt.Errorf("%w: schema counts differ from plan", ErrMalformedSidecar)
 	}
 	if binary.LittleEndian.Uint32(sidecar[36:40]) != uint32(len(newIDs)) {

@@ -25,9 +25,9 @@ func GenerateGo(packageName string, plan *Plan) ([]byte, error) {
 	fmt.Fprintln(&b, "import \"fmt\"")
 	fmt.Fprintln(&b)
 	fmt.Fprintln(&b, "const (")
-	fmt.Fprintf(&b, "\tOldSchemaID = %q\n", hex.EncodeToString(plan.OldSchema[:]))
-	fmt.Fprintf(&b, "\tNewSchemaID = %q\n", hex.EncodeToString(plan.NewSchema[:]))
-	fmt.Fprintf(&b, "\tMappingDigest = %q\n", hex.EncodeToString(plan.MapDigest[:]))
+	fmt.Fprintf(&b, "\tOldSchemaID = %q\n", hex.EncodeToString(plan.oldSchema[:]))
+	fmt.Fprintf(&b, "\tNewSchemaID = %q\n", hex.EncodeToString(plan.newSchema[:]))
+	fmt.Fprintf(&b, "\tMappingDigest = %q\n", hex.EncodeToString(plan.mapDigest[:]))
 	fmt.Fprintln(&b, ")")
 	fmt.Fprintln(&b)
 	fmt.Fprintln(&b, "type UpgradeResult struct {")
@@ -37,13 +37,13 @@ func GenerateGo(packageName string, plan *Plan) ([]byte, error) {
 	fmt.Fprintln(&b, "}")
 	fmt.Fprintln(&b)
 	fmt.Fprintln(&b, "var generatedOldToNew = map[uint16]uint16{")
-	for _, oldID := range plan.OldIDs {
+	for _, oldID := range plan.oldIDs {
 		fmt.Fprintf(&b, "\t%d: %d,\n", oldID, plan.oldToNew[oldID])
 	}
 	fmt.Fprintln(&b, "}")
 	fmt.Fprintln(&b)
 	fmt.Fprintln(&b, "var generatedGroups = map[uint16][]uint16{")
-	for _, newID := range plan.NewIDs {
+	for _, newID := range plan.newIDs {
 		group := plan.groups[newID]
 		fmt.Fprintf(&b, "\t%d: {", newID)
 		for i, oldID := range group.OldIDs {
@@ -57,7 +57,7 @@ func GenerateGo(packageName string, plan *Plan) ([]byte, error) {
 	fmt.Fprintln(&b, "}")
 	fmt.Fprintln(&b)
 	fmt.Fprintln(&b, "var generatedWidths = map[uint16]uint8{")
-	for _, newID := range plan.NewIDs {
+	for _, newID := range plan.newIDs {
 		fmt.Fprintf(&b, "\t%d: %d,\n", newID, plan.groups[newID].Width)
 	}
 	fmt.Fprintln(&b, "}")

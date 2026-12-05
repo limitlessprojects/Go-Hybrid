@@ -51,13 +51,14 @@ type Rollback struct {
 	Width uint8
 }
 
-// Plan is an immutable, validated upgrade mapping.
+// Plan is a validated upgrade mapping. Mutable storage stays private so a
+// caller cannot invalidate the header counts, digest, or generated adapters.
 type Plan struct {
-	OldSchema SchemaID
-	NewSchema SchemaID
-	MapDigest [8]byte
-	OldIDs    []uint16
-	NewIDs    []uint16
+	oldSchema SchemaID
+	newSchema SchemaID
+	mapDigest [8]byte
+	oldIDs    []uint16
+	newIDs    []uint16
 
 	oldToNew map[uint16]uint16
 	groups   map[uint16]Group
@@ -161,10 +162,10 @@ func Compile(m Mapping) (*Plan, error) {
 	}
 
 	p := &Plan{
-		OldSchema: m.OldSchema,
-		NewSchema: m.NewSchema,
-		OldIDs:    oldIDs,
-		NewIDs:    newIDs,
+		oldSchema: m.OldSchema,
+		newSchema: m.NewSchema,
+		oldIDs:    oldIDs,
+		newIDs:    newIDs,
 		oldToNew:  oldToNew,
 		groups:    groups,
 		oldNames:  make(map[uint16]string, len(old)),
@@ -176,15 +177,15 @@ func Compile(m Mapping) (*Plan, error) {
 	for _, tag := range newTags {
 		p.newNames[tag.ID] = tag.Name
 	}
-	p.MapDigest = digestMapping(p, old, newTags)
+	p.mapDigest = digestMapping(p, old, newTags)
 	return p, nil
 }
 
 func digestMapping(p *Plan, old, newTags []Tag) [8]byte {
 	h := sha256.New()
 	_, _ = h.Write([]byte("hybrid-enum-map-v1\x00"))
-	_, _ = h.Write(p.OldSchema[:])
-	_, _ = h.Write(p.NewSchema[:])
+	_, _ = h.Write(p.oldSchema[:])
+	_, _ = h.Write(p.newSchema[:])
 	var word [4]byte
 	for _, tag := range old {
 		binary.LittleEndian.PutUint16(word[:2], tag.ID)
@@ -264,10 +265,21 @@ func (p *Plan) Group(newID uint16) (Group, bool) {
 	return group, true
 }
 
+// OldSchemaID and NewSchemaID return the pinned schema-pair metadata.
+func (p *Plan) OldSchemaID() SchemaID { return p.oldSchema }
+func (p *Plan) NewSchemaID() SchemaID { return p.newSchema }
+
+// MappingDigest returns the canonical complete-mapping digest.
+func (p *Plan) MappingDigest() [8]byte { return p.mapDigest }
+
+// OldWireIDs and NewWireIDs return defensive copies in canonical ID order.
+func (p *Plan) OldWireIDs() []uint16 { return append([]uint16(nil), p.oldIDs...) }
+func (p *Plan) NewWireIDs() []uint16 { return append([]uint16(nil), p.newIDs...) }
+
 // Groups returns every new tag's rollback group in stable wire-ID order.
 func (p *Plan) Groups() []Group {
-	groups := make([]Group, 0, len(p.NewIDs))
-	for _, newID := range p.NewIDs {
+	groups := make([]Group, 0, len(p.newIDs))
+	for _, newID := range p.newIDs {
 		group, _ := p.Group(newID)
 		groups = append(groups, group)
 	}
@@ -277,9 +289,9 @@ func (p *Plan) Groups() []Group {
 // Report renders the reviewable release artifact described by the proposal.
 func (p *Plan) Report() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "old_schema=%s\n", hex.EncodeToString(p.OldSchema[:]))
-	fmt.Fprintf(&b, "new_schema=%s\n", hex.EncodeToString(p.NewSchema[:]))
-	fmt.Fprintf(&b, "mapping_digest=%s\n", hex.EncodeToString(p.MapDigest[:]))
+	fmt.Fprintf(&b, "old_schema=%s\n", hex.EncodeToString(p.oldSchema[:]))
+	fmt.Fprintf(&b, "new_schema=%s\n", hex.EncodeToString(p.newSchema[:]))
+	fmt.Fprintf(&b, "mapping_digest=%s\n", hex.EncodeToString(p.mapDigest[:]))
 	for _, group := range p.Groups() {
 		fmt.Fprintf(&b, "new=%d name=%q width=%d", group.NewID, p.newNames[group.NewID], group.Width)
 		if len(group.OldIDs) == 0 {
