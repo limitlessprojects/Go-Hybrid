@@ -1432,6 +1432,69 @@ fn shape_httptest_get_bare_call_is_clean_error() {
 }
 
 #[test]
+fn shape_httptest_smoke_assign_lowering() {
+    let go = emit(
+        "fn p() (string, error) { return \"/b\", nil }\n\
+         struct resp {\n    code int\n    body string\n}\n\
+         fn main() {\n\
+             mux := http.new_serve_mux()\n\
+             code, body := httptest.get(mux, \"/a\")?\n\
+             code, body = httptest.post(mux, \"/a\")?\n\
+             _, _ = ((httptest).post(mux, p()?)?)\n\
+             r := resp{}\n\
+             r.code, r.body = httptest.get(mux, \"/c\")?\n\
+             fmt.println(code, body, r.code, r.body)\n\
+         }\n",
+    );
+    assert!(
+        go.contains("http.NewRequest(\"POST\", \"/a\", nil)"),
+        ":\n{}",
+        go
+    );
+    assert!(
+        go.contains("code, body = hyRec") && go.contains("strings.TrimSuffix(hyRec"),
+        ":\n{}",
+        go
+    );
+    assert!(
+        go.contains("_, _ = hyRec"),
+        ":\n{}",
+        go
+    );
+    assert!(
+        go.contains("r.code, r.body = hyRec"),
+        ":\n{}",
+        go
+    );
+    assert!(
+        go.contains("hyT") && go.contains(":= p()"),
+        ":\n{}",
+        go
+    );
+}
+
+#[test]
+fn shape_httptest_smoke_assign_invalid_arity_or_targets() {
+    let bad_targets = emit_err(
+        "fn main() {\n    mux := http.new_serve_mux()\n    code := 0\n    code = httptest.get(mux, \"/h\")?\n    fmt.println(code)\n}\n",
+    );
+    assert!(
+        bad_targets.contains("httptest.get/post binds exactly two targets"),
+        ":\n{}",
+        bad_targets
+    );
+
+    let bad_arity = emit_err(
+        "fn main() {\n    mux := http.new_serve_mux()\n    code, body := 0, \"\"\n    code, body = httptest.get(mux)?\n    fmt.println(code, body)\n}\n",
+    );
+    assert!(
+        bad_arity.contains("httptest.get takes (handler, path)"),
+        ":\n{}",
+        bad_arity
+    );
+}
+
+#[test]
 fn shape_return_fnlit_wraps_in_handler_func() {
     // `return fn(...)` where the fn's result is http.handler — Go's
     // interface needs the HandlerFunc conversion at the return.
