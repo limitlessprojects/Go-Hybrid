@@ -197,6 +197,7 @@ fn build_tables(ck: &mut Checker<'_>) {
                 // `import "rust/serde_json"` → package root "serde_json".
                 let root = path.rsplit('/').next().unwrap_or(path.as_str());
                 ck.packages.insert(root.to_string());
+                if path.starts_with("rust/") { ck.boundary_packages.insert(root.to_string()); }
             }
             Decl::Const(c) => {
                 ck.declare_pkg_name(&c.name, "const", c.span);

@@ -8214,6 +8214,26 @@ impl<'a> Collector<'a> {
             }
             Expr::Field { base, name, .. } => {
                 if let Expr::Ident { name: pkg, .. } = unwrap_parens(base) {
+                    if self.ck.boundary_packages.contains(pkg) && self.lookup_kind(pkg).is_none() {
+                        for arg in args {
+                            if let Some(tp) = self.expr_type_param(&arg.value) {
+                                self.diags.push(
+                                    Diagnostic::error(
+                                        "HYB-E7002",
+                                        self.path.clone(),
+                                        arg.value.span(),
+                                        format!(
+                                            "cannot pass free type parameter `{}` into boundary call `{}.{}` — instantiate first (HYB-E7002)",
+                                            tp, pkg, name
+                                        ),
+                                    )
+                                    .with_notes(vec![
+                                        "boundary calls need concrete types — instantiate the generic type at the call site first".to_string(),
+                                    ]),
+                                );
+                            }
+                        }
+                    }
                     if pkg == "errors"
                         && name == "wrap"
                         && self.lookup_kind(pkg).is_none()
