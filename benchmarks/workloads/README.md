@@ -48,3 +48,9 @@ percentiles from the same window means inline.
 Output: one `workload p50=Xns p99=Yns mean=Zns n=N` line per twin, side by
 side. The Hybrid twins are also checker exercises at realistic scale — a
 workload that stops checking is a red build, not a benchmark.
+
+To keep the terminal output and save the six result rows as CSV, run
+`./run.sh "$PWD/results.csv"` from this directory. The CSV contains a
+row for each language and workload, with percentile and mean timings in
+nanoseconds. If the run fails or any language/workload row is missing or
+duplicated, an existing report is preserved.
