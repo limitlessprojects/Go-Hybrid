@@ -8339,6 +8339,23 @@ impl<'a> Collector<'a> {
                                     ),
                                     &format!("pass an integer or numeric expression to `time.{}`", name),
                                 );
+                            } else if self.kind_of_expr(bare) == OpKind::Float
+                                && !(self.const_expr_scalar(bare).is_none()
+                                    && self
+                                        .ck
+                                        .const_float_fold(bare, None)
+                                        .is_some_and(|v| v.is_finite() && v.fract() == 0.0))
+                            {
+                                // Lowered to `time.Duration(n) * time.{Unit}`: Go refuses a
+                                // fractional constant and truncates a float variable (1.5 → 1s).
+                                self.emit_e1002(
+                                    span,
+                                    format!(
+                                        "`time.{}` takes an integer count, found a float — the emitted `time.Duration(n)` conversion would truncate it or fail `go build` (HYB-E1002)",
+                                        name
+                                    ),
+                                    "pass a whole count in a smaller unit, e.g. `time.milliseconds(int(secs * 1000))`",
+                                );
                             }
                         }
                     }
