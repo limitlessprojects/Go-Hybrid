@@ -1264,6 +1264,37 @@ impl<'a> Collector<'a> {
         }
     }
 
+    /// First in-scope generic type parameter mentioned by a rendered type
+    /// name (`t`, `[]t`, `map[k]v`, `*box[t]`). Boundary calls need concrete
+    /// descriptors (SPEC-LANGUAGE §4 G4 / HYB-E7002).
+    fn type_name_mentions_fn_type_param(&self, ty: &str) -> Option<String> {
+        ty.split(|c: char| !c.is_alphanumeric() && c != '_')
+            .find(|tok| !tok.is_empty() && self.fn_type_params.contains(*tok))
+            .map(str::to_string)
+    }
+
+    /// The free type parameter carried by a boundary-call argument, if any.
+    fn boundary_arg_type_param(&self, e: &Expr) -> Option<String> {
+        if let Some(tp) = self.expr_type_param(e) {
+            return Some(tp);
+        }
+        match unwrap_parens(e) {
+            Expr::Ident { name, .. } => self
+                .lookup_type_name(name)
+                .and_then(|ty| self.type_name_mentions_fn_type_param(&ty)),
+            Expr::SliceLit { elem: Some(t), .. } => {
+                self.type_name_mentions_fn_type_param(&t.render())
+            }
+            Expr::MapLit { key, value, .. } => self
+                .type_name_mentions_fn_type_param(&key.render())
+                .or_else(|| self.type_name_mentions_fn_type_param(&value.render())),
+            Expr::StructLit { ty: Some(t), .. } => {
+                self.type_name_mentions_fn_type_param(&t.render())
+            }
+            _ => None,
+        }
+    }
+
     /// #2771 — the declared Go spelling of a simple local assignment target.
     fn place_type_name(&self, p: &Place) -> Option<String> {
         match &p.kind {
@@ -4713,6 +4744,13 @@ impl<'a> Collector<'a> {
     fn emit_e2005(&mut self, span: Span, msg: String, note: &str) {
         self.diags.push(
             Diagnostic::error("HYB-E2005", self.path.clone(), span, msg)
+                .with_notes(vec![note.to_string()]),
+        );
+    }
+
+    fn emit_e7002(&mut self, span: Span, msg: String, note: &str) {
+        self.diags.push(
+            Diagnostic::error("HYB-E7002", self.path.clone(), span, msg)
                 .with_notes(vec![note.to_string()]),
         );
     }
@@ -8707,6 +8745,26 @@ impl<'a> Collector<'a> {
                         let head = Checker::base_named_type_str(name);
                         let assoc_key = format!("{}.{}", pkg, head);
                         self.check_fn_type_arg_arity(&assoc_key, name, span);
+                    }
+                    // SPEC-LANGUAGE §4 G4 / HYB-E7002: a free type parameter
+                    // may not cross the Rust boundary — the descriptor must be
+                    // monomorphic. The emitter lowers the argument to the
+                    // binding's concrete Go parameter type, so `go build`
+                    // rejects the generic value (Row 13 BUILDABLE).
+                    if self.lookup_kind(pkg).is_none() && self.ck.boundary_packages.contains(pkg) {
+                        if let Some((arg, tp)) = args
+                            .iter()
+                            .find_map(|a| self.boundary_arg_type_param(&a.value).map(|tp| (a, tp)))
+                        {
+                            self.emit_e7002(
+                                arg.value.span(),
+                                format!(
+                                    "generic type parameter `{}` crosses the Rust boundary in a call to `{}.{}` — instantiate the generic first (HYB-E7002)",
+                                    tp, pkg, name
+                                ),
+                                "boundary descriptors are per-signature and unparameterized: make the enclosing function concrete, or convert the value to a concrete boundary type before the call",
+                            );
+                        }
                     }
                 }
                 if let Some(m) = self.method_expr_decl(base, name) {
