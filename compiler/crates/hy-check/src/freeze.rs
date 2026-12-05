@@ -195,11 +195,6 @@ impl<'a> Checker<'a> {
     }
 
     fn emit_use_after_move(&mut self, st: &FnState, u: &Use, mv: &MoveInfo) {
-        // A may-share peer (#27) is an alias in every way that matters here,
-        // even when the single-parent `aliases` chain does not name it (e.g.
-        // a projection or composite-literal capture).
-        let is_alias =
-            st.aliases.contains_key(&u.name) || st.may_share.contains_key(&u.name);
         let orig = resolve_alias(st, &u.name);
         // Name the binding whose ownership actually left. `orig` is the root of
         // the USED binding, which is the wrong name when the use is a may-share
@@ -212,6 +207,8 @@ impl<'a> Checker<'a> {
         } else {
             mv.moved_name.clone()
         };
+        let is_alias = u.name != moved_label
+            && (st.aliases.contains_key(&u.name) || st.may_share.contains_key(&u.name));
         let span_str = format!("{}:{}", mv.span.start.line, mv.span.start.col);
 
         let msg = if u.via_move {
@@ -243,7 +240,7 @@ impl<'a> Checker<'a> {
             notes.push(
                 "the transfer site is reported above so you can see where ownership left — not just the line that noticed".to_string(),
             );
-            if is_alias && u.name != moved_label {
+            if is_alias {
                 notes.push(format!(
                     "`{}` aliases `{}` — the consume freeze covers every live alias too (O13)",
                     u.name, moved_label
@@ -254,7 +251,7 @@ impl<'a> Checker<'a> {
                 "ownership of `{}` left this task at {} ({}:{})",
                 moved_label, mv.desc, self.path, span_str
             ));
-            if is_alias && u.name != moved_label {
+            if is_alias {
                 notes.push(format!(
                     "`{}` aliases `{}` — the freeze covers every live alias, otherwise the alias binding would defeat it entirely (O5.2)",
                     u.name, moved_label

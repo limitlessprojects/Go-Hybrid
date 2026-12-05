@@ -1624,6 +1624,8 @@ mux.handle("/x", http.handler(fn(w http.response_writer) {
 - **O5.1 — `move x`** declares an ownership transfer of the binding `x` at
   a spawn/send/assignment/return. After it, `x` is **moved-from**: any use
   is `HYB-E3003` (use-after-move).
+  The diagnostic distinguishes use of the moved binding itself from use
+  through another alias, even when the moved binding has live aliases.
 - **O5.2 — Freeze-after-send.** When a value is moved or sent, every **live
   alias** in the sending task is frozen: any access through a frozen alias
   — read **or** write — is `HYB-E3003`. Reads are included deliberately: the
