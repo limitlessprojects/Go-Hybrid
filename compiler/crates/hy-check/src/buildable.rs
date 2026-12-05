@@ -9185,8 +9185,23 @@ impl<'a> Collector<'a> {
         // spread argument is legal.
         if matches!(
             name,
-            "len" | "cap" | "close" | "delete" | "min" | "max" | "clear" | "copy"
-                | "real" | "imag" | "complex"
+            "len"
+                | "cap"
+                | "close"
+                | "delete"
+                | "min"
+                | "max"
+                | "clear"
+                | "copy"
+                | "real"
+                | "imag"
+                | "complex"
+                | "make"
+                | "new"
+                | "panic"
+                | "recover"
+                | "print"
+                | "println"
         ) && args.iter().any(|a| a.spread)
         {
             self.emit_e1002(
@@ -9497,6 +9512,17 @@ impl<'a> Collector<'a> {
                         "`append` requires at least 1 argument (slice[, elems...]) (HYB-E2005)"
                             .to_string(),
                         "pass a slice as the first argument to `append(xs, elem)`",
+                    );
+                    return;
+                }
+                if args.iter().any(|a| a.spread)
+                    && !(args.len() == 2 && !args[0].spread && args[1].spread)
+                {
+                    self.emit_e1002(
+                        span,
+                        "invalid use of `...` in call to `append` — Go only allows `append(slice, elems...)` with exactly 2 arguments and `...` on the second argument (HYB-E1002)"
+                            .to_string(),
+                        "use `append(xs, ys...)` with exactly two arguments, or pass individual elements without `...`",
                     );
                     return;
                 }

@@ -191,3 +191,53 @@ fn main() {
         r.diagnostics
     );
 }
+
+#[test]
+fn spread_on_builtin_make_print_println_panic_rejects_e1002() {
+    for (label, call) in [
+        ("make", "_ = make([]int, xs...)"),
+        ("print", "print(xs...)"),
+        ("println", "println(xs...)"),
+        ("panic", "panic(xs...)"),
+    ] {
+        let src = format!(
+            "fn main() {{\n    xs := []int{{1, 2}}\n    {call}\n}}\n"
+        );
+        let r = check(&src);
+        assert_eq!(
+            r.verdict,
+            Verdict::Reject,
+            "{label} with `...` must be rejected"
+        );
+        assert!(
+            error_codes(&r).contains(&"HYB-E1002".to_string()),
+            "{label} expected HYB-E1002, got {:?}",
+            r.diagnostics
+        );
+    }
+}
+
+#[test]
+fn append_spread_with_extra_or_non_final_args_rejects_e1002() {
+    for (label, call) in [
+        ("extra_before_spread", "_ = append(a, 3, b...)"),
+        ("extra_after_spread", "_ = append(a, b..., 3)"),
+        ("spread_on_first_arg", "_ = append(a..., b)"),
+    ] {
+        let src = format!(
+            "fn main() {{\n    a := []int{{1}}\n    b := []int{{2}}\n    {call}\n}}\n"
+        );
+        let r = check(&src);
+        assert_eq!(
+            r.verdict,
+            Verdict::Reject,
+            "append {label} must be rejected"
+        );
+        assert!(
+            error_codes(&r).contains(&"HYB-E1002".to_string()),
+            "append {label} expected HYB-E1002, got {:?}",
+            r.diagnostics
+        );
+    }
+}
+
