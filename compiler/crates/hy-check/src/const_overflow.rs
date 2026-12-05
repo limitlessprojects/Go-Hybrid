@@ -580,7 +580,90 @@ impl<'a> Checker<'a> {
                     _ => None,
                 }
             }
+            Expr::Call { callee, args, .. } if args.len() == 1 && !args[0].spread => {
+                let Expr::Ident { name, span } = unwrap_parens(callee) else {
+                    return None;
+                };
+                if (name != "real" && name != "imag")
+                    || self.is_shadowed_ident_at(name, span.start)
+                    || self.fns.contains_key(name.as_str())
+                    || self.type_aliases.contains_key(name.as_str())
+                {
+                    return None;
+                }
+                let (re, im) = self.const_complex_parts_at(&args[0].value, st, depth + 1)?;
+                Some(if name == "real" { re } else { im })
+            }
             other => const_float_fold_with(other, &self.const_values, depth, st),
+        }
+    }
+
+    fn const_complex_parts_at(
+        &self,
+        e: &Expr,
+        st: Option<&FnState>,
+        depth: u32,
+    ) -> Option<(f64, f64)> {
+        if depth >= 16 {
+            return None;
+        }
+        match unwrap_parens(e) {
+            Expr::Call { callee, args, .. }
+                if args.len() == 2 && !args[0].spread && !args[1].spread =>
+            {
+                let Expr::Ident { name, span } = unwrap_parens(callee) else {
+                    return None;
+                };
+                if name != "complex"
+                    || self.is_shadowed_ident_at(name, span.start)
+                    || self.fns.contains_key("complex")
+                    || self.type_aliases.contains_key("complex")
+                {
+                    return None;
+                }
+                let re = self.const_float_fold_at(&args[0].value, st, depth + 1)?;
+                let im = self.const_float_fold_at(&args[1].value, st, depth + 1)?;
+                Some((re, im))
+            }
+            Expr::Ident { name, span } => {
+                if let Some(sight) = self.resolve_local_binding_at(name, span.start) {
+                    let init = sight.constant_initializer()?;
+                    if (sight.pos.line, sight.pos.col) == (span.start.line, span.start.col) {
+                        return None;
+                    }
+                    return self.const_complex_parts_at(init, st, depth + 1);
+                }
+                if st.is_some_and(|s| s.env_lookup(name).is_some())
+                    || self.is_lexical_binder_at(name, span.start)
+                {
+                    return None;
+                }
+                let v = self.const_values.get(name)?;
+                self.const_complex_parts_at(v, None, depth + 1)
+            }
+            Expr::Unary {
+                op: UnOp::Neg,
+                operand,
+                ..
+            } => {
+                let (re, im) = self.const_complex_parts_at(operand, st, depth + 1)?;
+                Some((-re, -im))
+            }
+            Expr::Binary {
+                op: op @ (BinOp::Add | BinOp::Sub),
+                lhs,
+                rhs,
+                ..
+            } => {
+                let (lr, li) = self.const_complex_parts_at(lhs, st, depth + 1)?;
+                let (rr, ri) = self.const_complex_parts_at(rhs, st, depth + 1)?;
+                Some(match op {
+                    BinOp::Add => (lr + rr, li + ri),
+                    BinOp::Sub => (lr - rr, li - ri),
+                    _ => unreachable!(),
+                })
+            }
+            _ => None,
         }
     }
 
@@ -619,6 +702,20 @@ impl<'a> Checker<'a> {
             Expr::Binary { lhs, rhs, .. } => {
                 self.is_float_const_expr_at(lhs, st, depth + 1)
                     || self.is_float_const_expr_at(rhs, st, depth + 1)
+            }
+            Expr::Call { callee, args, .. } if args.len() == 1 && !args[0].spread => {
+                let Expr::Ident { name, span } = unwrap_parens(callee) else {
+                    return false;
+                };
+                if (name != "real" && name != "imag")
+                    || self.is_shadowed_ident_at(name, span.start)
+                    || self.fns.contains_key(name.as_str())
+                    || self.type_aliases.contains_key(name.as_str())
+                {
+                    return false;
+                }
+                self.const_complex_parts_at(&args[0].value, st, depth + 1)
+                    .is_some()
             }
             _ => false,
         }
