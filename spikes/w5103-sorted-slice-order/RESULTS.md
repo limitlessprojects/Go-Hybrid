@@ -142,9 +142,9 @@ Observed environment: Go 1.27.4 and Rust 1.100.0 linux/amd64. The repository
 pins Go 1.26.9 and Rust 1.99.0; those exact binaries were not installed here.
 
 - complete Go suite: pass;
-- race detector: pass in 1.566 s;
+- race detector: pass in 1.621 s;
 - `go vet`: pass;
-- Go package statement coverage: **76.0%** (the thin producer command adds no
+- Go package statement coverage: **74.6%** (the thin producer command adds no
   tested statements);
 - `cargo fmt --check` and `cargo clippy -D warnings`: pass;
 - executable `check.sh`: matching and audited cross-order paths pass;

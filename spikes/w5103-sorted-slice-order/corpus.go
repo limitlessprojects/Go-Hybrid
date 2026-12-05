@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"math"
 	"os"
 )
 
@@ -15,6 +16,14 @@ const corpusVersion = 1
 func WriteCorpus(path string, order Order, runs [][]uint64) error {
 	if err := validateOrder(order); err != nil {
 		return err
+	}
+	if len(runs) > math.MaxUint32 {
+		return fmt.Errorf("corpus has %d runs, exceeds uint32", len(runs))
+	}
+	for _, run := range runs {
+		if len(run) > math.MaxUint16 {
+			return fmt.Errorf("run length %d exceeds uint16", len(run))
+		}
 	}
 	file, err := os.Create(path)
 	if err != nil {
@@ -88,6 +97,13 @@ func ReadCorpus(reader io.Reader) (Order, [][]uint64, error) {
 			run[i] = binary.LittleEndian.Uint64(word[:])
 		}
 		runs = append(runs, run)
+	}
+	trailing, err := io.Copy(io.Discard, reader)
+	if err != nil {
+		return 0, nil, err
+	}
+	if trailing != 0 {
+		return 0, nil, fmt.Errorf("corpus has %d trailing bytes", trailing)
 	}
 	return order, runs, nil
 }
