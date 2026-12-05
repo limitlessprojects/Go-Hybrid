@@ -7,7 +7,10 @@ use hy_syntax::parse_file;
 
 fn verdict(src: &str) -> (Verdict, Vec<String>) {
     let r = check_file(&parse_file("t.hy", src).expect("parses"));
-    (r.verdict, r.diagnostics.iter().map(|d| d.message.clone()).collect())
+    (
+        r.verdict,
+        r.diagnostics.iter().map(|d| d.message.clone()).collect(),
+    )
 }
 
 #[test]
