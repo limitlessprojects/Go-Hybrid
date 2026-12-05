@@ -1,5 +1,10 @@
 # Hybrid Language: Development Plan
 
+## Contributor validation — native Linux release bridge (2026-11-30)
+
+- On base `612440c`, the native Linux amd64 package passed its hello smoke with a deliberately invalid `libhyrt.a`. Run the existing Rust JSON bridge smoke on that platform using the extracted CLI and library with Cargo off PATH.
+- With the same invalid library and a real prebuilt CLI, the updated script still passes hello and exits 1 at the bridge check. A clean release built on Linux amd64 with Go 1.26.9 and Rust 1.99.0 runs both examples, prints the expected JSON and passes SHA-256 verification. Two new regressions fail before the change and all eight packaging and version tests pass after it. `make test-quick` passes with 3,293 Rust tests, 139/139 corpus verdicts, and differential agreement for all 47 accepted and 92 rejected cases.
+
 ## Contributor validation — triage board target (2026-11-06)
 
 - Base `973453c5`: an offline `cmd_board` reproduction overwrote an unrelated issue that quoted the board marker and ranked first in search. Posting now validates the configured `board_issue` (940 for this repository), or requires one trusted exact-title/marker candidate from a complete search. Missing, closed, invalid and ambiguous targets fail before a write. Twelve offline tests pass; baseline produced 15 failed subtest assertions and three passing controls. No live GitHub writes or compiler tests were run; hosted CI, review and any bounty award remain pending.

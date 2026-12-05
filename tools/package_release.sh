@@ -191,11 +191,12 @@ else
     exit 1
 fi
 
-# --- 5b. bridge smoke (cross linux/arm64 and native macOS assets) ---
-# Same tarball, same rustless PATH: a rust/serde_json-importing program
-# must build and RUN correctly. macOS must exercise Mach-O archive discovery
-# and the Darwin stack pool; a bridge-free hello cannot detect either failure.
-if { [ "$PKG_OS/$ARCH" = "linux/arm64" ] && [ -n "$RUST_TARGET" ]; } || [ "$PKG_OS" = "darwin" ]; then
+# --- 5b. bridge smoke (native linux/amd64, cross linux/arm64, and macOS) ---
+# Build and run a rust/serde_json example from the extracted archive with
+# Cargo off PATH. The bridge-free hello cannot validate the packaged staticlib.
+if { [ "$PKG_OS/$ARCH" = "linux/amd64" ] && [ -z "$RUST_TARGET" ]; } ||
+   { [ "$PKG_OS/$ARCH" = "linux/arm64" ] && [ -n "$RUST_TARGET" ]; } ||
+   [ "$PKG_OS" = "darwin" ]; then
     echo "==> bridge smoke from the tarball (serde_json crossing on $PKG_OS/$ARCH)"
     if ( cd "$SMOKE" && env PATH="$RUSTLESS_PATH" $CROSS_GO_ENV $QEMU_RUNNER \
             "$SMOKE/hybrid-${VER}/$HYB_OUT_NAME" build \

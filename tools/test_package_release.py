@@ -40,7 +40,7 @@ VERSION = "v9.9.9-test"
 PKG_OS = "linux"
 PKG_ARCH = "amd64"
 
-# The hyb the fake cargo emits. `build <src> -o <out>` writes a hello program
+# The hyb the fake cargo emits. `build <src> -o <out>` writes a smoke program
 # and logs the env vars the real CLI consults (runtime_dir, cargo_bin,
 # staticlib_candidates) plus PATH, so the test can see what the smoke leaked.
 FAKE_HYB = r"""#!/bin/sh
@@ -49,12 +49,24 @@ log="${HYB_TEST_LOG:?}"
 printf '{"runtime": "%s", "cargo_bin": "%s", "target_dir": "%s", "exe": "%s", "path": "%s"}\n' \
     "${HYB_RUNTIME_DIR-<unset>}" "${HYB_CARGO_BIN-<unset>}" \
     "${CARGO_TARGET_DIR-<unset>}" "$0" "$PATH" >> "$log"
+source="$2"
 out=""
 while [ $# -gt 0 ]; do
     if [ "$1" = "-o" ]; then out="$2"; shift; fi
     shift
 done
-printf '#!/bin/sh\necho "hello, Hybrid!"\n' > "$out"
+case "$source" in
+    */05-json-transform/program.hy)
+        if ! grep -q '^FRESH-LIB' "$(dirname "$0")/runtime/rust/hyrt/target/release/libhyrt.a"; then
+            echo "invalid packaged libhyrt.a" >&2
+            exit 1
+        fi
+        printf '%s\n' '#!/bin/sh' 'echo "{\"active\":[\"ada\"]}"' > "$out"
+        ;;
+    *)
+        printf '#!/bin/sh\necho "hello, Hybrid!"\n' > "$out"
+        ;;
+esac
 chmod +x "$out"
 """
 
@@ -78,7 +90,7 @@ if [ "$pkg" = "hyb" ]; then
     sed "s/BUILD_MARK/$mark/" "$HYB_TEST_FAKE_HYB" > "$dir/hyb"
     chmod +x "$dir/hyb"
 else
-    printf 'FRESH-LIB%s\n' "${triple:+ $triple}" > "$dir/libhyrt.a"
+    printf '%s%s\n' "${HYB_TEST_STATICLIB:-FRESH-LIB}" "${triple:+ $triple}" > "$dir/libhyrt.a"
 fi
 """
 
@@ -103,8 +115,10 @@ class PackageReleaseIsolationTests(unittest.TestCase):
         (hyrt / "Cargo.toml").write_text("[package]\nname = \"hyrt\"\n")
         (hyrt / "src" / "lib.rs").write_text("// hyrt\n")
         (self.repo / "compiler").mkdir()
-        (self.repo / "examples" / "01-hello").mkdir(parents=True)
-        (self.repo / "examples" / "01-hello" / "program.hy").write_text("fn main() {}\n")
+        for example in ("01-hello", "05-json-transform"):
+            directory = self.repo / "examples" / example
+            directory.mkdir(parents=True)
+            (directory / "program.hy").write_text("fn main() {}\n")
 
         # Old artifacts sit at the crate-local paths the script copies from.
         (hyrt / "target" / "release").mkdir(parents=True)
@@ -149,13 +163,13 @@ class PackageReleaseIsolationTests(unittest.TestCase):
             "HYB_PKG_ARCH": PKG_ARCH,
         }
 
-    def package(self, **extra):
+    def package(self, *, expected_exit=0, **extra):
         result = subprocess.run(
             ["sh", str(self.repo / "tools" / "package_release.sh"), VERSION],
             env={**self.env, **extra}, cwd=self.root,
             capture_output=True, text=True, timeout=60, check=False,
         )
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.returncode, expected_exit, result.stdout + result.stderr)
         return result
 
     def tarball(self):
@@ -200,6 +214,17 @@ class PackageReleaseIsolationTests(unittest.TestCase):
                     newest_source = max(newest_source, member.mtime)
         self.assertIsNotNone(lib_mtime)
         self.assertGreaterEqual(lib_mtime, newest_source)
+
+    def test_native_linux_smokes_the_packaged_bridge(self):
+        result = self.package()
+        self.assertIn("bridge smoke PASS (linux/amd64", result.stdout)
+        self.assertEqual(len(self.smoke_env()), 2)
+
+    def test_native_linux_rejects_an_invalid_bridge_after_hello_passes(self):
+        result = self.package(expected_exit=1, HYB_TEST_STATICLIB="INVALID-LIB")
+        self.assertIn("smoke PASS (linux/amd64): hello, Hybrid!", result.stdout)
+        self.assertIn("invalid packaged libhyrt.a", result.stderr)
+        self.assertIn("BRIDGE SMOKE FAILED (linux/amd64", result.stderr)
 
     def test_shared_cargo_target_dir_does_not_ship_stale_artifacts(self):
         # env.sh exports CARGO_TARGET_DIR. Cargo then writes there, while the
