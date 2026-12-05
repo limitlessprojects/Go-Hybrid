@@ -830,6 +830,14 @@ impl<'a> Checker<'a> {
             Expr::Interp { parts, .. } => {
                 for p in parts {
                     if let InterpPart::Expr(e) = p {
+                        // Every interpolated expression lowers to an
+                        // `interface{}` argument of the emitted
+                        // `fmt.Sprintf` — Go assigns an untyped constant
+                        // its default type there, so the same overflow
+                        // audit that guards `any(...)` conversions and
+                        // `println` args applies (issue #5117).
+                        self.check_default_int_overflow("interpolation argument", e, None);
+                        self.check_default_float_overflow("interpolation argument", e, None);
                         self.check_expr_type_conversions(e);
                     }
                 }

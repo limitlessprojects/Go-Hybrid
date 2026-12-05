@@ -1361,14 +1361,22 @@ fn main() {
 
 const CONTROLS_DEFAULT_INT_AND_CONST: &str = "\
 const file_big = 9223372036854775808
+const huge_const = 999999999999999999999999999999999999999999999
 
 fn main() {
     x := 9223372036854775807
     y := -9223372036854775808
     var u u64 = 18446744073709551615
     const local_big = 9223372036854775808
-    const huge_const = 999999999999999999999999999999999999999999999
-    fmt.println(\"{x} {y} {u} {local_big} {huge_const} {file_big}\")
+    // Arbitrary-precision `const` declarations are legal Go, but an
+    // untyped constant used as an `interface{}` argument (every
+    // interpolation lowers to `fmt.Sprintf`) takes Go's DEFAULT type —
+    // `int`/`float64` — and overflows there (issue #5117). Route the big
+    // constants through typed slots so the controls stay buildable.
+    var ubig u64 = local_big
+    var vbig u64 = file_big
+    var fbig f64 = huge_const
+    fmt.println(\"{x} {y} {u} {ubig} {vbig} {fbig}\")
 }
 ";
 
@@ -1846,4 +1854,82 @@ fn assign_literal_overflow_still_rejected() {
         error_codes(&r)
     );
     assert_eq!(r.verdict, Verdict::Reject);
+}
+
+// --- issue #5117: interpolation arguments take Go's default type ---------
+//
+// Every `{expr}` in a string literal lowers to an `interface{}` argument
+// of the emitted `fmt.Sprintf`. Go assigns an untyped constant its default
+// type (`int` / `float64`) there, so an out-of-range constant is a compile
+// error — the same audit that guards `any(...)` conversions and direct
+// `println` args must visit `InterpPart::Expr` nodes.
+
+const INTERP_INT_OVERFLOW: &str = "\
+fn main() {
+    fmt.println(\"{1 << 63}\")
+}
+";
+
+const INTERP_INT_EXPR_OVERFLOW: &str = "\
+fn main() {
+    fmt.println(\"{9223372036854775807 + 1}\")
+}
+";
+
+const INTERP_FLOAT_OVERFLOW: &str = "\
+fn main() {
+    s := \"{1e309}\"
+    fmt.println(\"{s}\")
+}
+";
+
+const INTERP_INT_MIN_OVERFLOW: &str = "\
+fn main() {
+    fmt.println(\"{-9223372036854775808 - 1}\")
+}
+";
+
+const INTERP_IN_RANGE_CONTROLS: &str = "\
+fn main() {
+    x := 42
+    s := \"{x} {1 << 62} {3.5} {9223372036854775807}\"
+    fmt.println(\"{s}\")
+}
+";
+
+#[test]
+fn interp_int_overflow_is_rejected() {
+    for src in [INTERP_INT_OVERFLOW, INTERP_INT_EXPR_OVERFLOW, INTERP_INT_MIN_OVERFLOW] {
+        let r = check(src);
+        let cs = error_codes(&r);
+        assert!(
+            cs.iter().any(|c| c == "HYB-E6002"),
+            "expected HYB-E6002 for interpolation constant overflow, got {:?}",
+            cs
+        );
+        assert_eq!(r.verdict, Verdict::Reject);
+    }
+}
+
+#[test]
+fn interp_float_overflow_is_rejected() {
+    let r = check(INTERP_FLOAT_OVERFLOW);
+    let cs = error_codes(&r);
+    assert!(
+        cs.iter().any(|c| c == "HYB-E6002"),
+        "expected HYB-E6002 for float interpolation overflow, got {:?}",
+        cs
+    );
+    assert_eq!(r.verdict, Verdict::Reject);
+}
+
+#[test]
+fn interp_in_range_constants_accept() {
+    let r = check(INTERP_IN_RANGE_CONTROLS);
+    assert!(
+        error_codes(&r).is_empty(),
+        "in-range interpolation constants must accept, got {:?}",
+        error_codes(&r)
+    );
+    assert_eq!(r.verdict, Verdict::Accept);
 }
