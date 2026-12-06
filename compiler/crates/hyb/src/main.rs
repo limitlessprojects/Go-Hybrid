@@ -691,11 +691,14 @@ fn generate_one(
         Err(e) => return Err(format!("reading {}: {}", out_disp, e)),
     }
 
-    if check_only {
-        match std::fs::read_to_string(&out_path) {
-            Ok(existing) if existing == out_text => Ok(GenOutcome::Fresh(out_disp)),
-            _ => Ok(GenOutcome::Drift(out_disp)),
+    match std::fs::read_to_string(&out_path) {
+        Ok(existing) if existing == out_text => {
+            return Ok(GenOutcome::Fresh(out_disp));
         }
+        _ => {}
+    }
+    if check_only {
+        Ok(GenOutcome::Drift(out_disp))
     } else {
         std::fs::write(&out_path, &out_text)
             .map_err(|e| format!("writing {}: {}", out_disp, e))?;
@@ -1716,6 +1719,7 @@ fn build_with_bridge(
     gb.args(["-o", &out_path, "."])
         .current_dir(&ws)
         .env("GOFLAGS", "-p=2")
+        .env("GOWORK", "off")
         // Already 1 here for the cgo broker; -race needs it for the
         // same reason, so the value is unchanged either way.
         .env("CGO_ENABLED", "1");
