@@ -46,8 +46,85 @@ fn main() {
     }
 }
 "#;
+    assert_eq!(go_run(src, "kinds"), "a\na\na\n1\n9\n");
+}
+
+/// A dotted type ARGUMENT never makes a user generic type foreign
+/// (`box[time.duration]`'s own fields stay lowercase); closure-literal
+/// fn params, typed `var g fn() T`, `g := f` and `t := top` carry the
+/// call-result kind; `f().milliseconds` resolves through a closure local.
+#[test]
+fn fn_value_kinds_follow_params_aliases_and_user_generics() {
+    let src = r#"package main
+
+struct box[t any] {
+    val t
+    n int
+}
+
+fn (b box[t]) size() int {
+    return b.n
+}
+
+fn show(get fn() box[time.duration]) {
+    b := get()
+    fmt.println(b.n)
+}
+
+fn mk() box[time.duration] {
+    return box[time.duration]{val: 1500 * time.millisecond, n: 4}
+}
+
+fn top() map[string]int {
+    return map[string]int{"d": 1}
+}
+
+fn main() {
+    f := fn() box[time.duration] {
+        return box[time.duration]{val: 1500 * time.millisecond, n: 3}
+    }
+    b := f()
+    fmt.println(b.n, b.size())
+    show(f)
+    u := mk()
+    fmt.println(u.val, u.n)
+    m := fn() map[string]int {
+        return map[string]int{"a": 1}
+    }
+    g := fn(get fn() map[string]int) {
+        for k in get() {
+            fmt.println(k)
+        }
+    }
+    g(m)
+    var v fn() map[string]int
+    v = fn() map[string]int {
+        return map[string]int{"b": 1}
+    }
+    for k in v() {
+        fmt.println(k)
+    }
+    a := m
+    for k in a() {
+        fmt.println(k)
+    }
+    t := top
+    for k in t() {
+        fmt.println(k)
+    }
+    d := fn() time.duration {
+        return 1500 * time.millisecond
+    }
+    fmt.println(d().milliseconds)
+}
+"#;
+    assert_eq!(go_run(src, "follow"), "3 3\n3\n1.5s 4\na\nb\na\nd\n1500\n");
+}
+
+fn go_run(src: &str, tag: &str) -> String {
     let go_src = emit_go(&parse_file("t.hy", src).expect("parse")).expect("emit");
-    let go_file = std::env::temp_dir().join(format!("hy_fn_value_kinds_{}.go", std::process::id()));
+    let go_file =
+        std::env::temp_dir().join(format!("hy_fn_value_kinds_{tag}_{}.go", std::process::id()));
     std::fs::write(&go_file, &go_src).expect("write go");
     let out = Command::new("go")
         .args(["run", go_file.to_str().unwrap()])
@@ -60,5 +137,5 @@ fn main() {
         String::from_utf8_lossy(&out.stderr),
         go_src
     );
-    assert_eq!(String::from_utf8_lossy(&out.stdout), "a\na\na\n1\n9\n");
+    String::from_utf8_lossy(&out.stdout).into_owned()
 }

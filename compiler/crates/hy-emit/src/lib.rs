@@ -1774,11 +1774,6 @@ impl Emitter {
                 self.pointer_vars.insert(p.name.clone());
             }
             self.register_var_ty(&p.name, &p.ty);
-            if let TypeExpr::Fn { results, .. } = self.resolve_type_alias(&p.ty) {
-                if let Some(kind) = results.first().and_then(|r| self.binding_kind_of_ty(r)) {
-                    self.fn_value_kinds.insert(p.name.clone(), kind);
-                }
-            }
         }
     }
 
@@ -1804,6 +1799,14 @@ impl Emitter {
     /// whose type is a user struct (`pool_stats`, value or pointer) lands
     /// in var_struct — `stats.mu.lock()` types through struct_fields.
     fn register_var_ty(&mut self, name: &str, ty: &TypeExpr) {
+        // A fn-typed var/param records its first result's kind, so a call
+        // through it classifies like a user fn call (`fn_value_kinds`).
+        if let TypeExpr::Fn { results, .. } = self.resolve_type_alias(ty) {
+            if let Some(kind) = results.first().and_then(|r| self.binding_kind_of_ty(r)) {
+                self.fn_value_kinds.insert(name.to_string(), kind);
+            }
+            return;
+        }
         let (base, ptr) = match self.resolve_type_alias(ty) {
             TypeExpr::Pointer { to, .. } => (base_ty_name(self.resolve_type_alias(to)), true),
             t => (base_ty_name(t), false),
@@ -1840,7 +1843,8 @@ impl Emitter {
         if name.starts_with("set[") || name == "set" {
             return Some(BindingKind::Set);
         }
-        if name.is_empty() || !name.contains('.') {
+        // Foreign by the HEAD only: `box[time.duration]` is a user type.
+        if name.is_empty() || !name.split('[').next().unwrap_or(name).contains('.') {
             return None;
         }
         if shapes::SHAPES.iter().any(|(k, _)| *k == name) {

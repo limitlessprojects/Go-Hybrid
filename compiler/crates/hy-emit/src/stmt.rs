@@ -1295,6 +1295,30 @@ impl Emitter {
         } else {
             Vec::new()
         };
+        // Fn VALUES keep their call-result kind: a closure literal's
+        // declared result, or an alias of a fn value / top-level fn
+        // (`g := f`, `t := top`). Read before the names shadow.
+        let fn_kinds: Vec<Option<BindingKind>> = if names.len() == values.len() {
+            values
+                .iter()
+                .map(|v| match Self::peel_parens(v) {
+                    Expr::FnLit { results, .. } => {
+                        results.first().and_then(|r| self.binding_kind_of_ty(&r.ty))
+                    }
+                    Expr::Ident { name, .. } => {
+                        self.fn_value_kinds.get(name).copied().or_else(|| {
+                            self.fn_shapes
+                                .get(name)
+                                .filter(|_| !self.local_vars.contains(name))
+                                .and_then(|s| s.2)
+                        })
+                    }
+                    _ => None,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         self.shadow_local_names(names);
         if let Some(kind) = single_hint {
             if kind != BindingKind::Plain {
@@ -1311,14 +1335,9 @@ impl Emitter {
                 self.pointer_vars.insert(name.clone());
             }
         }
-        if names.len() == values.len() {
-            for (name, v) in names.iter().zip(values) {
-                if let Expr::FnLit { results, .. } = Self::peel_parens(v) {
-                    let kind = results.first().and_then(|r| self.binding_kind_of_ty(&r.ty));
-                    if let Some(kind) = kind {
-                        self.fn_value_kinds.insert(name.clone(), kind);
-                    }
-                }
+        for (name, kind) in names.iter().zip(fn_kinds) {
+            if let Some(kind) = kind {
+                self.fn_value_kinds.insert(name.clone(), kind);
             }
         }
     }
