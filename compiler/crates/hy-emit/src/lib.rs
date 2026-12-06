@@ -561,9 +561,9 @@ pub(crate) enum MemberSpecial {
 // The emitter
 // ---------------------------------------------------------------------------
 
-/// One fn's result shape row: (n_results, ends_in_error, first result's
-/// binding kind, per-param pointer-base types). See Emitter::fn_shapes.
-type FnShape = (usize, bool, Option<BindingKind>, Vec<Option<String>>);
+/// One fn's result shape row: (n_results, ends_in_error, first two results'
+/// binding kinds, per-param pointer-base types). See Emitter::fn_shapes.
+type FnShape = (usize, bool, [Option<BindingKind>; 2], Vec<Option<String>>);
 
 pub struct Emitter {
     /// Function/decl body under assembly (header assembled last — bug #1).
@@ -932,10 +932,11 @@ impl Emitter {
                         ..
                     }) if name == "error"
                 );
-                let kind = f
-                    .results
-                    .first()
-                    .and_then(|r| self.binding_kind_of_ty(&r.ty));
+                let kind = [0, 1].map(|i| {
+                    f.results
+                        .get(i)
+                        .and_then(|r| self.binding_kind_of_ty(&r.ty))
+                });
                 let ptr_params = f
                     .params
                     .iter()
@@ -1825,7 +1826,7 @@ impl Emitter {
         if name.starts_with("set[") || name == "set" {
             return Some(BindingKind::Set);
         }
-        if name.is_empty() || !name.contains('.') {
+        if name.is_empty() || !name.split('[').next().unwrap_or(name).contains('.') {
             return None;
         }
         if shapes::SHAPES.iter().any(|(k, _)| *k == name) {
