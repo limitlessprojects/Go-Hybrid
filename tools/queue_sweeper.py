@@ -152,10 +152,19 @@ def main():
     prs, page = [], 1
     while page <= 10:
         st, d = api(f"/repos/{REPO}/pulls?state=open&per_page=100&page={page}")
-        if st != 200 or not d: break
-        prs += d
-        if len(d) < 100: break
+        if st != 200 or not isinstance(d, list) or any(not isinstance(pr, dict) for pr in d):
+            print(f"ERROR: incomplete PR inventory at page {page} (HTTP {st}); "
+                  "refusing to close PRs")
+            return
+        prs.extend(d)
+        if len(d) < 100:
+            break
         page += 1
+    else:
+        # A full final page does not prove there is no 11th page.
+        print("ERROR: incomplete PR inventory (10-page cap reached); "
+              "refusing to close PRs")
+        return
     print(f"open PRs: {len(prs)}")
 
     due = []
