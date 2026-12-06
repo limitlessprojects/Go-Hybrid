@@ -433,6 +433,36 @@ fn go_initialism(seg: &str) -> Option<&'static str> {
     })
 }
 
+/// A source comment formatted as Go documentation. Keep indentation inside
+/// spaced comments so that Go can still recognize preformatted examples.
+fn go_doc_line(line: &str) -> Option<String> {
+    let body = line
+        .trim_start()
+        .strip_prefix("//")?
+        .replace(['\0', '\u{feff}'], "");
+    // go/ast excludes compact tool:directive lines and the line, extern and
+    // export directives from documentation. Also omit legacy build tags.
+    let directive_char = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit();
+    let tool_directive = body.split_once(':').is_some_and(|(tool, rest)| {
+        !tool.is_empty()
+            && tool.bytes().all(directive_char)
+            && rest.bytes().next().is_some_and(directive_char)
+    });
+    if tool_directive
+        || ["line ", "extern ", "export "]
+            .iter()
+            .any(|prefix| body.starts_with(prefix))
+        || body.split_whitespace().next() == Some("+build")
+    {
+        return None;
+    }
+    if body.is_empty() || body.starts_with([' ', '\t']) {
+        Some(format!("//{body}"))
+    } else {
+        Some(format!("// {body}"))
+    }
+}
+
 /// snake_case → Go exported name (`read_all` → `ReadAll`, `args` → `Args`,
 /// `eof` → `EOF`, `status_ok` → `StatusOK`).
 pub(crate) fn to_go_name(name: &str) -> String {
@@ -1471,12 +1501,14 @@ impl Emitter {
         // `lru_cache_new` — Go has no dotted identifiers. Call sites mangle
         // identically (see emit_call). Package mode exports `pub fn` via
         // M4's export mapping (example 09: validate_email → ValidateEmail).
-        let go_name =
-            if self.export_pub && f.is_pub && f.receiver.is_none() && !f.name.contains('.') {
-                to_go_name(&f.name)
-            } else {
-                f.name.replace('.', "_")
-            };
+        let go_name = if self.export_pub && f.is_pub && f.receiver.is_none() && !f.name.contains('.') {
+            for comment in f.docs.lines().filter_map(go_doc_line) {
+                self.push(&comment);
+            }
+            to_go_name(&f.name)
+        } else {
+            f.name.replace('.', "_")
+        };
         let is_main = f.name == "main" && f.receiver.is_none();
         // E4/E6: main's `?` sites trigger the exit contract. If main declares
         // results OR contains top-level `?` sites, the body moves into a
