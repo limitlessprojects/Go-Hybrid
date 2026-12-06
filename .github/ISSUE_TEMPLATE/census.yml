@@ -1,0 +1,49 @@
+name: Expressiveness Census Submission
+description: Submit results for a ported Go program (Tier-0 expressiveness census).
+title: "[census] "
+labels: ["census", "💎 Bounty"]
+body:
+  - type: input
+    id: program-name
+    attributes:
+      label: Program Name
+    validations:
+      required: true
+  - type: textarea
+    id: diff
+    attributes:
+      label: Diff / Link to Repo
+      description: Link to the ported implementation or provide a summary of changes.
+    validations:
+      required: true
+  - type: input
+    id: lines-rewritten
+    attributes:
+      label: Lines rewritten
+    validations:
+      required: true
+  - type: input
+    id: constructs-deleted
+    attributes:
+      label: Constructs deleted / simplified
+    validations:
+      required: true
+  - type: input
+    id: managed-blocks
+    attributes:
+      label: Count of 'managed' blocks invoked
+    validations:
+      required: true
+  - type: input
+    id: escapes
+    attributes:
+      label: Count of Go-API escapes
+    validations:
+      required: true
+  - type: dropdown
+    id: passes-tests
+    attributes:
+      label: Does it pass original test suite?
+      options: ["Yes", "No"]
+    validations:
+      required: true
