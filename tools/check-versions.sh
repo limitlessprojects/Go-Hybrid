@@ -36,11 +36,12 @@ pass() { echo "ok:   $*"; }
 re_escape() { printf '%s' "$1" | sed 's/[][\.^$*+?(){}|/]/\\&/g'; }
 # has_version FILE PREFIX VERSION: FILE contains PREFIX+VERSION (literal),
 # not glued to a longer word before it and not followed by more version
-# characters (a sentence-ending `.` is fine).
+# characters, including attached prerelease and build suffixes. A sentence-
+# ending `.` or punctuation separated from a suffix identifier is fine.
 has_version() {
     local file="$1" prefix="$2" version="$3"
     local pat
-    pat="(^|[^0-9A-Za-z_.])$(re_escape "$prefix$version")([^0-9A-Za-z_.]|\\.([^0-9]|$)|$)"
+    pat="(^|[^0-9A-Za-z_.])$(re_escape "$prefix$version")([^0-9A-Za-z_.+-]|\\.([^0-9]|$)|[-+]([^0-9A-Za-z+-]|$)|$)"
     grep -qE "$pat" "$file"
 }
 
