@@ -52,11 +52,17 @@ impl<'a> Checker<'a> {
                             TypeShape::Struct(Some(ref n)) if n.starts_with("set[") || n == "set"
                         );
                     if vars.len() > 1 && (is_chan || is_set || shape.is_handle()) {
-                        let kind_str = if is_chan { "channel" } else { "set" };
-                        let why_note = if is_chan {
-                            "why: Go permits only a single iteration variable when ranging over a channel (`range over … permits only one iteration variable`), so an accepted Hybrid program would emit unbuildable Go (LX13)".to_string()
+                        let (kind_str, why_note) = if is_chan {
+                            ("channel", "why: Go permits only a single iteration variable when ranging over a channel (`range over … permits only one iteration variable`), so an accepted Hybrid program would emit unbuildable Go (LX13)")
+                        } else if is_set {
+                            ("set", "why: ranging over a set yields elements as single values; sets permit only one iteration variable (T9)")
                         } else {
-                            "why: ranging over a set yields elements as single values; sets permit only one iteration variable (T9)".to_string()
+                            let kind = if matches!(shape, TypeShape::BorrowHandle(_)) {
+                                "borrow view"
+                            } else {
+                                "handle"
+                            };
+                            (kind, "why: Hybrid range over handles and borrow views yields elements, not index/element pairs (LX13)")
                         };
                         let msg = format!(
                             "`for {}, {} in {}` binds {} variables, but ranging over a {} yields only 1 value (HYB-E2009)",
@@ -66,13 +72,14 @@ impl<'a> Checker<'a> {
                             vars.len(),
                             kind_str
                         );
-                        let notes = vec![
-                            why_note,
-                            format!("fix: bind a single variable (`for {} in {} {{ … }}`)", vars[0], expr.render()),
-                        ];
+                        let fix_note = if shape.is_handle() {
+                            "fix: bind only the element with a single iteration variable".to_string()
+                        } else {
+                            format!("fix: bind a single variable (`for {} in {} {{ … }}`)", vars[0], expr.render())
+                        };
                         self.diags.push(
                             Diagnostic::error("HYB-E2009", self.path.clone(), span, msg)
-                                .with_notes(notes),
+                                .with_notes(vec![why_note.to_string(), fix_note]),
                         );
                     } else if vars.len() > 2 {
                         let msg = format!(
