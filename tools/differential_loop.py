@@ -42,8 +42,18 @@ DEFAULT_BIN = os.path.join(
 
 # Detect declarations before validating their value: a typo must not turn
 # a registered test into an unregistered helper. Keep parsing on one line.
+VERDICT_HEADER_RE = re.compile(
+    r"^[ \t]*//[ \t]*EXPECTED-VERDICT\b[^\r\n]*$", re.M
+)
 VERDICT_RE = re.compile(
-    r"^//[ \t]*EXPECTED-VERDICT:[ \t]*([^\r\n]*)", re.M
+    r"^//[ \t]*EXPECTED-VERDICT:[ \t]*(ACCEPT-MANAGED|ACCEPT|REJECT)"
+    r"(?![-\w])(?:[ \t]+([^\s()]+))?(?:[ \t]+\([^)]*\))?[ \t]*$"
+)
+DIAGNOSTIC_HEADER_RE = re.compile(
+    r"^[ \t]*//[ \t]*EXPECTED-DIAGNOSTIC\b[^\r\n]*$", re.M
+)
+DIAGNOSTIC_RE = re.compile(
+    r"//[ \t]*EXPECTED-DIAGNOSTIC:[ \t]*(HYB-E[0-9]{4})[ \t]*"
 )
 HAZARD_RE = re.compile(
     r"^//\s*RUNTIME-HAZARD:\s*(.+)$", re.M
@@ -59,20 +69,38 @@ def read_expected(path):
     (e.g. corpus 02's deliberate concurrent map writes)."""
     with open(path, encoding="utf-8") as f:
         src = f.read()
-    markers = VERDICT_RE.findall(src)
-    if not markers:
+    headers = VERDICT_HEADER_RE.findall(src)
+    if not headers:
         return None
-    if len(markers) != 1:
+    if len(headers) != 1:
         raise SystemExit(f"corpus error: {path} has multiple EXPECTED-VERDICT markers")
-    fields = markers[0].split()
-    if not fields or fields[0] not in ("ACCEPT-MANAGED", "ACCEPT", "REJECT"):
-        raise SystemExit(f"corpus error: {path} has invalid EXPECTED-VERDICT: {markers[0]!r}")
-    verdict = fields[0]
-    rule = fields[1] if verdict == "REJECT" and len(fields) > 1 else None
+    header = headers[0].strip()
+    m = VERDICT_RE.fullmatch(header)
+    if m is None:
+        raise SystemExit(f"corpus error: {path} has invalid EXPECTED-VERDICT: {header!r}")
+    verdict, rule = m.group(1), m.group(2)
     if verdict == "REJECT" and not rule:
         raise SystemExit(f"corpus error: {path} has REJECT without a rule id")
+    if verdict != "REJECT" and rule:
+        raise SystemExit(f"corpus error: {path} has unexpected rule after {verdict}")
     hazards = [h.strip().lower() for h in HAZARD_RE.findall(src)]
     return verdict, (rule or None), hazards
+
+
+def read_expected_diagnostic(path, expected):
+    """Read an optional exact first-error diagnostic code on REJECT fixtures."""
+    with open(path, encoding="utf-8") as f:
+        headers = DIAGNOSTIC_HEADER_RE.findall(f.read())
+    if not headers:
+        return None
+    if len(headers) != 1:
+        raise SystemExit(f"corpus error: {path} has multiple EXPECTED-DIAGNOSTIC markers")
+    match = DIAGNOSTIC_RE.fullmatch(headers[0].strip())
+    if match is None:
+        raise SystemExit(f"corpus error: {path} has malformed EXPECTED-DIAGNOSTIC marker")
+    if expected is None or expected[0] != "REJECT":
+        raise SystemExit(f"corpus error: {path} declares EXPECTED-DIAGNOSTIC without REJECT")
+    return match.group(1)
 
 
 def read_expected_output(path, expected):
@@ -95,7 +123,7 @@ def read_expected_output(path, expected):
     return match.group(1).strip()
 
 
-def checker_rejects(bin_path, hy_path, expected_rule):
+def checker_rejects(bin_path, hy_path, expected_rule, expected_diagnostic=None):
     """Require the first error to match the pre-registered rejection rule.
 
     False also covers harness faults — an unexecutable checker, a decode
@@ -162,11 +190,15 @@ def checker_rejects(bin_path, hy_path, expected_rule):
         )
     errors = [d for d in diags if d.get("severity") == "error"]
     first_rule = errors[0].get("tier0_rule") if errors else None
+    first_code = errors[0].get("code") if errors else None
+    diag_ok = expected_diagnostic is None or first_code == expected_diagnostic
     return (
         summary.get("verdict") == "reject"
-        and first_rule is not None and first_rule == expected_rule,
+        and first_rule is not None and first_rule == expected_rule
+        and diag_ok,
         f"verdict={summary.get('verdict')} errors={len(errors)} "
-        f"first_rule={first_rule} expected_rule={expected_rule}",
+        f"first_rule={first_rule} expected_rule={expected_rule} "
+        f"first_code={first_code} expected_diagnostic={expected_diagnostic}",
     )
 
 
@@ -280,7 +312,8 @@ def build_and_run(bin_path, hy_path, workdir, hazards=(), expected_output=None,
     try:
         build = subprocess.run(
             build_cmd,
-            cwd=workdir, capture_output=True, text=True, timeout=300,
+            cwd=workdir, capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=300,
         )
     except subprocess.TimeoutExpired as exc:
         return False, f"build timed out after {exc.timeout}s"
@@ -293,7 +326,8 @@ def build_and_run(bin_path, hy_path, workdir, hazards=(), expected_output=None,
         return False, "no a.out produced"
     try:
         run = subprocess.run(
-            [binary], cwd=workdir, capture_output=True, text=True, timeout=60
+            [binary], cwd=workdir, capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=60,
         )
     except subprocess.TimeoutExpired as exc:
         return False, f"run timed out after {exc.timeout}s"
@@ -372,13 +406,16 @@ def main():
     for path in files:
         expected = read_expected(path)
         expected_output = read_expected_output(path, expected)
+        expected_diagnostic = read_expected_diagnostic(path, expected)
         if expected is None:
             continue
         name = os.path.basename(path)
         verdict, rule, hazards = expected
         if verdict == "REJECT":
             reject_total += 1
-            ok, detail = checker_rejects(bin_path, path, rule)
+            ok, detail = checker_rejects(
+                bin_path, path, rule, expected_diagnostic=expected_diagnostic
+            )
             if ok:
                 reject_pass += 1
                 print(f"PASS  {name} (reject {rule})")
