@@ -73,6 +73,12 @@ impl Emitter {
                 lit = inner;
             }
             let resolved = self.n5_resolve_alias(exp);
+            if let TypeExpr::Option { elem, .. } = &resolved {
+                let et = self.type_text(elem);
+                if let Some(s) = self.emit_typed_some(lit, &et)? {
+                    return Ok(s);
+                }
+            }
             match lit {
                 Expr::StructLit {
                     ty: None, fields, ..
@@ -490,7 +496,7 @@ impl Emitter {
                 let mut closure_opt = None;
                 let mut closure_conv = None;
                 if results.len() == 1 && results[0].name.is_none() {
-                    let rt = self.type_text(&results[0].ty);
+                    let rt = self.type_text(&self.n5_resolve_alias(&results[0].ty));
                     if rt.starts_with("option[") {
                         closure_opt = Some(rt);
                     }
@@ -1016,6 +1022,59 @@ impl Emitter {
 
     fn is_unshadowed_builtin(&self, name: &str) -> bool {
         !self.local_vars.contains(name) && !self.fn_shapes.contains_key(name)
+    }
+
+    /// `some(c)` in a slot typed `option[T]`: Go infers the prelude
+    /// `some`'s type argument from `c` alone, so an untyped constant takes
+    /// its default type (`some(1)` is `option[int]`). Spell it:
+    /// `some[T](c)`, recursing into a nested `some(some(c))`. A typed
+    /// argument already infers `T`, so it stays bare; so does every call
+    /// whose `T` text names a local (`score score`, `int := 3`), where the
+    /// name is no longer a type. None when `e` is not such a call.
+    pub(crate) fn emit_typed_some(
+        &mut self,
+        e: &Expr,
+        elem: &str,
+    ) -> Result<Option<String>, EmitError> {
+        let Expr::Call { callee, args, .. } = Self::unwrap_parens(e) else {
+            return Ok(None);
+        };
+        let is_some =
+            matches!(Self::unwrap_parens(callee), Expr::Ident { name, .. } if name == "some");
+        if !is_some
+            || args.len() != 1
+            || args[0].spread
+            || !self.is_unshadowed_builtin("some")
+            || elem
+                .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+                .any(|w| self.local_vars.contains(w))
+        {
+            return Ok(None);
+        }
+        let arg = &args[0].value;
+        let inner = match elem.strip_prefix("option[").and_then(|s| s.strip_suffix(']')) {
+            Some(inner_elem) => self.emit_typed_some(arg, inner_elem)?,
+            None if Self::is_untyped_const(arg) => Some(self.emit_expr(arg, 0)?),
+            None => None,
+        };
+        Ok(inner.map(|a| format!("some[{elem}]({a})")))
+    }
+
+    /// An untyped constant built from literals only (`1`, `-2.5`, `'a'`,
+    /// `1 << 3`, `1 < 2`): Go gives it its default type.
+    fn is_untyped_const(e: &Expr) -> bool {
+        match e {
+            Expr::Lit {
+                kind: LitKind::Int(_) | LitKind::Float(_) | LitKind::Char(_),
+                ..
+            } => true,
+            Expr::Paren { inner, .. } => Self::is_untyped_const(inner),
+            Expr::Unary { operand, .. } => Self::is_untyped_const(operand),
+            Expr::Binary { lhs, rhs, .. } => {
+                Self::is_untyped_const(lhs) && Self::is_untyped_const(rhs)
+            }
+            _ => false,
+        }
     }
 
     pub(crate) fn emit_call(
