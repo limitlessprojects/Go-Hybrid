@@ -1804,7 +1804,12 @@ impl<'a> Collector<'a> {
             || self.ck.type_aliases.contains_key(name)
             || name == "any"
             || name == "error"
-            || crate::const_init::is_conversion_type_name(name);
+            || crate::const_init::is_conversion_type_name(name)
+            // #5195: a type parameter or the builtin `option`/`set` is a type
+            // too (the resolver lets them through as `box[t]` type args).
+            || self.fn_type_params.contains(name)
+            || name == "option"
+            || name == "set";
         if !is_declared_type {
             return;
         }
@@ -2482,7 +2487,25 @@ impl<'a> Collector<'a> {
                 }
                 self.check_assign_operands(targets, *op, values, *span);
             }
-            Stmt::Expr { expr, .. } => self.expr(expr),
+            Stmt::Expr { expr, .. } => {
+                // A method expression is a function value, not a call: Go
+                // refuses the bare statement (`box[int].get (value of type
+                // func(...)) is not used`).
+                if let Expr::Field { base, name, span } = unwrap_parens(expr) {
+                    if self.method_expr_decl(base, name).is_some() {
+                        self.emit_e1002(
+                            *span,
+                            format!(
+                                "method expression `{}` is evaluated but not used — Go refuses `{} (value of type func) is not used` (HYB-E1002)",
+                                expr.render(),
+                                expr.render()
+                            ),
+                            "call it (`T.m(recv, args...)`) or bind it (`f := T.m`)",
+                        );
+                    }
+                }
+                self.expr(expr)
+            }
             Stmt::Send { chan, value, .. } => {
                 self.expr(chan);
                 // #887: the sent value is a single-value position. A void call
@@ -3087,13 +3110,21 @@ impl<'a> Collector<'a> {
                 // deeper base (a call result, an index) recurses normally.
                 match unwrap_parens(base) {
                     Expr::Ident { name, .. } => self.read(name),
-                    // A method expression on an instantiated generic type
-                    // (`box[int].get`): the base is a type, not an index read.
-                    Expr::Index { base: ib, .. }
-                        if matches!(unwrap_parens(ib), Expr::Ident { name: n, .. }
-                            if self.ck.struct_type_params.get(n.as_str()).is_some_and(|p| !p.is_empty())
-                                && !self.scopes.iter().any(|l| l.contains_key(n.as_str()))) => {}
-                    other => self.expr(other),
+                    // #5195: a method expression on an instantiated generic
+                    // struct (`box[int].get`) names a type, not an index
+                    // read. Only a declared method qualifies; pointer
+                    // receivers are refused by `check_pointer_method_receiver`.
+                    // Anything else (`box[int].nope`, `box[0].get`) falls
+                    // through and is refused as a type in value position.
+                    other => match self.generic_inst_type(other).filter(|t| {
+                        self.ck.method_decls.contains_key(&(
+                            Checker::base_named_type_str(t).to_string(),
+                            name.clone(),
+                        ))
+                    }) {
+                        Some(t) => self.record_type_name_roots(&t),
+                        None => self.expr(other),
+                    },
                 }
             }
             Expr::Call {
@@ -4137,24 +4168,11 @@ impl<'a> Collector<'a> {
                         }
                     }
                 }
-                // A method expression (`g := pt.get`) names the method through
-                // its TYPE, so the receiver becomes the first parameter: the
-                // function value takes `params + 1` arguments.
-                if let Some(m) = self.method_expr_decl(base, name) {
-                    let mut params = Vec::with_capacity(m.params.len() + 1);
-                    params.push(bk);
-                    for p in &m.params {
-                        params.push(self.param_kind(p, 0));
-                    }
-                    return OpKind::Fn(
-                        m.results
-                            .iter()
-                            .map(|r| self.kind_of_ty(&r.ty, 0))
-                            .collect(),
-                        Some(params),
-                    );
-                }
-                OpKind::Unknown
+                // A method expression (`g := pt.get`, `g := box[int].get`)
+                // names the method through its TYPE, so the receiver becomes
+                // the first parameter: the function value takes `params + 1`
+                // arguments.
+                self.method_expr_kind(base, name).unwrap_or(OpKind::Unknown)
             }
             Expr::StructLit { ty, .. } => ty
                 .as_ref()
@@ -4295,6 +4313,9 @@ impl<'a> Collector<'a> {
                                 .collect(),
                         );
                     }
+                }
+                if let Some(OpKind::Fn(res, _)) = self.method_expr_kind(base, name) {
+                    return Some(res);
                 }
                 if let Some(OpKind::Fn(res, _)) = self.struct_field_kind(&bk, name) {
                     return Some(res);
@@ -5434,22 +5455,133 @@ impl<'a> Collector<'a> {
 
     /// #577 C9 — method calls (`x.bump(k)`) declare their receiver
     /// separately, so the parameter count is the declared one.
-    /// `pt.get` where `pt` is a type name (not a local) that declares a
-    /// non-generic VALUE-receiver method `get`: a Go method expression whose
-    /// function value takes the receiver as its first argument. Pointer
-    /// receivers (`(*pt).get`) and generic methods fail open.
-    fn method_expr_decl(&self, base: &Expr, name: &str) -> Option<&'a FnDecl> {
-        let Expr::Ident { name: tn, .. } = unwrap_parens(base) else {
-            return None;
+    /// `pt.get` / `box[int].get` where the base is a type name (not a local)
+    /// or an instantiated generic struct that declares a non-generic
+    /// VALUE-receiver method `get`: a Go method expression whose function
+    /// value takes the receiver as its first argument. Returns the method and
+    /// the receiver type spelling. Pointer receivers (`(*pt).get`) fail open.
+    fn method_expr_decl(&self, base: &Expr, name: &str) -> Option<(&'a FnDecl, String)> {
+        let tn = match unwrap_parens(base) {
+            Expr::Ident { name: tn, .. } => {
+                if self.lookup_kind(tn).is_some() || self.scopes.iter().any(|s| s.contains_key(tn))
+                {
+                    return None;
+                }
+                tn.clone()
+            }
+            b => self.generic_inst_type(b)?,
         };
-        if self.lookup_kind(tn).is_some() || self.scopes.iter().any(|s| s.contains_key(tn)) {
-            return None;
-        }
-        let m: &'a FnDecl = *self.ck.method_decls.get(&(tn.clone(), name.to_string()))?;
+        let key = (
+            Checker::base_named_type_str(&tn).to_string(),
+            name.to_string(),
+        );
+        let m: &'a FnDecl = *self.ck.method_decls.get(&key)?;
         if !m.type_params.is_empty() || m.receiver.as_ref().is_some_and(|r| r.is_pointer) {
             return None;
         }
-        Some(m)
+        Some((m, tn))
+    }
+
+    /// Function kind of a method expression: receiver first, then the
+    /// declared parameters, generic receiver parameters substituted.
+    fn method_expr_kind(&self, base: &Expr, name: &str) -> Option<OpKind> {
+        let (m, tn) = self.method_expr_decl(base, name)?;
+        let subst = self.method_recv_subst(m, &tn);
+        let mut params = Vec::with_capacity(m.params.len() + 1);
+        params.push(OpKind::Struct(Some(tn)));
+        for p in &m.params {
+            params.push(self.param_kind_with_subst(p, &subst, 0));
+        }
+        Some(OpKind::Fn(
+            m.results
+                .iter()
+                .map(|r| self.kind_of_ty_with_subst(&r.ty, &subst, 0))
+                .collect(),
+            Some(params),
+        ))
+    }
+
+    /// Receiver type-parameter names of `m` mapped to the type arguments of
+    /// `inst` (`fn (b box[u])` on `box[int]` → {u: int}).
+    fn method_recv_subst(&self, m: &FnDecl, inst: &str) -> HashMap<String, String> {
+        let args = self.struct_type_arg_map(inst);
+        let Some(r) = &m.receiver else {
+            return HashMap::new();
+        };
+        self.struct_type_arg_map(&r.ty.render())
+            .into_iter()
+            .filter_map(|(decl, rn)| Some((rn, args.get(&decl)?.clone())))
+            .collect()
+    }
+
+    /// #5195: `box[int]` as a selector base names the instantiated generic
+    /// struct type (Go method expression `box[int].get`). Returns its
+    /// spelling when `e` is `n[arg]` with `n` an unshadowed one-parameter
+    /// generic struct and `arg` provably names a type; `None` for an index
+    /// read, a non-type argument (`box[0]`, local `box[n]`, `box[[]int{}]`)
+    /// or a type-argument count mismatch (`pair[int]`).
+    fn generic_inst_type(&self, e: &Expr) -> Option<String> {
+        let Expr::Index { base, index, .. } = unwrap_parens(e) else {
+            return None;
+        };
+        let Expr::Ident { name: n, .. } = unwrap_parens(base) else {
+            return None;
+        };
+        if self.scopes.iter().any(|l| l.contains_key(n.as_str()))
+            || self.ck.struct_type_params.get(n.as_str())?.len() != 1
+        {
+            return None;
+        }
+        Some(format!("{n}[{}]", self.type_arg_spelling(index)?))
+    }
+
+    /// The type a type-argument expression names (aliases resolved one
+    /// level, for kind comparison), or `None` when it is not provably a type.
+    /// ponytail: builtins only in their Go spelling (the emitter prints the
+    /// index verbatim, so `box[i64]` would be `undefined: i64`), and curated
+    /// foreign types only via the non-struct table (`time.duration`).
+    fn type_arg_spelling(&self, e: &Expr) -> Option<String> {
+        let scoped = |s: &str| self.scopes.iter().any(|l| l.contains_key(s));
+        let is_option =
+            |b: &Expr| matches!(b, Expr::Ident { name, .. } if name == "option" && !scoped(name));
+        match e {
+            Expr::Ident { name, .. } if scoped(name) => None,
+            Expr::Ident { name, .. }
+                if self.fn_type_params.contains(name)
+                    || matches!(
+                        name.as_str(),
+                        "any" | "error" | "bool" | "string" | "byte" | "rune"
+                    )
+                    || canonical_numeric_name(name) == Some(name.as_str())
+                    || self.ck.enums.contains_key(name.as_str())
+                    || self
+                        .ck
+                        .struct_type_params
+                        .get(name.as_str())
+                        .map_or(self.ck.structs.contains_key(name.as_str()), |p| {
+                            p.is_empty()
+                        }) =>
+            {
+                Some(name.clone())
+            }
+            Expr::Ident { name, .. } => self.ck.type_aliases.get(name.as_str()).map(|t| t.render()),
+            Expr::Field { base, name, .. } => match base.as_ref() {
+                Expr::Ident { name: pkg, .. }
+                    if !scoped(pkg)
+                        && self.is_imported_pkg_root(pkg)
+                        && crate::elided_literal::is_non_struct_foreign_type(&format!(
+                            "{pkg}.{name}"
+                        )) =>
+                {
+                    Some(format!("{pkg}.{name}"))
+                }
+                _ => None,
+            },
+            Expr::Index { base, index, .. } if is_option(base) => {
+                Some(format!("option[{}]", self.type_arg_spelling(index)?))
+            }
+            _ => self.generic_inst_type(e),
+        }
     }
 
     /// #2834: a method-expression call `pt.get(recv, args...)` was
@@ -5460,13 +5592,12 @@ impl<'a> Collector<'a> {
     /// argument 0, the declared parameters follow.
     fn check_method_expr_call(
         &mut self,
-        base: &Expr,
+        tn: String,
         name: &str,
         m: &'a FnDecl,
         args: &[CallArg],
         span: Span,
     ) {
-        let tn = base.render();
         if args.iter().any(|a| a.spread) || self.multi_value_arg_count(args).is_some() {
             return;
         }
@@ -5697,6 +5828,10 @@ impl<'a> Collector<'a> {
         let Some(m) = self.ck.method_decls.get(&(sn.clone(), name.to_string())) else {
             return;
         };
+        let subst = self
+            .struct_name(bk)
+            .map(|full| self.method_recv_subst(m, &full))
+            .unwrap_or_default();
         if !m.type_params.is_empty() {
             return;
         }
@@ -5707,7 +5842,7 @@ impl<'a> Collector<'a> {
             return;
         }
         for (p, a) in m.params.iter().zip(args.iter()) {
-            let want = self.kind_of_ty(&p.ty, 0);
+            let want = self.kind_of_ty_with_subst(&p.ty, &subst, 0);
             if Checker::is_nil_literal(&a.value) && is_non_nilable(&want) {
                 self.emit_e1002(
                     a.value.span(),
@@ -6639,7 +6774,10 @@ impl<'a> Collector<'a> {
                         || (lk == OpKind::Int
                             && rk == OpKind::Float
                             && !self.is_untyped_int_const(lhs));
+                    // A func value is only comparable to nil (`box[int].get == box[int].get`).
                     if equality_kinds_conflict(&lk, &rk)
+                        || matches!(lk, OpKind::Fn(..))
+                        || matches!(rk, OpKind::Fn(..))
                         || int_float_conflict
                         || self.scalar_conflict(lhs, rhs)
                         || self.sized_array_names_differ(
@@ -8193,6 +8331,26 @@ impl<'a> Collector<'a> {
                         OpKind::Fn(_, Some(ref want)) if want.len() != args.len() => {
                             self.report_local_arity(name, want.len(), args.len(), span)
                         }
+                        // #5195: the parameter kinds are known too (a bound
+                        // method expression `f := box[int].get; f("x")`).
+                        OpKind::Fn(_, Some(ref want)) if self.multi_value_arg_count(args).is_none() => {
+                            for (w, a) in want.iter().zip(args) {
+                                let got = self.kind_of_expr(&a.value);
+                                if kinds_conflict(w, &got) {
+                                    self.emit_e1002(
+                                        a.value.span(),
+                                        format!(
+                                            "cannot use `{}` (value of type `{}`) as `{}` value in argument to `{}` — Go refuses mismatched argument types (HYB-E1002)",
+                                            a.value.render(),
+                                            got.label(),
+                                            w.label(),
+                                            name
+                                        ),
+                                        "argument types must match declared parameter types",
+                                    );
+                                }
+                            }
+                        }
                         OpKind::Fn(..) | OpKind::Unknown => {}
                         _ => self.emit_e1002(
                             span,
@@ -8715,8 +8873,8 @@ impl<'a> Collector<'a> {
                         self.check_fn_type_arg_arity(&assoc_key, name, span);
                     }
                 }
-                if let Some(m) = self.method_expr_decl(base, name) {
-                    self.check_method_expr_call(base, name, m, args, span);
+                if let Some((m, tn)) = self.method_expr_decl(base, name) {
+                    self.check_method_expr_call(tn, name, m, args, span);
                     return;
                 }
                 let bk = self.kind_of_expr(base);
@@ -8964,29 +9122,52 @@ impl<'a> Collector<'a> {
                     }
                 }
             }
-        } else if let Expr::Ident { name: tn, .. } = unwrap_parens(base) {
+        } else if let Some(tn) = match unwrap_parens(base) {
+            Expr::Ident { name: tn, .. }
+                if self.lookup_kind(tn).is_none()
+                    && !self.scopes.iter().any(|s| s.contains_key(tn)) =>
+            {
+                Some(tn.clone())
+            }
+            b => self.generic_inst_type(b),
+        } {
             // #3142: Go §Method expressions: the method set of a defined type T
             // contains only methods declared with value receiver T. A method
             // declared with receiver `*T` requires a pointer receiver (`(*T).m`);
             // referencing or calling it as `T.m` is rejected by Go (`invalid method
-            // expression T.m (needs pointer receiver (*T).m)`).
-            if self.lookup_kind(tn).is_none() && !self.scopes.iter().any(|s| s.contains_key(tn)) {
-                let base_sn = Checker::base_named_type_str(tn);
-                if let Some(m) = self
-                    .ck
-                    .method_decls
-                    .get(&(base_sn.to_string(), head.to_string()))
+            // expression T.m (needs pointer receiver (*T).m)`). #5195: the same
+            // holds for an instantiated generic `box[int].set`, and a bare
+            // generic `box.get` is refused outright (`cannot use generic type
+            // box without instantiation`).
+            let base_sn = Checker::base_named_type_str(&tn);
+            if let Some(m) = self
+                .ck
+                .method_decls
+                .get(&(base_sn.to_string(), head.to_string()))
+            {
+                if base_sn == tn
+                    && self
+                        .ck
+                        .struct_type_params
+                        .get(base_sn)
+                        .is_some_and(|p| !p.is_empty())
                 {
-                    if m.receiver.as_ref().is_some_and(|r| r.is_pointer) {
-                        self.emit_e1002(
-                            span,
-                            format!(
-                                "invalid method expression `{}.{}` — `{}` has a pointer receiver `*{}`; Go refuses `invalid method expression {}.{} (needs pointer receiver (*{}).{})` (HYB-E1002)",
-                                tn, name, name, tn, tn, name, tn, name
-                            ),
-                            "a method with a pointer receiver cannot be called or bound as a value-type method expression: call it on an addressable value or pointer",
-                        );
-                    }
+                    self.emit_e1002(
+                        span,
+                        format!(
+                            "cannot use generic type `{tn}` without instantiation in method expression `{tn}.{name}` (HYB-E1002)"
+                        ),
+                        "instantiate the type first: `T[int].m`",
+                    );
+                } else if m.receiver.as_ref().is_some_and(|r| r.is_pointer) {
+                    self.emit_e1002(
+                        span,
+                        format!(
+                            "invalid method expression `{}.{}` — `{}` has a pointer receiver `*{}`; Go refuses `invalid method expression {}.{} (needs pointer receiver (*{}).{})` (HYB-E1002)",
+                            tn, name, name, tn, tn, name, tn, name
+                        ),
+                        "a method with a pointer receiver cannot be called or bound as a value-type method expression: call it on an addressable value or pointer",
+                    );
                 }
             }
         }

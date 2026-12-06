@@ -30,7 +30,7 @@ use hy_syntax::{
 /// Curated foreign named types that are Go interfaces, function types, or
 /// scalar aliases rather than structs (`go build` refuses `T{...}` with
 /// `invalid composite literal type ...`).
-fn is_non_struct_foreign_type(name: &str) -> bool {
+pub(crate) fn is_non_struct_foreign_type(name: &str) -> bool {
     matches!(
         name,
         "io.reader"

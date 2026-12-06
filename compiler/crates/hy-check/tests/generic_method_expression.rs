@@ -23,3 +23,164 @@ fn bare_generic_type_name_still_rejects_as_value() {
     let r = check_file(&parse_file("t.hy", &src).expect("parses"));
     assert_eq!(r.verdict, Verdict::Reject, "{:?}", r.diagnostics);
 }
+
+/// `BOX` plus a pointer-receiver method and a two-parameter struct.
+const PRELUDE: &str = r#"struct box[t any] {
+    v t
+}
+
+fn (b box[t]) get() t {
+    return b.v
+}
+
+fn (b *box[t]) set(x t) {
+    b.v = x
+}
+
+struct pair[a any, b any] {
+    x a
+    y b
+}
+
+fn (p pair[a, b]) first() a {
+    return p.x
+}
+
+"#;
+
+fn check(rest: &str) -> hy_check::CheckResult {
+    check_file(&parse_file("t.hy", &format!("{PRELUDE}{rest}")).expect("parses"))
+}
+
+fn in_main(body: &str) -> hy_check::CheckResult {
+    check(&format!("fn main() {{\n{body}\n}}\n"))
+}
+
+/// Every program here is refused by `go build`, so `hyb check` must reject.
+#[test]
+fn invalid_generic_method_expressions_reject() {
+    let cases: &[(&str, &str)] = &[
+        // pointer receiver: needs `(*box[int]).set`
+        (
+            "ptr_bound",
+            "    f := box[int].set\n    b := box[int]{v: 1}\n    f(&b, 2)",
+        ),
+        (
+            "ptr_call",
+            "    b := box[int]{v: 1}\n    box[int].set(&b, 2)",
+        ),
+        // call arity / receiver and argument types
+        ("no_args", "    fmt.println(box[int].get())"),
+        (
+            "extra_arg",
+            "    fmt.println(box[int].get(box[int]{v: 1}, 2))",
+        ),
+        ("int_recv", "    fmt.println(box[int].get(5))"),
+        (
+            "wrong_inst_recv",
+            "    fmt.println(box[int].get(box[string]{v: \"s\"}))",
+        ),
+        (
+            "bound_no_args",
+            "    f := box[int].get\n    fmt.println(f())",
+        ),
+        (
+            "bound_bad_arg",
+            "    f := box[int].get\n    fmt.println(f(\"x\"))",
+        ),
+        (
+            "result_type",
+            "    var s string = box[int].get(box[int]{v: 1})\n    fmt.println(s)",
+        ),
+        (
+            "bound_result_type",
+            "    f := box[int].get\n    var s string = f(box[int]{v: 1})\n    fmt.println(s)",
+        ),
+        (
+            "result_concat",
+            "    fmt.println(box[int].get(box[int]{v: 4}) + \"x\")",
+        ),
+        // the index is not a type argument
+        ("lit_index", "    f := box[0].get\n    fmt.println(f)"),
+        ("str_index", "    f := box[\"x\"].get\n    fmt.println(f)"),
+        ("expr_index", "    f := box[1 + 2].get\n    fmt.println(f)"),
+        (
+            "local_index",
+            "    n := 3\n    f := box[n].get\n    fmt.println(f, n)",
+        ),
+        ("fn_index", "    f := box[main].get\n    fmt.println(f)"),
+        ("generic_index", "    f := box[box].get\n    fmt.println(f)"),
+        (
+            "hybrid_scalar_index",
+            "    f := box[i64].get\n    fmt.println(f)",
+        ),
+        (
+            "slice_lit_index",
+            "    f := box[[]int].get\n    fmt.println(f)",
+        ),
+        (
+            "type_arg_count",
+            "    f := pair[int].first\n    fmt.println(f)",
+        ),
+        // no such method / not a method / not instantiated / not used
+        (
+            "unknown_method",
+            "    f := box[int].nope\n    fmt.println(f)",
+        ),
+        ("field_selector", "    fmt.println(box[int].v)"),
+        ("uninstantiated", "    f := box.get\n    fmt.println(f)"),
+        ("bare_statement", "    box[int].get"),
+        (
+            "func_compare",
+            "    fmt.println(box[int].get == box[int].get)",
+        ),
+    ];
+    for (name, body) in cases {
+        let r = in_main(body);
+        assert_eq!(r.verdict, Verdict::Reject, "{name}: {:?}", r.diagnostics);
+    }
+    // A fn-typed parameter of a different instantiation.
+    let r = check(
+        "fn apply(f fn(b box[string]) string, b box[string]) string {\n    return f(b)\n}\n\nfn main() {\n    fmt.println(apply(box[int].get, box[string]{v: \"s\"}))\n}\n",
+    );
+    assert_eq!(r.verdict, Verdict::Reject, "fn_param: {:?}", r.diagnostics);
+    // A local slice shadowing the struct: `box[t]` is an index read, and a
+    // type parameter is not a value.
+    let r = check(
+        "struct item {\n    k int\n}\n\nfn pick[t any](xs []item) int {\n    box := xs\n    return box[t].k\n}\n\nfn main() {\n    fmt.println(pick[int]([]item{item{k: 7}}))\n}\n",
+    );
+    assert_eq!(
+        r.verdict,
+        Verdict::Reject,
+        "shadowed_type_param: {:?}",
+        r.diagnostics
+    );
+}
+
+/// Valid Go spellings: type parameters, nested and `option` instantiations,
+/// aliases, and a curated foreign type whose import the index uses.
+#[test]
+fn generic_method_expression_type_arguments_accept() {
+    for (name, src) in [
+        (
+            "type_param",
+            "fn via[t any](x box[t]) t {\n    f := box[t].get\n    fmt.println(f(x))\n    return box[t].get(x)\n}\n\nfn main() {\n    fmt.println(via(box[int]{v: 4}))\n}\n",
+        ),
+        (
+            "option",
+            "fn main() {\n    f := box[option[int]].get\n    fmt.println(f(box[option[int]]{v: some(3)}).unwrap())\n}\n",
+        ),
+        (
+            "nested",
+            "fn main() {\n    fmt.println(box[box[string]].get(box[box[string]]{v: box[string]{v: \"n\"}}).v)\n}\n",
+        ),
+        ("alias", "type ib = int\n\nfn main() {\n    fmt.println(box[ib].get(box[int]{v: 6}))\n}\n"),
+        (
+            "foreign",
+            "import \"time\"\n\nfn main() {\n    f := box[time.duration].get\n    fmt.println(f)\n}\n",
+        ),
+    ] {
+        let r = check(src);
+        assert_eq!(r.verdict, Verdict::Accept, "{name}: {:?}", r.diagnostics);
+    }
+}
