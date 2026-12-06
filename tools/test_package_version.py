@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class ReleaseVersionTests(unittest.TestCase):
-    def run_version(self, version):
+    def run_version(self, version, extra_env=None):
         with tempfile.TemporaryDirectory(prefix="hybrid-version-test-") as tmp:
             root = Path(tmp)
             (root / "tools").mkdir()
@@ -25,10 +25,16 @@ class ReleaseVersionTests(unittest.TestCase):
             (commands / "go").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
             for command in commands.iterdir():
                 command.chmod(0o755)
+            env = {
+                **os.environ,
+                "PATH": f"{commands}:{os.environ['PATH']}",
+                "BUILD_SENTINEL": str(sentinel),
+            }
+            if extra_env:
+                env.update(extra_env)
             result = subprocess.run(
                 ["sh", str(root / "tools/package_release.sh"), version],
-                env={**os.environ, "PATH": f"{commands}:{os.environ['PATH']}",
-                     "BUILD_SENTINEL": str(sentinel)},
+                env=env,
                 capture_output=True, text=True, timeout=5,
             )
             return result, sentinel.exists(), (root / "dist").exists()
@@ -51,6 +57,25 @@ class ReleaseVersionTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 89, result.stdout + result.stderr)
                 self.assertTrue(built)
                 self.assertIn(f"hybrid-{version}-", result.stdout)
+
+    def test_unsafe_pkg_os_and_arch_rejected_before_build(self):
+        bad_values = ("../outside", "linux/amd64", ".", "..", "-rf", "bad space", "a..b")
+        for var, label in (("HYB_PKG_OS", "PKG_OS"), ("HYB_PKG_ARCH", "PKG_ARCH")):
+            for value in bad_values:
+                with self.subTest(var=var, value=value):
+                    result, built, dist_created = self.run_version("v0.1.0", {var: value})
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertFalse(built, result.stdout + result.stderr)
+                    self.assertFalse(dist_created)
+                    self.assertIn(f"invalid {label}", result.stderr)
+
+    def test_safe_pkg_os_and_arch_reach_build(self):
+        result, built, _ = self.run_version(
+            "v0.1.0", {"HYB_PKG_OS": "linux", "HYB_PKG_ARCH": "arm64"}
+        )
+        self.assertEqual(result.returncode, 89, result.stdout + result.stderr)
+        self.assertTrue(built)
+        self.assertIn("hybrid-v0.1.0-linux-arm64", result.stdout)
 
 
 if __name__ == "__main__":
