@@ -641,10 +641,22 @@ impl<'a> Checker<'a> {
         stmts.iter().any(|s| Self::stmt_mutates_var(s, var))
     }
 
+    fn place_mutates_var(place: &hy_syntax::Place, var: &str) -> bool {
+        match &place.kind {
+            hy_syntax::PlaceKind::Ident(name) => name == var,
+            hy_syntax::PlaceKind::Index { base, index } => {
+                Self::place_mutates_var(base, var) || Self::expr_mutates_var(index, var)
+            }
+            hy_syntax::PlaceKind::Field { base, .. } | hy_syntax::PlaceKind::AddrOf { base } => {
+                Self::place_mutates_var(base, var)
+            }
+        }
+    }
+
     fn stmt_mutates_var(stmt: &hy_syntax::Stmt, var: &str) -> bool {
         match stmt {
             hy_syntax::Stmt::Assign { targets, values, .. } => {
-                if targets.iter().any(|t| t.root() == var) {
+                if targets.iter().any(|t| Self::place_mutates_var(t, var)) {
                     return true;
                 }
                 values.iter().any(|v| Self::expr_mutates_var(v, var))
@@ -787,13 +799,21 @@ impl<'a> Checker<'a> {
         }
     }
 
+    fn place_auto_addr_var(&self, st: &FnState, od: usize, place: &hy_syntax::Place, var: &str, sc: &mut (HashSet<String>, HashSet<String>)) -> bool {
+        match &place.kind {
+            hy_syntax::PlaceKind::Ident(_) => false,
+            hy_syntax::PlaceKind::Index { base, index } => self.place_auto_addr_var(st, od, base, var, sc) || self.expr_auto_addr_var(st, od, index, var, sc),
+            hy_syntax::PlaceKind::Field { base, .. } | hy_syntax::PlaceKind::AddrOf { base } => self.place_auto_addr_var(st, od, base, var, sc),
+        }
+    }
     fn stmts_auto_addr_var(&self, st: &FnState, od: usize, stmts: &[hy_syntax::Stmt], var: &str, nested: bool, sc: &mut (HashSet<String>, HashSet<String>)) -> bool {
         stmts.iter().any(|s| self.stmt_auto_addr_var(st, od, s, var, nested, sc))
     }
     fn stmt_auto_addr_var(&self, st: &FnState, od: usize, stmt: &hy_syntax::Stmt, var: &str, nested: bool, sc: &mut (HashSet<String>, HashSet<String>)) -> bool {
         use hy_syntax::{ForKind, MatchPattern, SelectArmKind, Stmt};
         match stmt {
-            Stmt::Assign { values: es, .. } | Stmt::Return { values: es, .. } => es.iter().any(|e| self.expr_auto_addr_var(st, od, e, var, sc)),
+            Stmt::Assign { targets, values: es, .. } => targets.iter().any(|t| self.place_auto_addr_var(st, od, t, var, sc)) || es.iter().any(|e| self.expr_auto_addr_var(st, od, e, var, sc)),
+            Stmt::Return { values: es, .. } => es.iter().any(|e| self.expr_auto_addr_var(st, od, e, var, sc)),
             Stmt::Local(l) => { let h = l.values.iter().any(|e| self.expr_auto_addr_var(st, od, e, var, sc)); (if nested { &mut sc.1 } else { &mut sc.0 }).extend(l.names.iter().filter(|n| n.as_str() != "_").cloned()); h }
             Stmt::Expr { expr: e, .. } | Stmt::Defer { call: e, .. } => self.expr_auto_addr_var(st, od, e, var, sc),
             Stmt::Send { chan: a, value: b, .. } => self.expr_auto_addr_var(st, od, a, var, sc) || self.expr_auto_addr_var(st, od, b, var, sc),
