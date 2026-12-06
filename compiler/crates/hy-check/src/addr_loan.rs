@@ -267,6 +267,9 @@ impl<'a> Checker<'a> {
                     && l.names.len() == l.values.len();
                 for v in &l.values {
                     // `x := &m[k]` is the O8 slot-loan initializer: legal when rooted at a place path.
+                    if allow_slot_loan {
+                        self.temporary_map_slot_loan_diag(st, v);
+                    }
                     let allow_root = allow_slot_loan && walk::addr_of_index_base_path(v).is_some();
                     self.walk_addr_of_loan_projections(st, v, include_direct_ident, allow_root);
                 }
@@ -285,6 +288,9 @@ impl<'a> Checker<'a> {
                     && targets.iter().all(|t| matches!(&t.kind, PlaceKind::Ident(_)));
                 for v in values {
                     // `x = &m[k]` is the slot-loan re-binding: legal when rooted at a place path.
+                    if allow_slot_loan {
+                        self.temporary_map_slot_loan_diag(st, v);
+                    }
                     let allow_root = allow_slot_loan && walk::addr_of_index_base_path(v).is_some();
                     self.walk_addr_of_loan_projections(st, v, include_direct_ident, allow_root);
                 }
@@ -868,6 +874,51 @@ impl<'a> Checker<'a> {
         ]);
         d.fixits = vec![FixIt {
             description: "bind the loan to its own name first (`n := &m[k]`) and pass `n`, or pass the element value and store it back after the call".to_string(),
+            replacement: None,
+        }];
+        self.diags.push(d);
+    }
+
+    /// `n := &f()[k]` has the binding shape of an O8 slot loan, but the map is
+    /// a temporary (call result, literal, receive): the loan's store-back
+    /// writes through a named map, so there is none to lower and `&f()[k]` is
+    /// emitted as written. Say that, instead of the operand-position wording,
+    /// whose fix-it is the binding the author already wrote.
+    fn temporary_map_slot_loan_diag(&mut self, st: &FnState, v: &Expr) {
+        let Some(span) = self.map_slot_borrow_span(st, v) else {
+            return;
+        };
+        let Some((base, _)) = walk::peel_slot_loan_index(v) else {
+            return;
+        };
+        if !matches!(
+            unwrap_parens_and_move(base),
+            Expr::Call { .. }
+                | Expr::StructLit { .. }
+                | Expr::SliceLit { .. }
+                | Expr::MapLit { .. }
+                | Expr::Receive { .. }
+        ) || self
+            .diags
+            .iter()
+            .any(|d| d.severity == hy_diag::Severity::Error && d.span == span)
+        {
+            return;
+        }
+        let mut d = Diagnostic::error(
+            "HYB-E3104",
+            self.path.clone(),
+            span,
+            "`&m[k]` cannot be a slot loan here: the map is a temporary (a call result, literal or receive), and a slot loan stores back through a named map, so `&m[k]` would be emitted as written and Go cannot take the address of a map element".to_string(),
+        )
+        .with_notes(vec![
+            "the emitter lowers `n := &m[k]` to a copy of the slot plus `m[k] = *n` at the binding's last use; that store-back needs `m` to be a variable".to_string(),
+            "the emitted program does not build: `invalid operation: cannot take address of m[k] (map index expression)`".to_string(),
+        ]);
+        d.fixits = vec![FixIt {
+            description:
+                "bind the map to a variable first, then take the loan: `m := f(); n := &m[k]`"
+                    .to_string(),
             replacement: None,
         }];
         self.diags.push(d);
