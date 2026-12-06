@@ -943,6 +943,9 @@ impl<'a> Checker<'a> {
         let map_hit = |origs: Origs| origs.into_iter().find_map(|o| seed_origins.iter().find_map(|(k, v)| (*k == o).then(|| v.clone())).or_else(|| (!strict && !span_contains(esc_span, o.1)).then_some(o)));
         let ref_of = |e: &Expr| -> Option<Orig> {
             let b = unwrap_parens_and_move(e);
+            // #5049: out-params arrive as `&v` (`json.unmarshal(data, &c)`);
+            // the mutated binding is the pointee `c`, not the temporary.
+            let b = crate::model::as_addr_of(b).unwrap_or(b);
             if let Some(r) = b.root_ident() {
                 return (r != "_").then(|| match sc.get(r) {
                     Some(Some((c, wp))) if !strict || *wp || { if let Expr::Slice { base, .. } = b { if matches!(self.shape_of_expr(&sa.st, base), TypeShape::Array(_)) { return self.expr_traverses_shared(&sa.st, base).then(|| c.clone()); } } self.may_share_or_unk(&self.shape_of_expr(&sa.st, b)) || self.expr_traverses_shared(&sa.st, b) } => Some(c.clone()),
@@ -954,7 +957,11 @@ impl<'a> Checker<'a> {
         match unwrap_parens(callee) {
             Expr::Ident { name, .. } if !sc.contains_key(name.as_str()) && !self.fns.contains_key(name.as_str()) && matches!(name.as_str(), "delete" | "clear" | "copy") => return args.first().and_then(|a| ref_of(&a.value)),
             Expr::Field { base, name, .. } => {
-                if let Expr::Ident { name: pkg, .. } = unwrap_parens(base) { if !sc.contains_key(pkg.as_str()) && self.lookup_binding(&sa.st, pkg).is_none() && (self.packages.contains(pkg.as_str()) || self.known_package(pkg)) { return if matches!(crate::foreign::package_mode(pkg, name), crate::foreign::CallMode::Mutate | crate::foreign::CallMode::Consume) { args.first().and_then(|a| ref_of(&a.value)) } else { crate::foreign::package_mutated_arg(pkg, name).and_then(|idx| args.get(idx)).and_then(|a| ref_of(&a.value)) }; } }
+                if let Expr::Ident { name: pkg, .. } = unwrap_parens(base) { if !sc.contains_key(pkg.as_str()) && self.lookup_binding(&sa.st, pkg).is_none() && (self.packages.contains(pkg.as_str()) || self.known_package(pkg)) { return if matches!(crate::foreign::package_mode(pkg, name), crate::foreign::CallMode::Mutate | crate::foreign::CallMode::Consume) { args.first().and_then(|a| ref_of(&a.value)) } else { args.iter().enumerate().find_map(|(i, a)| {
+                                crate::foreign::package_mutates_arg_at(pkg, name, i)
+                                    .then(|| ref_of(&a.value))
+                                    .flatten()
+                            }) }; } }
                 if matches!(name.as_str(), "insert" | "remove" | "pop" | "set" | "push_string" | "array_push_string" | "write" | "finish") { return ref_of(unwrap_parens(base)); }
             }
             _ => {}
