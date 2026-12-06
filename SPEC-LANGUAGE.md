@@ -475,7 +475,9 @@ corpus converts explicitly via `[]byte`/`string` conversions instead.
 **T6 — Arrays `[N]T`.** Fixed length, value semantics (assignment copies the
 whole array — Go). Composite literal `[3]int{1, 2, 3}`. Element type may be
 any type. Arrays cross the boundary only if `T` does and the total is ≤ 4
-words (B1, B2).
+words (B1, B2). A fixed array cannot be `nil` (N1): HYB-E4001 suggests a
+literal of the same array type (e.g. `[3]int{}` for three zero integers),
+or `option[[N]T]` to represent absence.
 
 **T7 — Slices `[]T`.** Reference to a backing array with Go semantics:
 `make([]T, n)`, `append` (with `items...` variadic spread, Go), `s[a:b]`,

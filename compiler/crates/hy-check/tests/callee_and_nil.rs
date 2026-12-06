@@ -175,6 +175,45 @@ fn nil_init_to_ascribed_slice_is_e4001() {
 }
 
 #[test]
+fn nil_for_fixed_array_suggests_an_array_not_a_slice() {
+    for src in [
+        "fn main() {\n    var a [3]int = nil\n    _ = a\n}\n",
+        "fn load() [3]int {\n    return nil\n}\n\nfn main() { _ = load() }\n",
+    ] {
+        let r = check(src);
+        assert_eq!(r.verdict, Verdict::Reject);
+        let diag = r
+            .diagnostics
+            .iter()
+            .find(|d| d.code == "HYB-E4001")
+            .expect("nil in a fixed array slot must report HYB-E4001");
+        assert!(
+            diag.fixits
+                .iter()
+                .any(|f| f.description.contains("`[3]int{}`")),
+            "{diag:?}"
+        );
+        assert!(
+            diag.fixits
+                .iter()
+                .any(|f| f.description.contains("`option[[N]T]`")),
+            "{diag:?}"
+        );
+        for text in diag
+            .notes
+            .iter()
+            .chain(diag.fixits.iter().map(|f| &f.description))
+        {
+            assert!(!text.contains("slice"), "{diag:?}");
+        }
+        assert_eq!(
+            check(&src.replace("nil", "[3]int{}")).verdict,
+            Verdict::Accept
+        );
+    }
+}
+
+#[test]
 fn nil_send_into_map_chan_is_e4001() {
     let r = check("fn main() {\n    ch := make(chan map[string]int, 1)\n    ch <- nil\n}\n");
     assert!(
