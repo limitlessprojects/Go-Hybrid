@@ -31,17 +31,23 @@ set -eu
 # is not in the tarball.
 unset CARGO_TARGET_DIR HYB_RUNTIME_DIR HYB_CARGO_BIN
 
+validate_component() {
+    label="$1"
+    val="$2"
+    case "$val" in
+        "" | *[!a-zA-Z0-9._+-]* | .* | -* | *..*)
+            echo "invalid ${label}: use only ASCII letters, digits, '.', '_', '+', or '-'" >&2
+            exit 2
+            ;;
+    esac
+}
+
 VER="${1:?usage: package_release.sh <version-tag, e.g. v0.1.0>}"
 # The version is a single path component in both the staging directory
 # (removed with rm -rf below) and the archive name. Reject path separators
 # and other non-filename characters before starting any build or write.
 [ "$#" -eq 1 ] || { echo "invalid version: expected exactly one version tag" >&2; exit 2; }
-case "$VER" in
-    *[!a-zA-Z0-9._+-]* | .* | -* | *..*)
-        echo "invalid version: use only ASCII letters, digits, '.', '_', '+', or '-'" >&2
-        exit 2
-        ;;
-esac
+validate_component "version" "$VER"
 VERNUM="${VER#v}"
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # Cross-compile overrides (fleet release-matrix): HYB_RUST_TARGET (e.g.
@@ -58,6 +64,8 @@ case "$ARCH" in
     aarch64) ARCH=arm64 ;;
     arm64) ARCH=arm64 ;;
 esac
+validate_component "PKG_OS" "$PKG_OS"
+validate_component "PKG_ARCH" "$ARCH"
 DIST="$REPO_ROOT/dist"
 NAME="hybrid-${VER}-${PKG_OS}-${ARCH}"
 DIR="$DIST/hybrid-${VER}"
@@ -126,9 +134,7 @@ else
 fi
 # THE mtime contract: the shipped lib must be >= every source in the crate,
 # or ensure_staticlib() rebuilds and a Rust-less install dies on first build.
-find "$DIR/runtime/rust/hyrt" -name 'target' -prune -o -print | while read -r f; do
-    [ -f "$f" ] && touch "$f"
-done
+find "$DIR/runtime/rust/hyrt" -name 'target' -prune -o -type f -exec touch {} +
 touch "$DIR/runtime/rust/hyrt/target/release/libhyrt.a"
 
 # --- 4. tar + checksum ---
@@ -145,6 +151,7 @@ fi
 #  staticlib's mtime must win ensure_staticlib()'s freshness check.)
 echo "==> smoke test from the tarball (PATH without cargo)"
 SMOKE="$(mktemp -d)"
+trap 'rm -rf "$SMOKE"' EXIT
 ( cd "$SMOKE" && tar xzf "$DIST/$NAME.tar.gz" )
 # BSD paste (macOS) can't read stdin without a file operand — filter in shell
 RUSTLESS_PATH=""
