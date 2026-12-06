@@ -1,5 +1,11 @@
 # Hybrid Language: Development Plan
 
+## Contributor validation - complete queue snapshots (2026-12-03)
+
+- Base `42878b7a`: a GraphQL error on any page previously exited successfully and published an empty or partial queue over the previous snapshot. The collector now exits nonzero before publication and preserves existing bytes, including responses containing both data and errors.
+- Eight offline tests exercise first/later-page errors, partial data, absent output, successful pagination, empty queues, empty error arrays, and a real Python subprocess exit. Original: five failures / three passes; fixed: eight passes. Requests use fixtures and a dummy token; no live API calls. The suite is explicitly registered in quick CI. Upstream CI and review remain pending; no award or payment is claimed.
+- Full native Windows validation: Rust workspace 3291 passed, hyb build passed, corpus 139/139, differential 47/47 build-and-run plus 92/92 reject (FULL AGREEMENT). Rust 1.99.0, Go 1.26.9, GCC 16.2.0. Initial differential attempts failed two bridge builds because GCC could not handle Unicode tool/temp paths; rerun passed with a temporary ASCII drive alias and explicit compiler/library paths pointing to the same files. No source or tests were changed for this environment correction. Registration, conflict-marker, guarantees, evidence-link and scoped diff checks pass; independent review found no important issues.
+
 ## Contributor validation — triage board target (2026-11-06)
 
 - Base `973453c5`: an offline `cmd_board` reproduction overwrote an unrelated issue that quoted the board marker and ranked first in search. Posting now validates the configured `board_issue` (940 for this repository), or requires one trusted exact-title/marker candidate from a complete search. Missing, closed, invalid and ambiguous targets fail before a write. Twelve offline tests pass; baseline produced 15 failed subtest assertions and three passing controls. No live GitHub writes or compiler tests were run; hosted CI, review and any bounty award remain pending.
