@@ -478,8 +478,10 @@ impl Parser {
             }
             let payload = if self.eat_punct("(") {
                 let t = self.parse_type()?;
-                if !self.at_punct(")") {
-                    return self.err("multiple payload types are outside the corpus surface");
+                if self.at_punct(",") {
+                    return self.err(
+                        "enum variant payload supports only one type; expected `)`, found `,`",
+                    );
                 }
                 self.expect_punct(")")?;
                 Some(t)
@@ -3947,6 +3949,38 @@ fn main() {
 
         let r2 = parse_file("t.hy", "fn main() { if x { ");
         assert!(r2.is_err());
+    }
+
+    #[test]
+    fn enum_payload_requires_closing_parenthesis() {
+        for (src, found) in [
+            ("enum value { item(int }", "`}`"),
+            ("enum value { item(int", "end of file"),
+        ] {
+            let diagnostics = parse_file("t.hy", src).unwrap_err();
+            let first = &diagnostics[0];
+            assert_eq!(first.code, "HYB-E0002");
+            assert!(
+                first
+                    .message
+                    .contains(&format!("expected `)`, found {found}")),
+                "{src}: {first:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn enum_payload_diagnostic_explains_single_type_limit() {
+        let src = "enum value { item(int, string) }";
+        let diagnostics = parse_file("t.hy", src).unwrap_err();
+        let first = &diagnostics[0];
+        assert_eq!(first.code, "HYB-E0002");
+        assert!(
+            first
+                .message
+                .contains("enum variant payload supports only one type"),
+            "{src}: {first:?}"
+        );
     }
 
     #[test]
