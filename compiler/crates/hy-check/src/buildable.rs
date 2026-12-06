@@ -2861,6 +2861,15 @@ impl<'a> Collector<'a> {
             PlaceKind::Field { base, name } => {
                 let bk = self.kind_of_place(base);
                 self.check_field_selector_kind(&base.render(), name, &bk, p.span);
+                // `pt.v = 3` with `pt` the struct type: the same undefined
+                // method expression as in value position.
+                if let PlaceKind::Ident(tn) = &base.kind {
+                    let base_expr = Expr::Ident {
+                        name: tn.clone(),
+                        span: base.span,
+                    };
+                    self.check_pointer_method_receiver(&base_expr, name, p.span);
+                }
                 self.check_range_copy_write(p);
                 self.place_read(p);
             }
@@ -8981,16 +8990,28 @@ impl<'a> Collector<'a> {
                             "a method with a pointer receiver cannot be called or bound as a value-type method expression: call it on an addressable value or pointer",
                         );
                     }
-                } else if self.ck.structs.contains_key(tn.as_str())
+                } else if self.ck.struct_type_params.contains_key(tn.as_str())
+                    && !self.ck.type_aliases.contains_key(tn.as_str())
                     && !self.ck.fns.contains_key(&format!("{tn}.{head}"))
                 {
                     // A struct has no promoted methods (no embedding), so a
                     // selector on the type itself that names no declared
                     // method or associated fn is not a method expression.
+                    // (`struct_type_params` also holds field-less structs.)
+                    let what = if self
+                        .ck
+                        .structs
+                        .get(tn.as_str())
+                        .is_some_and(|fs| fs.iter().any(|(f, _)| f == head))
+                    {
+                        "method"
+                    } else {
+                        "field or method"
+                    };
                     self.emit_e1002(
                         span,
                         format!(
-                            "`{tn}.{name}` is undefined — `{tn}` has no method `{name}`; Go refuses `{tn}.{name} undefined (type {tn} has no method {name})` (HYB-E1002)"
+                            "`{tn}.{name}` is undefined — `{tn}` has no method `{name}`; Go refuses `{tn}.{name} undefined (type {tn} has no {what} {name})` (HYB-E1002)"
                         ),
                         "declare the method on the type, or select it from a value (`v.field`)",
                     );

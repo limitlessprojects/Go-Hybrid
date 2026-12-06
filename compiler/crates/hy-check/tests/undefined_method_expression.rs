@@ -19,12 +19,23 @@ fn undefined_method_expression_rejects() {
         Verdict::Reject
     );
     assert_eq!(verdict("    fmt.println(pt.v)\n"), Verdict::Reject);
+    // A store target selects the same way.
+    assert_eq!(verdict("    pt.v = 3\n"), Verdict::Reject);
+    // A field-less struct has no methods either.
+    let src = "struct e {\n}\n\nfn main() {\n    f := e.nope\n    fmt.println(f)\n}\n";
+    let r = check_file(&parse_file("t.hy", src).expect("parses"));
+    assert_eq!(r.verdict, Verdict::Reject, "{:?}", r.diagnostics);
 }
 
 #[test]
 fn declared_method_and_associated_fn_accept() {
     assert_eq!(
         verdict("    f := pt.get\n    fmt.println(f(pt.origin()), pt.get(pt{v: 2}))\n"),
+        Verdict::Accept
+    );
+    // A local named like the type is a value: `pt.v` reads its field.
+    assert_eq!(
+        verdict("    pt := pt{v: 5}\n    pt.v = 6\n    fmt.println(pt.v)\n"),
         Verdict::Accept
     );
 }
