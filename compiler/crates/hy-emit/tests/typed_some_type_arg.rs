@@ -73,3 +73,46 @@ fn main() {
 "#;
     assert_eq!(run("b", src), "2.5 7 0.5 x\n");
 }
+
+/// A type name a local or param shadows is no longer a type at the use
+/// site, so `some` stays bare there (Go infers the same `T`). A nested
+/// `some(some(1))` and a result through an alias spell `T` too.
+#[test]
+fn some_with_shadowed_type_names_nested_and_alias_results() {
+    let src = r#"package main
+
+type score = int
+type user_id = int
+type of = option[f64]
+
+struct user {
+    id option[user_id]
+}
+
+fn best(score score) option[score] {
+    if score > 3 {
+        return some(0)
+    }
+    return some(score)
+}
+
+fn shadow_int() option[int] {
+    int := 3
+    _ = int
+    return some(1)
+}
+
+fn aliased() of {
+    return some(1)
+}
+
+fn main() {
+    user_id := 7
+    u := user{id: some(0)}
+    var n option[option[f64]] = some(some(1))
+    fmt.println(best(5).unwrap(), best(1).unwrap(), user_id, u.id.unwrap(), shadow_int().unwrap())
+    fmt.println(n.unwrap().unwrap() / 2, aliased().unwrap() / 2)
+}
+"#;
+    assert_eq!(run("c", src), "0 1 7 0 1\n0.5 0.5\n");
+}
