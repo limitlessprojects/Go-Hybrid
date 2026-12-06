@@ -21,6 +21,7 @@ import json
 import re
 import sys
 from pathlib import Path
+from urllib.parse import unquote
 
 TABLE_HEADING = "## The claims table"
 ROW_RE = re.compile(r"^\|\s*(\d+)\s*\|")
@@ -104,7 +105,8 @@ def check(root):
             if not is_checkable(target):
                 continue
             links += 1
-            path = target.split("#", 1)[0]
+            # Only an unencoded '#' separates the URL fragment from the path.
+            path = unquote(target.split("#", 1)[0])
             resolved = root / path
             if not resolved.is_file():
                 issues.append({"row": row_number, "kind": "missing", "target": path})
