@@ -1409,17 +1409,23 @@ impl<'a> Collector<'a> {
             _ => None,
         }
     }
-    /// #1031 — the exact predeclared numeric spelling of a type expression.
-    /// A user-declared struct/enum/alias of that name is not the predeclared
-    /// type, so it fails open.
+    /// #1031 / #3125 — the exact numeric spelling, including type aliases.
+    /// Structs, enums and aliases of non-numeric types carry no scalar claim.
     fn scalar_of_type_name(&self, name: &str) -> Option<&'static str> {
-        if self.ck.structs.contains_key(name)
-            || self.ck.enums.contains_key(name)
-            || self.ck.type_aliases.contains_key(name)
-        {
-            return None;
+        let mut name = name;
+        // A non-cyclic chain visits at most every alias once. One extra
+        // iteration resolves its terminal name; cycles terminate with None.
+        for _ in 0..=self.ck.type_aliases.len() {
+            if self.ck.structs.contains_key(name) || self.ck.enums.contains_key(name) {
+                return None;
+            }
+            match self.ck.type_aliases.get(name) {
+                Some(TypeExpr::Named { name: target, .. }) => name = target,
+                Some(_) => return None,
+                None => return canonical_numeric_name(name),
+            }
         }
-        canonical_numeric_name(name)
+        None
     }
 
     fn scalar_of_ty(&self, ty: &TypeExpr) -> Option<&'static str> {
@@ -1485,7 +1491,7 @@ impl<'a> Collector<'a> {
     }
 
     /// #1031 — exact result types of a call whose callee is provably known:
-    /// a non-generic top-level function, or a predeclared numeric conversion
+    /// a non-generic top-level function, or a numeric conversion (including aliases)
     /// `T(x)`. A local binding of the callee name shadows both (fail-open).
     fn call_result_scalars(
         &self,
@@ -1508,20 +1514,17 @@ impl<'a> Collector<'a> {
             }
             return Some(fd.results.iter().map(|r| self.scalar_of_ty(&r.ty)).collect());
         }
+        // A numeric alias can shadow a predeclared function such as min/max.
+        if args.len() == 1 {
+            if let Some(s) = self.scalar_of_type_name(name) {
+                return Some(vec![Some(s)]);
+            }
+        }
         if name == "min" || name == "max" {
             let res_scalar = args
                 .iter()
                 .find_map(|a| self.typed_value_scalar(&a.value));
             return Some(vec![res_scalar]);
-        }
-        if args.len() == 1
-            && !self.ck.structs.contains_key(name.as_str())
-            && !self.ck.enums.contains_key(name.as_str())
-            && !self.ck.type_aliases.contains_key(name.as_str())
-        {
-            if let Some(s) = canonical_numeric_name(name) {
-                return Some(vec![Some(s)]);
-            }
         }
         None
     }
@@ -6029,13 +6032,13 @@ impl<'a> Collector<'a> {
     /// #2796 — the destination element type of `append`'s first argument,
     /// canonicalised to its Go numeric name (`i64` → `int64`, `f32` →
     /// `float32`, `byte` → `uint8`) so it can be compared against
-    /// `typed_value_scalar`. `None` when the spelling is not a predeclared
-    /// numeric type, so user types and unknown shapes fail open.
+    /// `typed_value_scalar`. Numeric aliases resolve to their underlying
+    /// scalar; non-numeric types and unknown shapes carry no scalar claim.
     fn append_dest_scalar(&self, first: &Expr) -> Option<&'static str> {
         self.container_elem_scalar_of_expr(first).or_else(|| {
             self.slice_element_type_name(first)
                 .as_deref()
-                .and_then(canonical_numeric_name)
+                .and_then(|name| self.scalar_of_type_name(name))
         })
     }
 
