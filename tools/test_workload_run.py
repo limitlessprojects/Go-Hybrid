@@ -1,4 +1,5 @@
 """Offline failure-propagation and scratch-isolation checks for the workload runner."""
+import csv
 from pathlib import Path
 import os
 import subprocess
@@ -70,6 +71,26 @@ else:
     sys.exit(0)
 output.parent.mkdir(parents=True, exist_ok=True)
 output.write_text("#!/bin/sh\\nprintf '%s\\\\n' 'run " + output.name + "' >> \\\"$TRACE\\\"\\n")
+rows = {
+    "wl-go": [
+        "load p50=10ns p99=20ns mean=12.5ns n=100",
+        "alloc p50=30ns p99=40ns mean=32.0ns n=32",
+    ],
+    "workloads": [
+        "alloc p50=31ns p99=41ns mean=33.0ns n=32",
+        "load p50=11ns p99=21ns mean=13.0ns n=100",
+    ],
+    "wl-hy-load": ["load p50=12ns p99=22ns mean=1.4e+01ns n=100"],
+    "wl-hy-alloc": ["alloc p50=32ns p99=42ns mean=34ns n=32"],
+}[output.name]
+if output.name == "wl-hy-alloc":
+    if os.environ.get("METRIC_CASE") == "missing":
+        rows = []
+    elif os.environ.get("METRIC_CASE") == "duplicate":
+        rows = rows * 2
+with output.open("a") as script:
+    for row in rows:
+        script.write("printf '%s\\\\n' '" + row + "'\\n")
 output.chmod(0o755)
 '''
         for tool in ("go", "cargo", "hyb"):
@@ -78,19 +99,21 @@ output.chmod(0o755)
             path.chmod(0o755)
         self.trace = self.root / "trace"
 
-    def triplet_env(self, failure=""):
+    def triplet_env(self, failure="", metric_case=""):
         return {
             "PATH": str(self.bin) + os.pathsep + os.defpath,
             "HOME": str(self.root / "home"),
             "HYB": str(self.bin / "hyb"),
             "TRACE": str(self.trace),
             "FAIL_STAGE": failure,
+            "METRIC_CASE": metric_case,
             "TMPDIR": str(self.scratch),
         }
 
-    def run_triplet(self, failure=""):
+    def run_triplet(self, failure="", output=None, metric_case=""):
         result = subprocess.run(
-            ["bash", str(self.runner)], env=self.triplet_env(failure), cwd=self.root,
+            ["bash", str(self.runner), *([str(output)] if output is not None else [])],
+            env=self.triplet_env(failure, metric_case), cwd=self.root,
             capture_output=True, text=True, timeout=10,
         )
         trace = self.trace.read_text().splitlines()
@@ -101,6 +124,41 @@ output.chmod(0o755)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("run wl-hy-load", trace)
         self.assertIn("run wl-hy-alloc", trace)
+
+    def test_csv_contains_all_six_metrics_with_original_values(self):
+        output = self.root / "workload results.csv"
+        result, _ = self.run_triplet(output=output)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        with output.open(newline="") as stream:
+            rows = list(csv.reader(stream))
+        self.assertEqual(rows, [
+            ["lang", "workload", "p50_ns", "p99_ns", "mean_ns", "n"],
+            ["go", "load", "10", "20", "12.5", "100"],
+            ["go", "alloc", "30", "40", "32.0", "32"],
+            ["rust", "alloc", "31", "41", "33.0", "32"],
+            ["rust", "load", "11", "21", "13.0", "100"],
+            ["hybrid", "load", "12", "22", "1.4e+01", "100"],
+            ["hybrid", "alloc", "32", "42", "34", "32"],
+        ])
+        self.assertIn("alloc p50=32ns p99=42ns mean=34ns n=32", result.stdout)
+
+    def test_invalid_csv_metrics_preserve_previous_report(self):
+        for case in ("missing", "duplicate"):
+            with self.subTest(case=case):
+                output = self.root / "metrics.csv"
+                output.write_text("previous report\n")
+                result, _ = self.run_triplet(output=output, metric_case=case)
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("hybrid/alloc", result.stderr)
+                self.assertEqual(output.read_text(), "previous report\n")
+
+    def test_build_failure_in_csv_mode_preserves_previous_report(self):
+        output = self.root / "metrics.csv"
+        output.write_text("previous report\n")
+        result, trace = self.run_triplet("hyb build load", output=output)
+        self.assertEqual(result.returncode, 17, result.stdout + result.stderr)
+        self.assertNotIn("hyb build alloc", trace)
+        self.assertEqual(output.read_text(), "previous report\n")
 
     def test_load_build_failure_stops_before_alloc_build(self):
         result, trace = self.run_triplet("hyb build load")
