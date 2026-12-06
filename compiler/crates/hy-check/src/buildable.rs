@@ -7552,6 +7552,35 @@ impl<'a> Collector<'a> {
         false
     }
 
+    /// Go constant expression: literals, consts, and float conversions or
+    /// `min`/`max` of constants (which `const_float_fold` does not fold).
+    fn is_go_const_expr(&self, e: &Expr) -> bool {
+        match unwrap_parens(e) {
+            Expr::Lit { .. } => true,
+            Expr::Ident { name, .. } => {
+                !self.is_non_const_local(name) && self.lookup_kind(name).is_some()
+            }
+            Expr::Unary {
+                op: UnOp::Neg,
+                operand,
+                ..
+            } => self.is_go_const_expr(operand),
+            Expr::Binary { lhs, rhs, .. } => {
+                self.is_go_const_expr(lhs) && self.is_go_const_expr(rhs)
+            }
+            Expr::Call { callee, args, .. } => {
+                matches!(unwrap_parens(callee), Expr::Ident { name, .. }
+                    if matches!(name.as_str(), "f64" | "f32" | "float64" | "float32" | "min" | "max")
+                        && self.lookup_kind(name).is_none()
+                        && !self.ck.fns.contains_key(name.as_str()))
+                    && args
+                        .iter()
+                        .all(|a| !a.spread && self.is_go_const_expr(&a.value))
+            }
+            _ => false,
+        }
+    }
+
     fn expr_has_non_const_local(&self, e: &Expr) -> bool {
         match unwrap_parens(e) {
             Expr::Ident { name, .. } => self.is_non_const_local(name),
@@ -8338,6 +8367,33 @@ impl<'a> Collector<'a> {
                                         name
                                     ),
                                     &format!("pass an integer or numeric expression to `time.{}`", name),
+                                );
+                            } else if self.kind_of_expr(bare) == OpKind::Float
+                                // `n * 2.0` with a typed int operand already gets the
+                                // mixed-operand error.
+                                && !matches!(bare, Expr::Binary { lhs, rhs, .. }
+                                    if [lhs, rhs].iter().any(|o| self.kind_of_expr(o) == OpKind::Int
+                                        && !self.is_untyped_int_const(o)))
+                                && match self.ck.const_float_fold(bare, None) {
+                                    // f64 folding drifts from Go's exact constants
+                                    // (`4.35 * 100`); allow 2 ulp. ponytail: fractions
+                                    // below that (`1e16 + 0.5`) still pass check.
+                                    Some(v) => !(v.is_finite()
+                                        && (v - v.round()).abs()
+                                            <= 2.0 * f64::EPSILON * v.abs().max(1.0)),
+                                    // Unfoldable constants (`f64(2)`) fail open.
+                                    None => !self.is_go_const_expr(bare),
+                                }
+                            {
+                                // Lowered to `time.Duration(n) * time.{Unit}`: Go refuses a
+                                // fractional constant and truncates a float variable (1.5 → 1s).
+                                self.emit_e1002(
+                                    span,
+                                    format!(
+                                        "`time.{}` takes an integer count, found a float — the emitted `time.Duration(n)` conversion would truncate it or fail `go build` (HYB-E1002)",
+                                        name
+                                    ),
+                                    "pass a whole count in a smaller unit, e.g. `time.milliseconds(int(secs * 1000))`",
                                 );
                             }
                         }
