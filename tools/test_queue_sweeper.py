@@ -40,10 +40,12 @@ def reopen_event(at):
 class ReviewWindowPolicyTests(unittest.TestCase):
     def run_sweep(self, *, created_at=stamp(NOW - timedelta(days=20)),
                   updated_at=stamp(NOW - timedelta(hours=1)), pages=None,
-                  labels=(), protected=(), dry=True, extra_args=()):
+                  labels=(), protected=(), dry=True, extra_args=(),
+                  latest_response=None):
         pr = {"number": 42, "created_at": created_at, "updated_at": updated_at,
               "labels": [{"name": name} for name in labels],
-              "title": "Offline contribution", "user": {"login": "fixture"}}
+              "title": "Offline contribution", "user": {"login": "fixture"},
+              "state": "open", "merged_at": None}
         pages = pages or {}
         reads = []
         self.writes = []
@@ -59,6 +61,8 @@ class ReviewWindowPolicyTests(unittest.TestCase):
                 return 200, {"open_issues_count": 0}
             if path.startswith("/repos/example/project/pulls?"):
                 return 200, [pr]
+            if path == "/repos/example/project/pulls/42":
+                return latest_response if latest_response is not None else (200, pr)
             prefix = "/repos/example/project/issues/42/events?per_page=100&page="
             if path.startswith(prefix):
                 return pages.get(int(path[len(prefix):]), (200, []))
@@ -177,6 +181,114 @@ class ReviewWindowPolicyTests(unittest.TestCase):
                 comment = self.writes[1][2]["body"]
                 self.assertIn(f"review window ({window} days)", comment)
                 self.assertNotIn("20 days", comment)
+
+    def latest_pr(self):
+        return dict(number=42, state="open", merged_at=None,
+                    created_at=stamp(NOW - timedelta(days=20)),
+                    updated_at=stamp(NOW - timedelta(hours=1)), labels=[])
+
+    def test_newly_protected_label_prevents_snapshot_candidate_closure(self):
+        for label in SWEEPER.PROTECTED_LABELS:
+            with self.subTest(label=label):
+                latest = self.latest_pr()
+                latest["labels"] = [{"name": label}]
+                output, reads = self.run_sweep(dry=False, latest_response=(200, latest))
+                self.assert_due(output, 1)  # The original snapshot was eligible.
+                self.assertEqual(self.writes, [], output)
+                self.assertIn("/repos/example/project/pulls/42", reads)
+
+    def test_closed_or_merged_candidate_is_not_patched_or_commented(self):
+        for changes in ({"state": "closed"}, {"merged_at": stamp(NOW)}):
+            with self.subTest(changes=changes):
+                latest = self.latest_pr()
+                latest.update(changes)
+                output, _ = self.run_sweep(dry=False, latest_response=(200, latest))
+                self.assertEqual(self.writes, [], output)
+
+    def test_fresh_reopen_after_snapshot_is_checked_before_close(self):
+        latest = self.latest_pr()
+        output, reads = self.run_sweep(
+            dry=False, updated_at=stamp(CUTOFF - timedelta(days=1)),
+            latest_response=(200, latest), pages={1: (200, [reopen_event(NOW)])})
+        self.assert_due(output, 1)
+        self.assertEqual(self.writes, [], output)
+        self.assertTrue(any("/events" in path for path in reads))
+
+    def test_unreadable_or_malformed_latest_candidate_is_never_closed(self):
+        bad_labels = self.latest_pr()
+        bad_labels["labels"] = [None]
+        bad_created = self.latest_pr()
+        bad_created["created_at"] = "invalid"
+        wrong_pr = self.latest_pr()
+        wrong_pr["number"] = 43
+        for response in ((403, None), (404, None), (200, None),
+                         (200, []), (200, {}), (200, bad_labels),
+                         (200, bad_created), (200, wrong_pr)):
+            with self.subTest(response=response):
+                output, _ = self.run_sweep(dry=False, latest_response=response)
+                self.assertEqual(self.writes, [], output)
+
+    def test_unverifiable_refreshed_reopen_history_keeps_candidate(self):
+        output, _ = self.run_sweep(
+            dry=False, updated_at=stamp(CUTOFF - timedelta(days=1)),
+            latest_response=(200, self.latest_pr()), pages={1: (403, None)})
+        self.assert_due(output, 1)
+        self.assertEqual(self.writes, [], output)
+
+    def test_still_stale_candidate_can_close_after_latest_read(self):
+        output, reads = self.run_sweep(dry=False)
+        self.assertIn("/repos/example/project/pulls/42", reads)
+        self.assertEqual([method for _, method, _ in self.writes], ["PATCH", "POST"])
+        self.assertIn("DONE: closed=1 fails=0", output)
+
+    def test_dry_run_does_not_refresh_or_mutate_candidates(self):
+        output, reads = self.run_sweep(dry=True)
+        self.assertEqual(self.writes, [])
+        self.assertNotIn("/repos/example/project/pulls/42", reads)
+        self.assertIn("DRY RUN", output)
+
+    def test_later_candidate_protected_during_first_close_survives(self):
+        first = self.latest_pr()
+        second = self.latest_pr()
+        second["number"] = 43
+        writes = []
+        first_closed = False
+
+        def offline_api(path, method="GET", body=None):
+            nonlocal first_closed
+            if method != "GET":
+                writes.append((path, method))
+                if method == "PATCH" and path.endswith("/42"):
+                    first_closed = True
+                return (200, {}) if method == "PATCH" else (201, {})
+            if path.startswith("/repos/example/project/pulls?"):
+                return 200, [first, second]
+            if path == "/repos/example/project/pulls/42":
+                return 200, first
+            if path == "/repos/example/project/pulls/43":
+                latest = dict(second)
+                if first_closed:
+                    latest["labels"] = [{"name": "triage:keep"}]
+                return 200, latest
+            if "/events?" in path:
+                return 200, []
+            if path == "/repos/example/project":
+                return 200, {"open_issues_count": 0}
+            raise AssertionError(f"unexpected API path: {path}")
+
+        with patch.object(SWEEPER, "TOK", "offline-fixture"), \
+             patch.object(SWEEPER, "REPO", "example/project"), \
+             patch.object(SWEEPER, "datetime", FixedDateTime), \
+             patch.object(SWEEPER, "api", side_effect=offline_api), \
+             patch.object(SWEEPER.time, "sleep"), \
+             patch.object(SWEEPER, "config_protected_numbers", return_value=set()), \
+             patch.object(sys, "argv", ["queue_sweeper"]), \
+             contextlib.redirect_stdout(io.StringIO()):
+            SWEEPER.main()
+        self.assertEqual(writes, [
+            ("/repos/example/project/pulls/42", "PATCH"),
+            ("/repos/example/project/issues/42/comments", "POST"),
+        ])
 
 
 if __name__ == "__main__":
