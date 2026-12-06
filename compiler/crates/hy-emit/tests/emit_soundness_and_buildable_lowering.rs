@@ -91,6 +91,20 @@ fn main() {
 }
 
 #[test]
+fn duration_divisor_emits_identically_with_parenthesized_callee_or_package() {
+    let render = |callee: &str| {
+        emit_src(&format!(
+            "fn main() {{\n    a := 12\n    b := 3\n    ratio := time.seconds(a) / {callee}(b)\n    fmt.println(int(ratio))\n}}\n"
+        ))
+    };
+    // The plain case's Go grouping is pinned by the test above.
+    let plain = render("time.seconds");
+    for callee in ["(time.seconds)", "(time).seconds", "(((time).seconds))"] {
+        assert_eq!(render(callee), plain, "grouping changed for {callee}");
+    }
+}
+
+#[test]
 fn emit_fn_clears_var_tables_registers_receiver_and_respects_shadowed_pkg_roots() {
     let go = emit_src(
         "\
