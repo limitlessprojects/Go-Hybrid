@@ -13,12 +13,10 @@ down.
    with no logs — blocking every open pull request, because a PR is tested
    against its base.
 
-2. A column-zero line inside `.github/workflows/*.{yml,yaml}` that is not a
-   top-level key. Workflow files are a mapping at column zero, so a stray
-   column-zero line is a parse error, and the most likely source is a
-   duplicated shell line pasted out of a `run: |` block (the indentation is
-   lost on the way through a tool round-trip, and the block scalar ends one
-   line early). This is the same outage as (1) with different bytes.
+2. A stray column-zero line inside `.github/workflows/*.{yml,yaml}`.
+   Items in an `on` event list can align with its key. Other unexpected
+   column-zero lines can come from a shell command pasted out of a `run: |`
+   block, ending the scalar early and potentially breaking the workflow.
 
 Both classes have occurred on `main` for real.
 
@@ -51,11 +49,14 @@ TEXT_EXTS = {
 # Files with no extension that still matter.
 TEXT_NAMES = {"Makefile", "Dockerfile", "LICENSE", "NOTICE"}
 
-# A workflow file is a mapping at column zero, so every column-zero line must
-# be a key, a comment, or a document marker. Anything else is a parse error.
 WORKFLOW_DIR = os.path.join(".github", "workflows")
 WORKFLOW_EXTS = {".yml", ".yaml"}
 WORKFLOW_EXT = ".yml"
+ON_LIST_KEY_RE = re.compile(r"""(?:on|'on'|"on")[ \t]*:(?:[ \t]+#.*)?[ \t]*""")
+ON_LIST_ITEM_RE = re.compile(
+    r"""-[ \t]+(?:[a-z][a-z0-9_]*|'[a-z][a-z0-9_]*'|"[a-z][a-z0-9_]*")"""
+    r"(?:[ \t]+#.*)?[ \t]*"
+)
 TOP_LEVEL_KEY_RE = re.compile(
     r"^(?:[A-Za-z_][A-Za-z0-9_.\-]*|'[^'\n]+'|\"[^\"\n]+\")\s*:"
 )
@@ -94,26 +95,22 @@ def scan_file(path):
 
 
 def scan_workflow_file(path):
-    """Return [(line_no, line)] for column-zero lines that cannot be YAML.
-
-    A workflow's top level is a mapping, so a non-blank line with zero
-    indentation is only legal if it opens a key, is a comment, or is a
-    document marker. Anything else — most often a shell line that fell out of
-    a `run: |` block — makes the whole workflow unparseable, which is the
-    failure this check exists to catch.
-    """
+    """Report unexpected column-zero workflow lines, such as stray shell text."""
     hits = []
+    in_on_list = False
     try:
         with open(path, encoding="utf-8") as f:
             for n, line in enumerate(f, 1):
                 stripped = line.rstrip("\n")
-                if not stripped.strip():
+                if not stripped.strip() or stripped.lstrip().startswith("#"):
                     continue
+                if in_on_list and ON_LIST_ITEM_RE.fullmatch(stripped):
+                    continue
+                in_on_list = bool(ON_LIST_KEY_RE.fullmatch(stripped))
                 if stripped[0] in " \t":
                     continue
                 if (
-                    stripped.startswith("#")
-                    or stripped.startswith("---")
+                    stripped.startswith("---")
                     or stripped.startswith("...")
                     or stripped.startswith("%")
                 ):
@@ -187,9 +184,8 @@ def main():
         for rel, n, line, _ in broken:
             print(f"  {rel}:{n}: {line}", file=sys.stderr)
         print(
-            "A workflow's top level is a mapping, so every line at column "
-            "zero must open a key. This line cannot parse, which makes the "
-            "whole workflow invalid and creates no jobs at all.",
+            "Unexpected content at column zero can make the workflow invalid. "
+            "Check the top-level keys, event list, and indentation of run blocks.\n",
             file=sys.stderr,
         )
     return 1
