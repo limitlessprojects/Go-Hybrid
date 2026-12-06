@@ -474,12 +474,26 @@ impl<'a> Checker<'a> {
     fn shift_context_consts<'e>(&self, e: &'e Expr, st: Option<&FnState>) -> Vec<&'e Expr> {
         let is_const = |x: &Expr| !matches!(self.const_int_fold_expr(x, st), ConstFold::NotConst);
         match unwrap_parens(e) {
+            // Only a count that provably isn't constant (it reads a variable):
+            // Go folds `300 >> len("ab")` whole, so unfoldable calls fail open.
             Expr::Binary {
                 op: BinOp::Shl | BinOp::Shr,
                 lhs,
                 rhs,
                 ..
-            } if !is_const(rhs) && is_const(lhs) => vec![&**lhs],
+            } if is_const(lhs) => {
+                if !is_const(rhs) && self.expr_has_local_or_binder(rhs) {
+                    vec![&**lhs]
+                } else {
+                    Vec::new()
+                }
+            }
+            // A non-constant shift lhs (`(300 << s) >> s`) takes the context type too.
+            Expr::Binary {
+                op: BinOp::Shl | BinOp::Shr,
+                lhs,
+                ..
+            } => self.shift_context_consts(lhs, st),
             Expr::Binary {
                 op:
                     BinOp::Add
