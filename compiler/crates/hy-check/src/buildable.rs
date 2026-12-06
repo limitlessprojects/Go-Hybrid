@@ -8988,13 +8988,36 @@ impl<'a> Collector<'a> {
 
     fn check_field_selector(&mut self, base: &Expr, name: &str, span: Span) {
         if let Expr::Ident { name: ident_name, .. } = unwrap_parens(base) {
-            if self.is_imported_pkg_root(ident_name)
-                || self.ck.enums.contains_key(ident_name.as_str())
-                || self.ck.structs.contains_key(ident_name.as_str())
-                || self.ck.type_aliases.contains_key(ident_name.as_str())
-                || self.ck.struct_type_params.contains_key(ident_name.as_str())
-            {
-                return;
+            let is_local = self.lookup_kind(ident_name).is_some()
+                || self.scopes.iter().any(|s| s.contains_key(ident_name));
+            if !is_local {
+                if self.ck.structs.contains_key(ident_name.as_str()) {
+                    let head = Checker::base_named_type_str(name);
+                    let assoc_key = format!("{}.{}", ident_name, head);
+                    let has_method = self
+                        .ck
+                        .method_decls
+                        .contains_key(&(ident_name.clone(), head.to_string()));
+                    let has_assoc = self.ck.fns.contains_key(&assoc_key);
+                    if !has_method && !has_assoc {
+                        self.emit_e1002(
+                            span,
+                            format!(
+                                "`{}.{}` undefined (type `{}` has no field or method `{}`) — Go refuses `{}.{} undefined` (HYB-E1002)",
+                                ident_name, name, ident_name, name, ident_name, name
+                            ),
+                            "declare a method (`fn (self T) name(...)`) or associated function (`fn T.name(...)`) on the struct type",
+                        );
+                    }
+                    return;
+                }
+                if self.is_imported_pkg_root(ident_name)
+                    || self.ck.enums.contains_key(ident_name.as_str())
+                    || self.ck.type_aliases.contains_key(ident_name.as_str())
+                    || self.ck.struct_type_params.contains_key(ident_name.as_str())
+                {
+                    return;
+                }
             }
         }
         let bk = self.kind_of_expr(base);
