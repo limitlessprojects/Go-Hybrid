@@ -1,5 +1,10 @@
 # Hybrid Language: Development Plan
 
+## Contributor validation — root-level claims links (#5213)
+
+- Bare local filenames now follow the same evidence-file checks as their `./` spellings. New fixture subcases fail six assertions on baseline; after the fix all 12 claims-link tests pass. The real claims table, test-registration guard and whitespace check pass. This fixes the report by DonRyuzaki; it is not a new first-report claim. Compiler/corpus/differential suites and hosted CI were not run for this tooling-only change.
+
+
 ## Contributor validation — triage board target (2026-11-06)
 
 - Base `973453c5`: an offline `cmd_board` reproduction overwrote an unrelated issue that quoted the board marker and ranked first in search. Posting now validates the configured `board_issue` (940 for this repository), or requires one trusted exact-title/marker candidate from a complete search. Missing, closed, invalid and ambiguous targets fail before a write. Twelve offline tests pass; baseline produced 15 failed subtest assertions and three passing controls. No live GitHub writes or compiler tests were run; hosted CI, review and any bounty award remain pending.
