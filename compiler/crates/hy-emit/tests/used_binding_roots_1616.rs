@@ -40,3 +40,26 @@ fn escaped_quotes_keep_the_rest_scannable() {
 fn import_path_alone_is_not_a_call() {
     assert!(used_binding_roots("import \"hybrid.program/jsonbinding\"").is_empty());
 }
+
+#[test]
+fn package_emission_reports_only_actual_rust_imports() {
+    let file = hy_syntax::parse_file(
+        "bindings.hy",
+        r#"
+import "rust/serde_json"
+import "rust/sha3"
+
+pub fn digest() error {
+    _ = sha3.digest256("x")?
+    return nil
+}
+"#,
+    )
+    .unwrap();
+    let emitted =
+        hy_emit::emit_go_for_build(&file, Some(("pkg", "example.com/consumer")), false).unwrap();
+    assert_eq!(emitted.rust_bindings, ["sha3binding"]);
+    assert!(emitted.source.contains("\"example.com/consumer/sha3binding\""));
+    assert!(!emitted.source.contains("jsonbinding"));
+    assert!(emitted.proof.is_none());
+}
