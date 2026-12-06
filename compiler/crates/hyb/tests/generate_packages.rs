@@ -91,6 +91,24 @@ fn test_only_siblings_do_not_select_a_production_package() {
 }
 
 #[test]
+fn e9002_explains_how_to_supply_the_missing_package() {
+    let m = Module::new("explain-e9002");
+    let generate = m.hyb(&["generate", "."]);
+    assert!(!generate.status.success());
+    assert!(String::from_utf8_lossy(&generate.stderr).contains("HYB-E9002"));
+
+    let explain = m.hyb(&["explain", "E9002"]);
+    assert_success(&explain);
+    let help = String::from_utf8(explain.stdout).unwrap();
+    assert!(help.contains("non-test"), "{help}");
+    assert!(!help.contains("hyb vendor-runtime"), "{help}");
+
+    m.write("doc.go", "package calc\n");
+    assert_success(&m.hyb(&["generate", "."]));
+    assert_success(&m.hyb(&["generate", "--check", "."]));
+}
+
+#[test]
 fn conflicting_non_test_packages_still_reject() {
     let m = Module::new("conflict");
     m.write("app.go", "package demo\n");
