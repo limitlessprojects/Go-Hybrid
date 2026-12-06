@@ -9220,6 +9220,8 @@ impl<'a> Collector<'a> {
                 }
             }
             "len" => {
+                const OPERAND_HELP: &str =
+                    "`len` accepts a string, slice, array, pointer to an array, map, `set[T]`, or channel";
                 if args.len() != 1 {
                     return; // arity handled by builtins.rs
                 }
@@ -9235,7 +9237,7 @@ impl<'a> Collector<'a> {
                             op.render(),
                             tp
                         ),
-                        "`len` accepts a string, slice, array, map, or channel",
+                        OPERAND_HELP,
                     );
                     return;
                 }
@@ -9260,11 +9262,13 @@ impl<'a> Collector<'a> {
                             op.render(),
                             ak.label()
                         ),
-                        "`len` accepts a string, slice, array, map, or channel",
+                        OPERAND_HELP,
                     );
                 }
             }
             "cap" => {
+                const OPERAND_HELP: &str =
+                    "`cap` accepts a slice, array, pointer to an array, or channel — maps and strings have no capacity";
                 if args.len() != 1 {
                     return; // arity handled by builtins.rs
                 }
@@ -9280,7 +9284,7 @@ impl<'a> Collector<'a> {
                             op.render(),
                             tp
                         ),
-                        "`cap` accepts a slice, array, or channel — maps and strings have no capacity",
+                        OPERAND_HELP,
                     );
                     return;
                 }
@@ -9300,7 +9304,7 @@ impl<'a> Collector<'a> {
                             op.render(),
                             ak.label()
                         ),
-                        "`cap` accepts a slice, array, or channel — maps and strings have no capacity",
+                        OPERAND_HELP,
                     );
                 }
             }
