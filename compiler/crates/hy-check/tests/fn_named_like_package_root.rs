@@ -19,3 +19,21 @@ fn curated_dotted_types_still_resolve() {
     let r = check_file(&parse_file("t.hy", src).expect("parses"));
     assert_eq!(r.verdict, Verdict::Reject, "{:?}", r.diagnostics);
 }
+
+/// The fn and the package cannot both live in one Go file: a dotted use of
+/// the root (the emitter imports it) or an explicit import collides.
+#[test]
+fn fn_named_like_a_used_package_rejects() {
+    for src in [
+        "fn sort(xs []int) int {\n    return len(xs)\n}\n\nfn main() {\n    xs := []int{2, 1}\n    sort.ints(xs)\n    fmt.println(sort(xs), xs)\n}\n",
+        "import \"sort\"\n\nfn sort(xs []int) int {\n    return len(xs)\n}\n\nfn main() {\n    fmt.println(sort([]int{1}))\n}\n",
+    ] {
+        let r = check_file(&parse_file("t.hy", src).expect("parses"));
+        assert_eq!(r.verdict, Verdict::Reject, "{src}\n{:?}", r.diagnostics);
+        assert!(
+            r.diagnostics.iter().any(|d| d.message.contains("already declared through import of package sort")),
+            "{:?}",
+            r.diagnostics
+        );
+    }
+}
