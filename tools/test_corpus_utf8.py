@@ -3,6 +3,8 @@
 import contextlib
 import importlib.util
 import io
+import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -98,6 +100,56 @@ class CheckerUtf8Tests(unittest.TestCase):
         self.assertIn("harness-error", text)
         self.assertIn("02-valid.hy", text)
         self.assertIn("verdict agreement: 1/2", text)
+
+
+class ReportEncodingTests(unittest.TestCase):
+    def run_report(self, name, verdict, encoding="cp1252"):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fixture = f"// EXPECTED-VERDICT: {verdict}\n" if verdict else ""
+            (root / name).write_text(fixture, encoding="utf-8")
+            # The harness runs Python as the checker, with this file as its
+            # script. The envelope is ASCII JSON containing a Unicode note.
+            payload = {
+                "summary": {"verdict": "accept"},
+                "diagnostics": [{"severity": "note", "code": "NOTE", "message": "café 東京"}],
+            }
+            (root / "check").write_text(
+                f"print({json.dumps(payload)!r})\n",
+                encoding="ascii",
+            )
+            return subprocess.run(
+                [sys.executable, str(HARNESS), "--corpus", ".", "--bin",
+                 sys.executable, "--verbose"],
+                cwd=root,
+                env=dict(os.environ, PYTHONIOENCODING=encoding),
+                capture_output=True,
+                timeout=10,
+            )
+
+    def test_agreeing_fixture_reports_unicode_name_on_legacy_pipe(self):
+        run = self.run_report("01-東京.hy", "ACCEPT")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn(rb"01-\u6771\u4eac.hy", run.stdout)
+        self.assertIn(b"verdict agreement: 1/1", run.stdout)
+
+    def test_mismatch_reports_verbose_diagnostics_on_legacy_pipe(self):
+        run = self.run_report("01-café.hy", "REJECT A1c")
+        self.assertEqual(run.returncode, 1, run.stderr)
+        self.assertIn("note[NOTE] café \\u6771\\u4eac".encode("cp1252"), run.stdout)
+        self.assertIn(b"verdict agreement: 0/1", run.stdout)
+        self.assertEqual(run.stderr, b"")
+
+    def test_unregistered_fixture_keeps_usage_exit_on_legacy_pipe(self):
+        run = self.run_report("01-東京.hy", None)
+        self.assertEqual(run.returncode, 2, run.stderr)
+        self.assertIn(rb"SKIP (no EXPECTED-VERDICT): 01-\u6771\u4eac.hy", run.stdout)
+        self.assertIn(b"no registered EXPECTED-VERDICT cases", run.stderr)
+
+    def test_utf8_pipe_keeps_literal_unicode(self):
+        run = self.run_report("01-東京.hy", "ACCEPT", encoding="utf-8")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("01-東京.hy".encode("utf-8"), run.stdout)
 
 
 if __name__ == "__main__":
