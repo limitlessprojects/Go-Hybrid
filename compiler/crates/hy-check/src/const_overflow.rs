@@ -88,7 +88,9 @@ impl<'a> Checker<'a> {
             return;
         };
         match self.const_int_fold_expr(value, st) {
-            ConstFold::NotConst => {}
+            ConstFold::NotConst => {
+                self.check_nonconst_shift_const_operands(name, ty_name, *ty_span, lo, hi, value, st, 0);
+            }
             ConstFold::TooBig => {
                 let span = value.span();
                 let msg = format!(
@@ -257,7 +259,9 @@ impl<'a> Checker<'a> {
             return;
         };
         match self.const_int_fold_expr(value, st) {
-            ConstFold::NotConst => {}
+            ConstFold::NotConst => {
+                self.check_nonconst_shift_const_operands(target, ty_name, *ty_span, lo, hi, value, st, 0);
+            }
             ConstFold::TooBig => {
                 let span = value.span();
                 let msg = format!(
@@ -347,6 +351,95 @@ impl<'a> Checker<'a> {
             self.diags.push(
                 Diagnostic::error("HYB-E6002", self.path.clone(), span, msg).with_notes(notes),
             );
+        }
+    }
+
+    /// Issue #5191: in a non-constant shift (`c << s` or `c >> s`), Go gives an
+    /// untyped constant `c` (and constant siblings in enclosing arithmetic/bitwise
+    /// expressions) the outer context type, rejecting `300 << s` in `u8` slots.
+    #[allow(clippy::too_many_arguments)]
+    fn check_nonconst_shift_const_operands(
+        &mut self,
+        name: &str,
+        ty_name: &str,
+        ty_span: Span,
+        lo: i128,
+        hi: i128,
+        expr: &Expr,
+        st: Option<&FnState>,
+        depth: usize,
+    ) {
+        if depth > 32 {
+            return;
+        }
+        match self.const_int_fold_expr(expr, st) {
+            ConstFold::NotConst => {}
+            ConstFold::TooBig => {
+                let span = expr.span();
+                if !self.diags.iter().any(|d| d.code == "HYB-E6002" && d.span == span) {
+                    let msg = format!(
+                        "constant expression `{}` overflows declared type `{}` of `{}` (HYB-E6002)",
+                        expr.render(),
+                        ty_name,
+                        name
+                    );
+                    let notes = vec![
+                        format!(
+                            "why: Go types untyped constant operands in non-constant shift expressions with `{}` and rejects values outside [{}, {}] (`overflows`), so an accepted Hybrid program would emit unbuildable Go (issue #5191)",
+                            ty_name, lo, hi
+                        ),
+                        format!("fix: use a constant in [{}, {}] or widen the declared type", lo, hi),
+                        format!("note: the declared type was written here ({})", span_hint(ty_span)),
+                    ];
+                    self.diags.push(
+                        Diagnostic::error("HYB-E6002", self.path.clone(), span, msg).with_notes(notes),
+                    );
+                }
+                return;
+            }
+            ConstFold::Val(v) => {
+                if (v < lo || v > hi)
+                    && !self.diags.iter().any(|d| d.code == "HYB-E6002" && d.span == expr.span())
+                {
+                    let span = expr.span();
+                    let msg = format!(
+                        "constant `{}` overflows declared type `{}` of `{}` (HYB-E6002)",
+                        expr.render(),
+                        ty_name,
+                        name
+                    );
+                    let notes = vec![
+                        format!(
+                            "why: Go types untyped constant operands in non-constant shift expressions with `{}` and rejects values outside [{}, {}] (`overflows`), so an accepted Hybrid program would emit unbuildable Go (issue #5191)",
+                            ty_name, lo, hi
+                        ),
+                        format!("fix: use a constant in [{}, {}] or widen the declared type", lo, hi),
+                        format!("note: the declared type was written here ({})", span_hint(ty_span)),
+                    ];
+                    self.diags.push(
+                        Diagnostic::error("HYB-E6002", self.path.clone(), span, msg).with_notes(notes),
+                    );
+                }
+                return;
+            }
+        }
+        match unwrap_parens(expr) {
+            Expr::Unary { op: UnOp::Neg, operand, .. } => {
+                self.check_nonconst_shift_const_operands(name, ty_name, ty_span, lo, hi, operand, st, depth + 1);
+            }
+            Expr::Binary { op: BinOp::Shl | BinOp::Shr, lhs, .. } => {
+                self.check_nonconst_shift_const_operands(name, ty_name, ty_span, lo, hi, lhs, st, depth + 1);
+            }
+            Expr::Binary {
+                op: BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod | BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor,
+                lhs,
+                rhs,
+                ..
+            } => {
+                self.check_nonconst_shift_const_operands(name, ty_name, ty_span, lo, hi, lhs, st, depth + 1);
+                self.check_nonconst_shift_const_operands(name, ty_name, ty_span, lo, hi, rhs, st, depth + 1);
+            }
+            _ => {}
         }
     }
 
