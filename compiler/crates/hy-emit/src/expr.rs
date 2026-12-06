@@ -727,6 +727,9 @@ impl Emitter {
                     .iter()
                     .find(|(f, _)| f == name)
                     .map(|(_, t)| t.as_str())?;
+                if self.is_struct_type_param(sn, fty) {
+                    return None;
+                }
                 self.resolve_to_struct_name(fty)
             }
             Expr::StructLit { ty: Some(t), .. } => super::base_ty_name(t).and_then(|n| self.resolve_to_struct_name(&n)),
@@ -781,17 +784,52 @@ impl Emitter {
     }
 
     /// User-struct name of the elements of the collection `e`: a local
-    /// (`hs`) or a struct field (`x.arr`).
+    /// (`hs`), a struct field (`x.arr`), a literal (`[]vs{…}`, `[vs{…}]`,
+    /// `map[K]vs{…}`), `make(…)`, `append(…)` or a reslice `hs[i:]`.
     pub(crate) fn elem_struct_of(&self, e: &Expr) -> Option<&str> {
         match Self::unwrap_parens(e) {
             Expr::Ident { name, .. } => self.var_elem_struct.get(name).map(String::as_str),
             Expr::Field { base, name, .. } => {
                 let sn = self.user_struct_name_of(base)?;
                 let f = self.n5_structs.get(sn)?.iter().find(|f| f.name == *name)?;
+                if let TypeExpr::Slice { elem, .. }
+                | TypeExpr::Array { elem, .. }
+                | TypeExpr::Map { value: elem, .. } = &f.ty
+                {
+                    if super::base_ty_name(elem).is_some_and(|n| self.is_struct_type_param(sn, &n))
+                    {
+                        return None;
+                    }
+                }
                 self.elem_struct_of_ty(&f.ty)
+            }
+            v @ Expr::SliceLit { elem: Some(t), .. } => match v.as_array_lit() {
+                Some((_, _, arr)) => self.elem_struct_of_ty(arr),
+                None => super::base_ty_name(t).and_then(|n| self.resolve_to_struct_name(&n)),
+            },
+            Expr::SliceLit {
+                elem: None, items, ..
+            } => self.user_struct_name_of(items.first()?),
+            Expr::MapLit { value, .. } => {
+                super::base_ty_name(value).and_then(|n| self.resolve_to_struct_name(&n))
+            }
+            Expr::Slice { base, .. } => self.elem_struct_of(base),
+            Expr::Call { callee, args, .. }
+                if matches!(Self::unwrap_parens(callee), Expr::Ident { name, .. }
+                    if (name == "make" || name == "append") && self.is_unshadowed_builtin(name)) =>
+            {
+                self.elem_struct_of(&args.first()?.value)
             }
             _ => None,
         }
+    }
+
+    /// `name` is one of generic struct `sn`'s own type params (`t` in
+    /// `holder[t any]`), not a declared type it shadows.
+    fn is_struct_type_param(&self, sn: &str, name: &str) -> bool {
+        self.n5_generic_structs
+            .get(sn)
+            .is_some_and(|(ps, _)| ps.iter().any(|p| p.name == name))
     }
 
     /// Map a type name to a declared struct, following `type alias = …`

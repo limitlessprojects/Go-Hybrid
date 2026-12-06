@@ -6,6 +6,25 @@ use hy_emit::emit_go;
 use hy_syntax::parse_file;
 use std::process::Command;
 
+fn go_run(tag: &str, src: &str) -> String {
+    let go_src = emit_go(&parse_file("t.hy", src).expect("parse")).expect("emit");
+    let go_file =
+        std::env::temp_dir().join(format!("hy_user_pop_elems_{tag}_{}.go", std::process::id()));
+    std::fs::write(&go_file, &go_src).expect("write go");
+    let out = Command::new("go")
+        .args(["run", go_file.to_str().unwrap()])
+        .output()
+        .expect("go run");
+    let _ = std::fs::remove_file(&go_file);
+    assert!(
+        out.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&out.stderr),
+        go_src
+    );
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
 #[test]
 fn user_pop_on_element_receivers_is_a_method_call() {
     let src = r#"package main
@@ -53,22 +72,64 @@ fn main() {
     fmt.println(q.pop(), len(q))
 }
 "#;
-    let go_src = emit_go(&parse_file("t.hy", src).expect("parse")).expect("emit");
-    let go_file = std::env::temp_dir().join(format!("hy_user_pop_elems_{}.go", std::process::id()));
-    std::fs::write(&go_file, &go_src).expect("write go");
-    let out = Command::new("go")
-        .args(["run", go_file.to_str().unwrap()])
-        .output()
-        .expect("go run");
-    let _ = std::fs::remove_file(&go_file);
-    assert!(
-        out.status.success(),
-        "{}\n{}",
-        String::from_utf8_lossy(&out.stderr),
-        go_src
-    );
-    assert_eq!(
-        String::from_utf8_lossy(&out.stdout),
-        "20\n30\n40\n10\n50\n60\n70\n9 1\n"
-    );
+    assert_eq!(go_run("a", src), "20\n30\n40\n10\n50\n60\n70\n9 1\n");
+}
+
+/// The element struct also flows through `make`, copies, `append`,
+/// reslices, untyped and inline literals, a slot loan `&hs[0]`, and a
+/// range value that shadows its own collection.
+#[test]
+fn user_pop_element_struct_flows_through_values() {
+    let src = r#"package main
+
+struct vs { n int }
+
+fn (v vs) pop() int {
+    return v.n
+}
+
+fn main() {
+    hs := []vs{vs{n: 1}}
+    w := &hs[0]
+    fmt.println(w.pop())
+    vv := []vs{vs{n: 2}}
+    for _, vv in vv {
+        fmt.println(vv.pop())
+    }
+    a := make([]vs, 1)
+    a[0].n = 3
+    fmt.println(a[0].pop())
+    m := make(map[string]vs{})
+    m["k"] = vs{n: 4}
+    fmt.println(m["k"].pop())
+    h2 := hs
+    fmt.println(h2[0].pop())
+    u := [vs{n: 5}]
+    fmt.println(u[0].pop())
+    h3 := append(hs, vs{n: 6})
+    fmt.println(h3[1].pop(), hs[0:][0].pop())
+    for _, p in []vs{vs{n: 7}} {
+        fmt.println(p.pop())
+    }
+}
+"#;
+    assert_eq!(go_run("b", src), "1\n2\n3\n4\n1\n5\n6 1\n7\n");
+}
+
+/// `arr []t` in `holder[t any]` names the type param, not the declared
+/// struct `t`: `x.arr[0]` is a `[]int` and `.pop()` is the slice helper.
+#[test]
+fn type_param_shadowing_a_struct_is_not_its_element() {
+    let src = r#"package main
+
+struct t { n int }
+struct holder[t any] { arr []t }
+
+fn main() {
+    x := holder[[]int]{arr: [][]int{[]int{1, 2}}}
+    fmt.println(x.arr[0].pop())
+    _ = t{n: 1}
+}
+"#;
+    assert_eq!(go_run("c", src), "2\n");
 }

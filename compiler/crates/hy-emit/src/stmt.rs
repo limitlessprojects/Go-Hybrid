@@ -627,10 +627,15 @@ impl Emitter {
                 self.bindings.insert(loan_name.clone(), BindingKind::Plain);
             }
             for (name, v) in l.names.iter().zip(l.values.iter()) {
-                if name != "_"
-                    && Self::as_slot_loan_operand(v).is_none()
-                    && self.expr_is_pointer(v)
-                {
+                if name == "_" {
+                    continue;
+                }
+                if let Some(operand) = Self::as_slot_loan_operand(v) {
+                    // `w := &hs[0]` loans a struct: `w.pop()` is its method.
+                    if let Some(sn) = self.user_struct_name_of(operand).map(str::to_string) {
+                        self.var_struct.insert(name.clone(), sn);
+                    }
+                } else if self.expr_is_pointer(v) {
                     self.pointer_vars.insert(name.clone());
                 }
             }
@@ -1290,6 +1295,10 @@ impl Emitter {
         } else {
             None
         };
+        // Before shadowing: `hs := hs` copies the outer `hs`'s elements.
+        let elem_sn = single_hint
+            .and_then(|_| self.elem_struct_of(&values[0]))
+            .map(str::to_string);
         let ptr_flags: Vec<bool> = if names.len() == values.len() {
             values.iter().map(|v| self.expr_is_pointer(v)).collect()
         } else {
@@ -1305,17 +1314,7 @@ impl Emitter {
             } else if let Some(sn) = self.user_struct_name_of(&values[0]).map(str::to_string) {
                 self.var_struct.insert(names[0].clone(), sn);
             }
-            let elem_sn = match values.first().map(Self::peel_parens) {
-                Some(v @ Expr::SliceLit { elem: Some(t), .. }) => match v.as_array_lit() {
-                    Some((_, _, arr)) => self.elem_struct_of_ty(arr),
-                    None => super::base_ty_name(t).and_then(|n| self.resolve_to_struct_name(&n)),
-                },
-                Some(Expr::MapLit { value, .. }) => {
-                    super::base_ty_name(value).and_then(|n| self.resolve_to_struct_name(&n))
-                }
-                _ => None,
-            };
-            if let Some(sn) = elem_sn.map(str::to_string) {
+            if let Some(sn) = elem_sn {
                 self.var_elem_struct.insert(names[0].clone(), sn);
             }
         }
@@ -2217,6 +2216,17 @@ impl Emitter {
                 // the try before the loop (Batch G).
                 self.hoist_tries_expr(expr)?;
                 let e = self.emit_expr(expr, 0)?;
+                // A range value over a collection of structs is that struct,
+                // so `p.pop()` on it stays a method call. Resolved before the
+                // range vars shadow the collection (`for _, vv in vv`).
+                let value_var = match vars.len() {
+                    2 => Some(&vars[1]),
+                    _ if !self.is_map_expr(expr) => Some(&vars[0]),
+                    _ => None,
+                };
+                let range_struct = value_var
+                    .filter(|v| *v != "_")
+                    .and_then(|v| Some((v.clone(), self.elem_struct_of(expr)?.to_string())));
                 let core = match vars.len() {
                     1 => {
                         // `for _ in ch` drains without binding (corpus 17);
@@ -2317,17 +2327,8 @@ impl Emitter {
                         )))
                     }
                 };
-                // A range value over a collection of structs is that struct,
-                // so `p.pop()` on it stays a method call.
-                let value_var = match vars.len() {
-                    2 => Some(&vars[1]),
-                    _ if !self.is_map_expr(expr) => Some(&vars[0]),
-                    _ => None,
-                };
-                if let Some(v) = value_var.filter(|v| *v != "_") {
-                    if let Some(sn) = self.elem_struct_of(expr).map(str::to_string) {
-                        self.var_struct.insert(v.clone(), sn);
-                    }
+                if let Some((v, sn)) = range_struct {
+                    self.var_struct.insert(v, sn);
                 }
                 core
             }
