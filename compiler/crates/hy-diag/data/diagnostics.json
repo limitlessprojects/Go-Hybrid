@@ -460,6 +460,22 @@
       "tier0_rule_id": "A5"
     },
     {
+      "code": "HYB-E3014",
+      "name": "write-to-package-variable",
+      "category": "ownership-sendability",
+      "severity": "error",
+      "title": "cannot write to a curated package variable",
+      "summary": "A curated package variable (`os.args`, `io.eof`, `os.stdout`, `http.default_client`, ...) lowers to Go package-level state that every task body reaches ambiently: nothing crosses a spawn or send site, so the O4 check-sites never see the state, and an accepted write — element store, field store, rebind, or passing the variable to a parameter or foreign call that writes through it — is a data race carrying zero spawn-site evidence (issue #4930; the issue #37 class with a foreign root). Reads stay legal: the ban is on the write, not the value.",
+      "fixits": [
+        "copy the value into a local first (`local := os.args`) and write to the copy; cross task boundaries with a proof (owned `move`, channel send, or `managed`)",
+        "pass the state explicitly as a parameter or through a channel instead of mutating the package variable",
+        "if the write is genuinely synchronized or one-time setup, guard it with `managed(\"why this is safe\", \"mutex\"|\"interop\") { ... }` — the explicit, auditable hatch (categories: mutex, atomic, actor, finalizer, interop, other)"
+      ],
+      "example": "fn worker(id string) { os.args[0] = id }   // reject: HYB-E3014 — `os.args` is package-level state every task reaches ambiently",
+      "rule": "O4",
+      "tier0_rule_id": "PKGVAR"
+    },
+    {
       "code": "HYB-E3101",
       "name": "handle-loan-conflict",
       "category": "ownership-loans",
