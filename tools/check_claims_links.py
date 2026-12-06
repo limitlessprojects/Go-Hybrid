@@ -91,7 +91,7 @@ def check(root):
     links = 0
     refs = 0
     if not claims_file.is_file():
-        return {"ok": False, "rows": 0, "links": 0,
+        return {"ok": False, "rows": 0, "links": 0, "refs": 0,
                 "issues": [{"row": 0, "kind": "missing-claims-file", "target": str(claims_file)}]}
     text = claims_file.read_text(encoding="utf-8", errors="replace")
     for row_number, evidence in table_rows(text):
