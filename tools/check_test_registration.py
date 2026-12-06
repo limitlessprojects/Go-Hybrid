@@ -89,6 +89,25 @@ def root_working_directory(value):
     return scalar in (".", "./", "${{ github.workspace }}")
 
 
+def statically_disabled(fields):
+    """Recognize a job or step disabled by a literal false condition.
+
+    A file that only ever runs inside a disabled job or step never executes,
+    so counting it as registered certifies a suite that cannot fail the
+    build. Only literal false conditions are recognized; any expression this
+    bounded reader cannot evaluate counts as enabled, which fails closed in
+    the direction of demanding a reachable invocation.
+    """
+    condition = fields.get("if")
+    if condition is None:
+        return False
+    value = condition[0]
+    quoted = re.fullmatch(r'''([\'"])(.*?)\1(?:\s+#.*)?''', value.strip())
+    scalar = (quoted[2] if quoted else re.split(r"\s+#", value.strip(), 1)[0])
+    return re.fullmatch(r"\$?\{?\{?\s*false\s*\}?\}?", scalar.strip(),
+                        re.IGNORECASE) is not None
+
+
 def default_root_cwd(fields, inherited):
     """Resolve defaults.run independently of mapping key order."""
     if "<<" in fields:
@@ -128,7 +147,7 @@ def workflow_run_lines(workflow_text):
     workflow_root = default_root_cwd(workflow, True)
     for job in jobs.values():
         fields = block_fields(job)
-        if fields is None:
+        if fields is None or statically_disabled(fields):
             continue
         job_root = default_root_cwd(fields, workflow_root)
         steps = fields.get("steps")
@@ -152,7 +171,8 @@ def workflow_run_lines(workflow_text):
             cwd = step.get("working-directory")
             is_root = job_root if cwd is None else root_working_directory(cwd[0])
             run = step.get("run")
-            if not is_root or run is None or "<<" in step:
+            if (not is_root or run is None or "<<" in step
+                    or statically_disabled(step)):
                 continue
             value, commands = run
             scalar = re.split(r"\s+#", value.strip(), 1)[0]
