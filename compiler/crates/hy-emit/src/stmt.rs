@@ -2040,6 +2040,56 @@ impl Emitter {
         }
     }
 
+    /// Does a match arm never fall off its end? Then an exhaustive match
+    /// needs the trailing `panic("unreachable")` or Go says `missing return`.
+    /// An arm whose `some(panic)` binding takes the name starts shadowed.
+    fn arm_terminating(&self, a: &MatchArm) -> bool {
+        let bound =
+            matches!(&a.pattern, MatchPattern::Path { binding: Some(b), .. } if b == "panic");
+        self.go_terminating(&a.body.stmts, bound)
+    }
+
+    /// Does a block of `stmts` end in a Go terminating statement: `return`,
+    /// a builtin `panic` call, a block ending in one, or an `if`/`else` whose
+    /// branches both do? `panic` is the builtin only while nothing in scope
+    /// at the call took the name: a user fn, a local or param live at the
+    /// match (`local_vars`, already restored to the match's scope), or a
+    /// binding inside the arm itself on the path to the call (`shadowed`).
+    fn go_terminating(&self, stmts: &[Stmt], shadowed: bool) -> bool {
+        let binds_panic =
+            |s: &Stmt| matches!(s, Stmt::Local(l) if l.names.iter().any(|n| n == "panic"));
+        let Some((last, before)) = stmts.split_last() else {
+            return false;
+        };
+        let shadowed = shadowed || before.iter().any(binds_panic);
+        match last {
+            Stmt::Return { .. } => true,
+            Stmt::Expr {
+                expr: Expr::Call { callee, .. },
+                ..
+            } => {
+                matches!(&**callee, Expr::Ident { name, .. } if name == "panic")
+                    && !shadowed
+                    && !self.local_vars.contains("panic")
+                    && !self.fn_shapes.contains_key("panic")
+            }
+            Stmt::Block { block, .. } | Stmt::Managed { body: block, .. } => {
+                self.go_terminating(&block.stmts, shadowed)
+            }
+            Stmt::If {
+                init,
+                then,
+                otherwise: Some(e),
+                ..
+            } => {
+                let shadowed = shadowed || init.as_deref().is_some_and(binds_panic);
+                self.go_terminating(&then.stmts, shadowed)
+                    && self.go_terminating(std::slice::from_ref(&**e), shadowed)
+            }
+            _ => false,
+        }
+    }
+
     fn flush_loans_for_return(&mut self) {
         let mut stores: Vec<(String, String)> = Vec::new();
         for frame in self.loan_frames.iter().rev() {
@@ -2706,7 +2756,7 @@ impl Emitter {
                 }
             }
             let covers_all = exhausted || (seen_unguarded_some && seen_unguarded_none);
-            if covers_all && emitted_arms.iter().all(|a| matches!(a.body.stmts.last(), Some(Stmt::Return { .. }))) {
+            if covers_all && emitted_arms.iter().all(|a| self.arm_terminating(a)) {
                 self.push("panic(\"unreachable\")");
             }
         } else if simple_unguarded_chain {
@@ -2921,8 +2971,8 @@ impl Emitter {
                     self.push("}");
                     let all_return = reachable_some_arms
                         .iter()
-                        .all(|(_, a)| matches!(a.body.stmts.last(), Some(Stmt::Return { .. })))
-                        && matches!(arm.body.stmts.last(), Some(Stmt::Return { .. }));
+                        .all(|(_, a)| self.arm_terminating(a))
+                        && self.arm_terminating(arm);
                     if all_return {
                         self.push("panic(\"unreachable\")");
                     }
@@ -3026,11 +3076,9 @@ impl Emitter {
                 self.push("}");
                 let all_return = reachable_some_arms
                     .iter()
-                    .all(|(_, a)| matches!(a.body.stmts.last(), Some(Stmt::Return { .. })))
-                    && none_arm.is_none_or(|a| {
-                        matches!(a.body.stmts.last(), Some(Stmt::Return { .. }))
-                    })
-                    && matches!(arm.body.stmts.last(), Some(Stmt::Return { .. }));
+                    .all(|(_, a)| self.arm_terminating(a))
+                    && none_arm.is_none_or(|a| self.arm_terminating(a))
+                    && self.arm_terminating(arm);
                 if all_return {
                     self.push("panic(\"unreachable\")");
                 }
