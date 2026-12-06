@@ -53,7 +53,7 @@ fn main() -> ExitCode {
             eprintln!("hyb — the Hybrid compiler CLI (MVP-0)");
             eprintln!();
             eprintln!("usage:");
-            eprintln!("  hyb check <file.hy> [--json] [--report-managed] [--deny-managed]");
+            eprintln!("  hyb check <file.hy|-> [--json] [--report-managed] [--deny-managed]");
             eprintln!("  hyb generate [--check] [--binding-prefix <path>] <paths...>  (existing go.mod projects)");
             eprintln!("  hyb vendor-runtime <dir>  (vendored runtime for a go.mod project)");
             eprintln!("  hyb explain <HYB-Exxxx | Exxxx | xxxx | machine-name>");
@@ -92,8 +92,12 @@ fn cmd_explain(args: &[String]) -> ExitCode {
 
 fn cmd_check(args: &[String]) -> ExitCode {
     const USAGE: &str =
-        "usage: hyb check [--json] [--report-managed] [--deny-managed] [--] <file.hy>";
-    let mut file = None;
+        "usage: hyb check [--json] [--report-managed] [--deny-managed] [--] <file.hy|->";
+    enum Input<'a> {
+        File(&'a str),
+        Stdin,
+    }
+    let mut input = None;
     let mut json = false;
     let mut report_managed = false;
     let mut deny_managed = false;
@@ -119,25 +123,33 @@ fn cmd_check(args: &[String]) -> ExitCode {
                     deny_managed = true;
                     continue;
                 }
-                value if value.starts_with('-') => {
+                value if value != "-" && value.starts_with('-') => {
                     eprintln!("unknown option: {value}\n{USAGE}");
                     return ExitCode::from(2);
                 }
                 _ => {}
             }
         }
-        if file.is_some() {
+        if input.is_some() {
             eprintln!("check expects exactly one input file; unexpected argument: {arg}\n{USAGE}");
             return ExitCode::from(2);
         }
-        file = Some(arg.clone());
+        input = Some(if arg == "-" && !end_of_options {
+            Input::Stdin
+        } else {
+            Input::File(arg)
+        });
     }
-    let Some(file) = file else {
+    let Some(input) = input else {
         eprintln!("{USAGE}");
         return ExitCode::from(2);
     };
 
-    let src = match std::fs::read_to_string(&file) {
+    let (file, contents) = match input {
+        Input::File(path) => (path, std::fs::read_to_string(path)),
+        Input::Stdin => ("<stdin>", std::io::read_to_string(std::io::stdin().lock())),
+    };
+    let src = match contents {
         Ok(s) => s,
         Err(e) => {
             eprintln!("error reading {}: {}", file, e);
@@ -146,12 +158,12 @@ fn cmd_check(args: &[String]) -> ExitCode {
     };
 
     // parse
-    let ast = match hy_syntax::parse_file(&file, &src) {
+    let ast = match hy_syntax::parse_file(file, &src) {
         Ok(ast) => ast,
         Err(diags) => {
             if json {
                 let summary = hy_diag::CheckSummary {
-                    file: file.clone(),
+                    file: file.to_owned(),
                     verdict: "reject".into(),
                     errors: diags.len(),
                     warnings: 0,
@@ -180,7 +192,7 @@ fn cmd_check(args: &[String]) -> ExitCode {
         .filter(|d| d.severity == hy_diag::Severity::Warning)
         .count();
     let summary = hy_diag::CheckSummary {
-        file: file.clone(),
+        file: file.to_owned(),
         verdict: result.verdict.as_str().to_string(),
         errors,
         warnings,
