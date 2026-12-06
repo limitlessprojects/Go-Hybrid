@@ -7540,6 +7540,70 @@ impl<'a> Collector<'a> {
         }
     }
 
+    /// #5043 — the `OpKind` of an untyped constant identifier (`const n = 2`
+    /// with no type annotation), or None for anything else. Same scope walk
+    /// as `is_untyped_int_const`.
+    fn untyped_const_ident_kind(&self, name: &str) -> Option<OpKind> {
+        for layer in self.scopes.iter().rev() {
+            if let Some(Some(id)) = layer.get(name) {
+                let d = &self.defines[*id];
+                if d.kind == LocalKind::Const && d.is_untyped {
+                    return self.lookup_kind(name);
+                }
+                return None;
+            }
+        }
+        if self.file_untyped_consts.contains(name) {
+            return self.file_consts.get(name).cloned();
+        }
+        None
+    }
+
+    /// #5043 — is `expr` an untyped floating-point constant? Mirrors
+    /// `is_untyped_int_const`: literals, untyped `const` identifiers, and
+    /// constant unary/binary expressions over them. `int / float` folds to
+    /// float; pure int arithmetic stays int.
+    fn is_untyped_float_const(&self, expr: &Expr) -> bool {
+        match unwrap_parens(expr) {
+            Expr::Lit {
+                kind: LitKind::Float(_),
+                ..
+            } => true,
+            Expr::Ident { name, .. } => {
+                self.untyped_const_ident_kind(name) == Some(OpKind::Float)
+            }
+            Expr::Unary { op, operand, .. } => {
+                matches!(op, UnOp::Neg) && self.is_untyped_float_const(operand)
+            }
+            Expr::Binary { op, lhs, rhs, .. } => {
+                matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div)
+                    && (self.is_untyped_float_const(lhs) || self.is_untyped_float_const(rhs))
+            }
+            _ => false,
+        }
+    }
+
+    /// #5043 — is `expr` an untyped string constant (literal, untyped `const`
+    /// identifier, or `+` concatenation of them)?
+    fn is_untyped_str_const(&self, expr: &Expr) -> bool {
+        match unwrap_parens(expr) {
+            Expr::Lit {
+                kind: LitKind::Str(_) | LitKind::RawStr(_),
+                ..
+            } => true,
+            Expr::Ident { name, .. } => {
+                self.untyped_const_ident_kind(name) == Some(OpKind::Str)
+            }
+            Expr::Binary {
+                op: BinOp::Add,
+                lhs,
+                rhs,
+                ..
+            } => self.is_untyped_str_const(lhs) && self.is_untyped_str_const(rhs),
+            _ => false,
+        }
+    }
+
     fn is_non_const_local(&self, name: &str) -> bool {
         for layer in self.scopes.iter().rev() {
             if let Some(entry) = layer.get(name) {
@@ -9808,6 +9872,110 @@ impl<'a> Collector<'a> {
                             }
                         } else {
                             first_typed_scalar = Some((&arg.value, s));
+                        }
+                    }
+                }
+
+                // #5043 — the pairwise check above anchors every argument to
+                // the FIRST one, so `min(1, 2.5, x)` with `x int` slipped a
+                // non-integral float constant past the `int` target Go forces
+                // on every argument (`2.5 (untyped float constant) truncated
+                // to int`). With the typed scalars already proven consistent,
+                // audit each remaining untyped constant against that common
+                // target: integer targets reject non-integral or out-of-range
+                // constants, `string` targets reject non-string constants,
+                // and `float32` rejects overflowing constants.
+                if let Some((_, target)) = first_typed_scalar {
+                    for arg in args {
+                        if self.typed_value_scalar(&arg.value).is_some() {
+                            continue;
+                        }
+                        let arg_span = arg.value.span();
+                        let rendered = arg.value.render();
+                        if self.is_untyped_str_const(&arg.value) {
+                            if target != "string" {
+                                self.emit_e1002(
+                                    arg_span,
+                                    format!(
+                                        "cannot use `{rendered}` (untyped string constant) in `{name}` — Go refuses `cannot convert ... to type {target}` (HYB-E1002)"
+                                    ),
+                                    "untyped constants in `min` and `max` must be representable in the arguments' common type",
+                                );
+                                return;
+                            }
+                            continue;
+                        }
+                        if self.is_untyped_float_const(&arg.value) {
+                            if let Some((lo, hi)) =
+                                crate::const_overflow::fixed_width_int_range(target)
+                            {
+                                if let Some(f) = self.ck.const_float_fold(&arg.value, None) {
+                                    let i = f as i128;
+                                    if f.fract() != 0.0 || i < lo || i > hi {
+                                        self.emit_e1002(
+                                            arg_span,
+                                            format!(
+                                                "cannot use `{rendered}` (untyped float constant) in `{name}` — Go refuses `constant ... truncated to {target}` / `overflows {target}` (HYB-E1002)"
+                                            ),
+                                            "an untyped float constant converts to an integer type only when its value is integral and in range",
+                                        );
+                                        return;
+                                    }
+                                }
+                            } else if target == "float32" {
+                                if let Some(f) = self.ck.const_float_fold(&arg.value, None) {
+                                    if !f.is_finite() || f.abs() > f32::MAX as f64 {
+                                        self.emit_e1002(
+                                            arg_span,
+                                            format!(
+                                                "cannot use `{rendered}` (untyped float constant) in `{name}` — Go refuses `constant ... overflows float32` (HYB-E1002)"
+                                            ),
+                                            "the constant must be representable in `float32`",
+                                        );
+                                        return;
+                                    }
+                                }
+                            } else if target == "string" {
+                                self.emit_e1002(
+                                    arg_span,
+                                    format!(
+                                        "cannot use `{rendered}` (untyped float constant) in `{name}` — Go refuses `cannot convert ... to type string` (HYB-E1002)"
+                                    ),
+                                    "untyped constants in `min` and `max` must be representable in the arguments' common type",
+                                );
+                                return;
+                            }
+                            continue;
+                        }
+                        if self.is_untyped_int_const(&arg.value) {
+                            if target == "string" {
+                                self.emit_e1002(
+                                    arg_span,
+                                    format!(
+                                        "cannot use `{rendered}` (untyped int constant) in `{name}` — Go refuses `cannot convert ... to type string` (HYB-E1002)"
+                                    ),
+                                    "untyped constants in `min` and `max` must be representable in the arguments' common type",
+                                );
+                                return;
+                            }
+                            if let Some((lo, hi)) =
+                                crate::const_overflow::fixed_width_int_range(target)
+                            {
+                                if let Some(v) =
+                                    crate::const_overflow::const_int_value(&arg.value)
+                                {
+                                    if v < lo || v > hi {
+                                        self.emit_e1002(
+                                            arg_span,
+                                            format!(
+                                                "cannot use `{rendered}` (untyped int constant) in `{name}` — Go refuses `constant ... overflows {target}` (HYB-E1002)"
+                                            ),
+                                            "the constant must be representable in `{target}`",
+                                        );
+                                        return;
+                                    }
+                                }
+                            }
                         }
                     }
                 }
