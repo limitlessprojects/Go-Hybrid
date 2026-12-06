@@ -160,11 +160,12 @@ run_example() {
         local missing="$WORK/definitely-not-here.txt"
         "$catbin" "$missing" >"$WORK/$name.out2" 2>"$WORK/$name.err2"
         local rc=$?
-        local want="cat: open $missing: no such file or directory"
-        if [ "$rc" -eq 1 ] && [ "$(cat "$WORK/$name.err2")" = "$want" ]; then
+        printf 'cat: open %s: no such file or directory\n' "$missing" >"$WORK/$name.want"
+        if [ "$rc" -eq 1 ] && cmp -s "$WORK/$name.want" "$WORK/$name.err2"; then
             note "PASS $name error path (E6: stderr + exit 1)"
         else
-            note "FAIL $name error path (rc=$rc, stderr: $(cat "$WORK/$name.err2"))"
+            note "FAIL $name error path (exit $rc)"
+            diff -u "$WORK/$name.want" "$WORK/$name.err2" | sed 's/^/    /'
             ok=0
         fi
         if [ "$ok" -eq 1 ]; then PASS="$PASS $name"; else FAIL=1; fi
