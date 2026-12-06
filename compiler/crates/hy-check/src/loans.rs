@@ -943,14 +943,10 @@ impl<'a> Checker<'a> {
         let callee_path = walk::expr_path(cr.callee).unwrap_or_else(|| root.to_string());
         if let Some(sname) = recv_sname {
             let sbase = Self::base_named_type_str(&sname);
-            let found_decl = self.file.decls.iter().find_map(|d| match d {
-                hy_syntax::Decl::Fn(f) if f.name == method => {
-                    let r = f.receiver.as_ref()?;
-                    let b = Self::base_named_type(&r.ty)?;
-                    (b == sbase).then_some(f)
-                }
-                _ => None,
-            });
+            let found_decl = self
+                .method_decls
+                .get(&(sbase.to_string(), method.to_string()))
+                .copied();
             if let Some(decl) = found_decl {
                 if let Some(r) = &decl.receiver {
                     if live
