@@ -123,6 +123,40 @@ class ExampleExitTests(unittest.TestCase):
         self.check_streams([EXAMPLE])
 
 
+class ExampleScratchSetupTests(unittest.TestCase):
+    def test_mktemp_error_aborts_before_builder_and_preserves_directory(self):
+        with tempfile.TemporaryDirectory(prefix="hybrid-example-scratch-test-") as directory:
+            root = Path(directory)
+            scratch = root / "preexisting"
+            scratch.mkdir()
+            sentinel = scratch / "keep.txt"
+            sentinel.write_text("keep\n", encoding="utf-8")
+            mktemp = root / "mktemp"
+            mktemp.write_text(
+                '#!/bin/sh\nprintf "%s\\n" "$FAILED_SCRATCH"\nexit 17\n',
+                encoding="utf-8",
+            )
+            mktemp.chmod(0o755)
+            builder = root / "hyb"
+            builder.write_text(
+                '#!/bin/sh\nprintf "%s\\n" invoked >"$BUILD_MARKER"\nexit 6\n',
+                encoding="utf-8",
+            )
+            builder.chmod(0o755)
+            marker = root / "builder-invoked"
+            result = subprocess.run(
+                ["bash", str(ROOT / "tools" / "run_examples.sh"), STD_EXAMPLE],
+                env={**os.environ, "HYB_BIN": str(builder), "FAILED_SCRATCH": str(scratch),
+                     "BUILD_MARKER": str(marker),
+                     "PATH": str(root) + os.pathsep + os.environ.get("PATH", "")},
+                capture_output=True, text=True, encoding="utf-8", timeout=15,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(marker.exists(), "builder must not run after a setup failure")
+            self.assertEqual(sentinel.read_text(encoding="utf-8"), "keep\n")
+            self.assertIn("could not create a temporary directory", result.stderr)
+
+
 class StandardExampleExitTests(unittest.TestCase):
     # Reuse the shared fake-builder fixture without re-running the base
     # class's example-10 scenarios under this example's name.
