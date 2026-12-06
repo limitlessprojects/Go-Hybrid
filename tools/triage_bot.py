@@ -363,6 +363,16 @@ def classify(cfg, items):
     return items, [sorted(m["number"] for m in v) for v in clusters.values() if len(v) > 1]
 
 
+def _format_single_line(raw, limit=160, fallback="", tail=False):
+    """Normalize subprocess output (str or bytes) to a bounded single line."""
+    if isinstance(raw, bytes):
+        raw = raw.decode("utf-8", errors="replace")
+    collapsed = " ".join(str(raw or "").split())
+    if not collapsed:
+        return fallback
+    return collapsed[-limit:] if tail else collapsed[:limit]
+
+
 def merge_gate(items, main_sha, top_k):
     """Worktree merge gate on the top-K land-candidates. Returns per-PR verdicts."""
     cands = sorted([i for i in items if i["bucket"] == "LAND-CANDIDATE"],
@@ -373,24 +383,41 @@ def merge_gate(items, main_sha, top_k):
         n, wt = it["number"], "/tmp/tb-wt-%d" % it["number"]
         try:
             subprocess.run(["git", "-C", str(repo), "fetch", "-q", "origin",
-                            "+refs/pull/%d/head" % n], check=True, timeout=120)
+                            "+refs/pull/%d/head" % n],
+                           check=True, capture_output=True, text=True, timeout=120)
             subprocess.run(["git", "-C", str(repo), "worktree", "add", "--detach", wt,
-                            "FETCH_HEAD"], check=True, capture_output=True, timeout=60)
+                            "FETCH_HEAD"],
+                           check=True, capture_output=True, text=True, timeout=60)
             r = subprocess.run(["git", "-C", wt, "merge", "--no-edit", "--no-ff", main_sha],
                                capture_output=True, text=True, timeout=120)
-            out = r.stdout + r.stderr
+            out = (r.stdout or "") + (r.stderr or "")
             if r.returncode == 0:
                 verdicts[n] = "MERGE-CLEAN"
             elif "CONFLICT" in out or "Automatic merging failed" in out:
                 verdicts[n] = "MERGE-CONFLICT"
             else:
-                verdicts[n] = "MERGE-ERROR: " + out.strip().splitlines()[-1][:120]
+                lines = [line.strip() for line in out.splitlines() if line.strip()]
+                detail = lines[-1][:120] if lines else ("exit status %d" % r.returncode)
+                verdicts[n] = "MERGE-ERROR: " + detail
         except subprocess.CalledProcessError as e:
-            verdicts[n] = "SETUP-FAIL: " + (e.stderr or "")[-160:]
+            raw_err = e.stderr if e.stderr else e.stdout
+            detail = _format_single_line(
+                raw_err, limit=160, fallback="exit status %d" % e.returncode, tail=True
+            )
+            verdicts[n] = "SETUP-FAIL: " + detail
+        except subprocess.TimeoutExpired as e:
+            verdicts[n] = "SETUP-TIMEOUT: %ss" % e.timeout
         finally:
-            subprocess.run(["git", "-C", str(repo), "worktree", "remove", "--force", wt],
-                           capture_output=True, timeout=60)
-    subprocess.run(["git", "-C", str(repo), "worktree", "prune"], capture_output=True)
+            try:
+                subprocess.run(["git", "-C", str(repo), "worktree", "remove", "--force", wt],
+                               capture_output=True, text=True, timeout=60)
+            except subprocess.TimeoutExpired:
+                pass
+    try:
+        subprocess.run(["git", "-C", str(repo), "worktree", "prune"],
+                       capture_output=True, text=True, timeout=60)
+    except subprocess.TimeoutExpired:
+        pass
     for it in items:
         if it["number"] in verdicts:
             it["merge_gate"] = verdicts[it["number"]]
@@ -411,7 +438,10 @@ def render_board(cfg, items, clusters, verdicts, now_s):
     if verdicts:
         L += ["## Merge gate (top land-candidates, worktree merge vs main)", ""]
         L += ["| PR | verdict |", "|---|---|"]
-        L += ["| #%d | %s |" % (n, v) for n, v in sorted(verdicts.items())]
+        L += [
+            "| #%d | %s |" % (n, _format_single_line(v, limit=200).replace("|", "\\|"))
+            for n, v in sorted(verdicts.items())
+        ]
         L.append("")
 
     def table(rows, note=None):
