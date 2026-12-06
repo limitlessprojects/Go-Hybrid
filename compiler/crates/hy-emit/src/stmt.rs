@@ -1295,6 +1295,30 @@ impl Emitter {
         } else {
             Vec::new()
         };
+        // Fn VALUES keep their call-result kind: a closure literal's
+        // declared result, or an alias of a fn value / top-level fn
+        // (`g := f`, `t := top`). Read before the names shadow.
+        let fn_kinds: Vec<Option<BindingKind>> = if names.len() == values.len() {
+            values
+                .iter()
+                .map(|v| match Self::peel_parens(v) {
+                    Expr::FnLit { results, .. } => {
+                        results.first().and_then(|r| self.binding_kind_of_ty(&r.ty))
+                    }
+                    Expr::Ident { name, .. } => {
+                        self.fn_value_kinds.get(name).copied().or_else(|| {
+                            self.fn_shapes
+                                .get(name)
+                                .filter(|_| !self.local_vars.contains(name))
+                                .and_then(|s| s.2)
+                        })
+                    }
+                    _ => None,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         self.shadow_local_names(names);
         if let Some(kind) = single_hint {
             if kind != BindingKind::Plain {
@@ -1309,6 +1333,11 @@ impl Emitter {
         for (name, is_ptr) in names.iter().zip(ptr_flags) {
             if name != "_" && is_ptr {
                 self.pointer_vars.insert(name.clone());
+            }
+        }
+        for (name, kind) in names.iter().zip(fn_kinds) {
+            if let Some(kind) = kind {
+                self.fn_value_kinds.insert(name.clone(), kind);
             }
         }
     }
@@ -1390,6 +1419,9 @@ impl Emitter {
             }
             _ => None,
         };
+        if let Some(kind) = fn_name.as_deref().and_then(|h| self.fn_value_kinds.get(h)) {
+            return *kind;
+        }
         if let Some(fn_head) = fn_name.as_deref().filter(|h| !self.local_vars.contains(*h)) {
             if let Some((_, _, Some(kind), _)) = self.fn_shapes.get(fn_head) { return *kind; }
         }
