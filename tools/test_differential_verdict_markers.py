@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 HARNESS = Path(__file__).with_name("differential_loop.py")
 SPEC = importlib.util.spec_from_file_location("differential_marker_harness", HARNESS)
@@ -74,6 +75,34 @@ class VerdictMarkerParserTests(unittest.TestCase):
         self.assertEqual(self.parse("//\tEXPECTED-VERDICT:\tREJECT\tA1b\r\nfn main() {}\r\n"),
                          ("REJECT", "A1b", []))
 
+    def test_missing_colon_verdict_is_not_silently_skipped(self):
+        self.assert_invalid("// EXPECTED-VERDICT ACCEPT\nfn main() {}\n")
+        self.assert_invalid("// EXPECTED-VERDICT REJECT A1\nfn main() {}\n")
+
+    def test_unexpected_rule_after_accept_is_rejected(self):
+        self.assert_invalid("// EXPECTED-VERDICT: ACCEPT A1\nfn main() {}\n")
+        self.assert_invalid("// EXPECTED-VERDICT: ACCEPT-MANAGED A1\nfn main() {}\n")
+
+    def test_reject_parenthesized_note_without_rule_is_rejected(self):
+        self.assert_invalid("// EXPECTED-VERDICT: REJECT (note)\nfn main() {}\n")
+
+    def test_expected_diagnostic_validation(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            p = Path(temporary) / "diag.hy"
+            p.write_text("// EXPECTED-VERDICT: REJECT A1\n// EXPECTED-DIAGNOSTIC: HYB-E3001\n", encoding="utf-8")
+            exp = MODULE.read_expected(p)
+            self.assertEqual(MODULE.read_expected_diagnostic(p, exp), "HYB-E3001")
+
+            for bad_src, exp_val in (
+                ("// EXPECTED-DIAGNOSTIC: HYB-BAD\n", ("REJECT", "A1", [])),
+                ("// EXPECTED-DIAGNOSTIC: HYB-E3001\n// EXPECTED-DIAGNOSTIC: HYB-E3001\n", ("REJECT", "A1", [])),
+                ("// EXPECTED-DIAGNOSTIC: HYB-E3001\n", ("ACCEPT", None, [])),
+            ):
+                p.write_text(bad_src, encoding="utf-8")
+                with self.assertRaises(SystemExit) as caught:
+                    MODULE.read_expected_diagnostic(p, exp_val)
+                self.assertIn("corpus error", str(caught.exception))
+
 
 @unittest.skipUnless(os.name == "posix", "CLI fixture uses POSIX executable scripts")
 class VerdictMarkerCLITests(unittest.TestCase):
@@ -131,6 +160,41 @@ class VerdictMarkerCLITests(unittest.TestCase):
         result = self.run_case("// deliberately unregistered helper\nfn helper() {}\n")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("FULL AGREEMENT", result.stdout)
+
+
+class DiagnosticAndUtf8Tests(unittest.TestCase):
+    def test_checker_rejects_enforces_expected_diagnostic(self):
+        payload = json.dumps({
+            "summary": {"verdict": "reject", "errors": 1},
+            "diagnostics": [{"severity": "error", "tier0_rule": "A1", "code": "HYB-E3001"}],
+        }).encode("utf-8")
+        proc = subprocess.CompletedProcess(["hyb"], 1, stdout=payload, stderr=b"")
+        with patch.object(MODULE.subprocess, "run", return_value=proc):
+            ok, _ = MODULE.checker_rejects("hyb", "case.hy", "A1", expected_diagnostic="HYB-E3001")
+            self.assertTrue(ok)
+            bad, detail = MODULE.checker_rejects("hyb", "case.hy", "A1", expected_diagnostic="HYB-E3002")
+            self.assertFalse(bad)
+            self.assertIn("HYB-E3002", detail)
+
+    def test_build_and_run_passes_utf8_encoding_to_subprocess(self):
+        seen_kwargs = []
+        with tempfile.TemporaryDirectory() as temporary:
+            out_bin = Path(temporary) / "a.out"
+            out_bin.write_text("", encoding="utf-8")
+
+            def fake_run(cmd, **kwargs):
+                seen_kwargs.append(kwargs)
+                return subprocess.CompletedProcess(cmd, 0, stdout="输出 — ok\n", stderr="")
+
+            with patch.object(MODULE.subprocess, "run", side_effect=fake_run):
+                ok, detail = MODULE.build_and_run(
+                    "hyb", "case.hy", temporary, expected_output="输出 — ok"
+                )
+        self.assertTrue(ok, detail)
+        self.assertEqual(len(seen_kwargs), 2)
+        for kw in seen_kwargs:
+            self.assertEqual(kw.get("encoding"), "utf-8")
+            self.assertEqual(kw.get("errors"), "replace")
 
 
 if __name__ == "__main__":
