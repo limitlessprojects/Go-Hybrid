@@ -175,11 +175,23 @@ run_example() {
     esac
 }
 
+examples=(
+    01-hello 02-cli-cat 03-worker-pool 04-pipeline-backpressure 05-json-transform
+    06-http-server 07-lru-generics 08-graph-ownership 09-go-imports-hybrid 10-rust-crate-import
+)
 if [ $# -eq 0 ]; then
-    set -- 01-hello 02-cli-cat 03-worker-pool 04-pipeline-backpressure 05-json-transform 06-http-server 07-lru-generics 08-graph-ownership 09-go-imports-hybrid 10-rust-crate-import
+    set -- "${examples[@]}"
 fi
 
 for name in "$@"; do
+    if [[ $name == [0-9][0-9] ]]; then
+        for example in "${examples[@]}"; do
+            if [[ ${example%%-*} == "$name" ]]; then
+                name=$example
+                break
+            fi
+        done
+    fi
     dir="$ROOT/examples/$name"
     if [ ! -f "$dir/program.hy" ]; then
         note "FAIL $name (no program.hy at $dir)"
