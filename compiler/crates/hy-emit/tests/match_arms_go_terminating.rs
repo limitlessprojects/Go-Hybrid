@@ -160,3 +160,40 @@ fn main() {
 "#;
     assert_eq!(run("user_fn", user_fn), "user a\nafter");
 }
+
+/// A `panic` local whose block has closed shadows nothing at the match: the
+/// builtin `panic` arms still terminate it, so a value fn needs no return
+/// after the match (Go would otherwise say `missing return`).
+#[test]
+fn closed_local_panic_leaves_builtin_panic_terminating() {
+    let src = r#"package main
+
+fn pick(o option[int]) int {
+    {
+        panic := fn(s string) {
+            fmt.println("local", s)
+        }
+        panic("a")
+    }
+    match o {
+        some(v) if v > 5: return 1
+        some(v) if v > 3: return 5
+        some(v): return v
+        none: {
+            {
+                panic := fn(s string) {
+                    fmt.println("inner", s)
+                }
+                panic("b")
+            }
+            panic("none")
+        }
+    }
+}
+
+fn main() {
+    fmt.println(pick(some(9)), pick(some(4)), pick(some(2)))
+}
+"#;
+    assert_eq!(run("closed", src), "local a\nlocal a\nlocal a\n1 5 2");
+}

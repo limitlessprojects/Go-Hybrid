@@ -665,12 +665,6 @@ pub struct Emitter {
     /// Result shapes of closures bound by name in the current fn
     /// (`f := fn() error { … }`), so `f()?` knows its Go result count.
     closure_shapes: BTreeMap<String, (usize, bool)>,
-    /// Some binding of the current fn (param, local, closure param, match
-    /// binding) has been named `panic`: a later `panic(..)` may be that
-    /// value, not Go's builtin, so it no longer terminates an arm.
-    /// ponytail: sticky per fn (a shadow in a closed sibling scope counts
-    /// too); a scoped set if that ever costs a real program.
-    panic_bound: bool,
     /// User-struct field types (Batch I): struct → (field, declared hy type
     /// name — dotted for shape-known fields, "" otherwise). Receiver typing
     /// for `stats.mu.lock()` (18).
@@ -742,7 +736,6 @@ impl Emitter {
             cur_fn_has_named_results: false,
             fn_shapes: BTreeMap::new(),
             closure_shapes: BTreeMap::new(),
-            panic_bound: false,
             struct_fields: BTreeMap::new(),
             var_struct: BTreeMap::new(),
             var_ty: BTreeMap::new(),
@@ -786,7 +779,6 @@ impl Emitter {
     pub(crate) fn shadow_local_name(&mut self, name: &str) {
         if name != "_" {
             self.local_vars.insert(name.to_string());
-            self.panic_bound |= name == "panic";
             self.bindings.remove(name);
             self.var_ty.remove(name);
             self.var_struct.remove(name);
@@ -1465,7 +1457,6 @@ impl Emitter {
         self.bindings.clear();
         self.var_struct.clear();
         self.closure_shapes.clear();
-        self.panic_bound = false;
         self.var_ty.clear();
         self.pointer_vars.clear();
         self.loan_aliases.clear();
