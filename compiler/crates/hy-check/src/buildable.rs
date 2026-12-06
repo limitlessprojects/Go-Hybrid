@@ -1084,7 +1084,7 @@ impl<'a> Collector<'a> {
             return;
         };
         let want = self.kind_of_named(&elem, 0);
-        let got = self.kind_of_expr(&args[0].value);
+        let got = self.adapt_const_kind(&want, self.kind_of_expr(&args[0].value), &args[0].value);
         let int_to_float_conflict = want == OpKind::Float
             && got == OpKind::Int
             && !self.is_untyped_int_const(&args[0].value);
@@ -1118,7 +1118,7 @@ impl<'a> Collector<'a> {
             return;
         };
         let want = *elem;
-        let got = self.kind_of_expr(&args[0].value);
+        let got = self.adapt_const_kind(&want, self.kind_of_expr(&args[0].value), &args[0].value);
         let int_to_float_conflict = want == OpKind::Float
             && got == OpKind::Int
             && !self.is_untyped_int_const(&args[0].value);
@@ -2134,7 +2134,8 @@ impl<'a> Collector<'a> {
         if let Some(t) = &l.ty {
             let want = self.kind_of_ty(t, 0);
             if l.values.len() == 1 && l.names.len() == 1 {
-                let vk = self.kind_of_expr(&l.values[0]);
+                let vk =
+                    self.adapt_const_kind(&want, self.kind_of_expr(&l.values[0]), &l.values[0]);
                 let int_float_conflict = want == OpKind::Float
                     && vk == OpKind::Int
                     && !self.is_untyped_int_const(&l.values[0]);
@@ -2166,7 +2167,7 @@ impl<'a> Collector<'a> {
                 }
             } else if l.values.len() > 1 && l.values.len() == l.names.len() {
                 for (name, v) in l.names.iter().zip(l.values.iter()) {
-                    let vk = self.kind_of_expr(v);
+                    let vk = self.adapt_const_kind(&want, self.kind_of_expr(v), v);
                     let int_float_conflict = want == OpKind::Float
                         && vk == OpKind::Int
                         && !self.is_untyped_int_const(v);
@@ -2343,6 +2344,35 @@ impl<'a> Collector<'a> {
                 "the declared type is fixed; write an explicit conversion when a conversion is intended",
             );
         }
+    }
+
+    /// T2/X4: an untyped float constant with an integral value (`2.0`, `1e3`,
+    /// `4.0 / 2`) converts implicitly to an integer type, as in Go. The kind
+    /// model types every float constant `Float`, so an integer slot adapts it
+    /// here; range and truncation stay HYB-E6002's job.
+    fn adapt_const_kind(&self, want: &OpKind, got: OpKind, e: &Expr) -> OpKind {
+        if *want == OpKind::Int
+            && got == OpKind::Float
+            && self.const_expr_scalar(e).is_none()
+            && self.ck.const_float_fold(e, None).is_some_and(|v| v.is_finite() && v.fract() == 0.0)
+        {
+            OpKind::Int
+        } else {
+            got
+        }
+    }
+
+    /// Binary operand kinds after T2 adaptation: in `x * 2.0` with `x int`
+    /// the untyped constant takes the typed operand's type. Two untyped
+    /// constants (`2.0 % 3`) stay as written — Go keeps them a float.
+    fn operand_kinds(&self, lhs: &Expr, rhs: &Expr) -> (OpKind, OpKind) {
+        let (lk, rk) = (self.kind_of_expr(lhs), self.kind_of_expr(rhs));
+        if self.is_untyped_int_const(lhs) || self.is_untyped_int_const(rhs) {
+            return (lk, rk);
+        }
+        let rk = self.adapt_const_kind(&lk, rk, rhs);
+        let lk = self.adapt_const_kind(&rk, lk, lhs);
+        (lk, rk)
     }
 
     fn const_expr_scalar(&self, e: &Expr) -> Option<&'static str> {
@@ -2790,6 +2820,7 @@ impl<'a> Collector<'a> {
         let vk = self.kind_of_expr(value);
         if let OpKind::Chan(elem) = ck {
             let elem = *elem;
+            let vk = self.adapt_const_kind(&elem, vk, value);
             let int_float_conflict =
                 elem == OpKind::Float && vk == OpKind::Int && !self.is_untyped_int_const(value);
             if kinds_conflict(&elem, &vk) || int_float_conflict {
@@ -4041,8 +4072,7 @@ impl<'a> Collector<'a> {
                 | BinOp::And
                 | BinOp::Or => OpKind::Bool,
                 BinOp::Add => {
-                    let lk = self.kind_of_expr(lhs);
-                    let rk = self.kind_of_expr(rhs);
+                    let (lk, rk) = self.operand_kinds(lhs, rhs);
                     if lk == OpKind::Str && rk == OpKind::Str {
                         OpKind::Str
                     } else if lk.is_numeric() && rk.is_numeric() {
@@ -4056,8 +4086,7 @@ impl<'a> Collector<'a> {
                     }
                 }
                 BinOp::Sub | BinOp::Mul | BinOp::Div => {
-                    let lk = self.kind_of_expr(lhs);
-                    let rk = self.kind_of_expr(rhs);
+                    let (lk, rk) = self.operand_kinds(lhs, rhs);
                     if lk.is_numeric() && rk.is_numeric() {
                         if lk == OpKind::Float || rk == OpKind::Float {
                             OpKind::Float
@@ -4074,8 +4103,7 @@ impl<'a> Collector<'a> {
                 | BinOp::BitAnd
                 | BinOp::Shl
                 | BinOp::Shr => {
-                    let lk = self.kind_of_expr(lhs);
-                    let rk = self.kind_of_expr(rhs);
+                    let (lk, rk) = self.operand_kinds(lhs, rhs);
                     if lk == OpKind::Int && rk == OpKind::Int {
                         OpKind::Int
                     } else {
@@ -4831,7 +4859,7 @@ impl<'a> Collector<'a> {
                         continue;
                     }
                     let want = self.kind_of_ty_with_subst(fty, &subst, 0);
-                    let got = self.kind_of_expr(&f.value);
+                    let got = self.adapt_const_kind(&want, self.kind_of_expr(&f.value), &f.value);
                     let is_untyped_int_to_float = want == OpKind::Float
                         && got == OpKind::Int
                         && self.is_untyped_int_const(&f.value);
@@ -5646,7 +5674,7 @@ impl<'a> Collector<'a> {
                 );
                 continue;
             }
-            let got = self.kind_of_expr(&a.value);
+            let got = self.adapt_const_kind(&want, self.kind_of_expr(&a.value), &a.value);
             if let OpKind::Pointer(inner) = &want {
                 if !kinds_conflict(inner, &got) && self.is_addressable_value_receiver(&a.value) {
                     continue;
@@ -5715,7 +5743,7 @@ impl<'a> Collector<'a> {
                 );
                 continue;
             }
-            let got = self.kind_of_expr(&a.value);
+            let got = self.adapt_const_kind(&want, self.kind_of_expr(&a.value), &a.value);
             if let OpKind::Pointer(inner) = &want {
                 if !kinds_conflict(inner, &got) && self.is_addressable_value_receiver(&a.value) {
                     continue;
@@ -5776,7 +5804,7 @@ impl<'a> Collector<'a> {
                 );
                 continue;
             }
-            let got = self.kind_of_expr(&a.value);
+            let got = self.adapt_const_kind(&want, self.kind_of_expr(&a.value), &a.value);
             if let OpKind::Pointer(inner) = &want {
                 if !kinds_conflict(inner, &got) && self.is_addressable_value_receiver(&a.value) {
                     continue;
@@ -5874,7 +5902,7 @@ impl<'a> Collector<'a> {
             if short_ok {
                 for (i, (v, w)) in values.iter().zip(want.iter()).enumerate() {
                     self.check_single_value_position(v, "a return statement", false);
-                    let got = self.kind_of_expr(v);
+                    let got = self.adapt_const_kind(w, self.kind_of_expr(v), v);
                     if !self.report_return_conflict(v, &got, w, v.span()) {
                         let got_s = self.typed_value_scalar(v);
                         self.report_numeric_return_mismatch(got_s, &got, i, v.span());
@@ -5907,7 +5935,7 @@ impl<'a> Collector<'a> {
         }
         for (i, (v, w)) in values.iter().zip(want.iter()).enumerate() {
             self.check_single_value_position(v, "a return statement", false);
-            let got = self.kind_of_expr(v);
+            let got = self.adapt_const_kind(w, self.kind_of_expr(v), v);
             if !self.report_return_conflict(v, &got, w, v.span()) {
                 let got_s = self.typed_value_scalar(v);
                 self.report_numeric_return_mismatch(got_s, &got, i, v.span());
@@ -6127,7 +6155,7 @@ impl<'a> Collector<'a> {
                 }
                 continue;
             }
-            let got = self.kind_of_expr(&extra.value);
+            let got = self.adapt_const_kind(&elem, self.kind_of_expr(&extra.value), &extra.value);
             let dst_elem_ty = self.slice_element_type_name(&first.value);
             // #3518: reject untyped nil passed to non-nilable slice element types
             if Checker::is_nil_literal(&extra.value) && is_non_nilable(&elem) {
@@ -6225,7 +6253,7 @@ impl<'a> Collector<'a> {
             OpKind::Chan(e) => *e,
             _ => return,
         };
-        let got = self.kind_of_expr(value);
+        let got = self.adapt_const_kind(&want, self.kind_of_expr(value), value);
         if want.is_numeric() && got.is_numeric() {
             if let (Some(w), Some(g)) =
                 (self.chan_element_scalar(chan), self.typed_value_scalar(value))
@@ -6598,8 +6626,7 @@ impl<'a> Collector<'a> {
         // call's FIRST result and silently accept it as an int.
         self.check_single_value_position(lhs, "a binary operation", /*binding_position=*/ false);
         self.check_single_value_position(rhs, "a binary operation", /*binding_position=*/ false);
-        let lk = self.kind_of_expr(lhs);
-        let rk = self.kind_of_expr(rhs);
+        let (lk, rk) = self.operand_kinds(lhs, rhs);
         match op {
             // `==` / `!=`: incomparable shapes (slice, map, func) are rejected
             // by `emit_guard.rs` (HYB-E2006). Mismatched concrete operand types
@@ -6790,6 +6817,13 @@ impl<'a> Collector<'a> {
                     _ => ">>",
                 };
                 let is_shift = matches!(op, BinOp::Shl | BinOp::Shr);
+                // Go: an untyped constant shift count only has to be
+                // representable as `uint`, so `1 << 2.0` is legal.
+                let rk = if is_shift {
+                    self.adapt_const_kind(&OpKind::Int, rk, rhs)
+                } else {
+                    rk
+                };
                 if !matches!(lk, OpKind::Unknown | OpKind::Int)
                     || !matches!(rk, OpKind::Unknown | OpKind::Int)
                     || (!is_shift && self.scalar_conflict(lhs, rhs))
@@ -6852,7 +6886,7 @@ impl<'a> Collector<'a> {
                     // the non-addressable ones still reject.
                     let is_loan_shape = as_addr_of(&values[0])
                         .is_some_and(|o| matches!(o, Expr::Index { .. } | Expr::Field { .. }));
-                    let vk = self.kind_of_expr(&values[0]);
+                    let vk = self.adapt_const_kind(&tk, self.kind_of_expr(&values[0]), &values[0]);
                     let is_untyped_int_to_float = tk == OpKind::Float
                         && vk == OpKind::Int
                         && self.is_untyped_int_const(&values[0]);
@@ -6908,7 +6942,7 @@ impl<'a> Collector<'a> {
                             continue;
                         }
                         let tpk = self.kind_of_place(t);
-                        let vk = self.kind_of_expr(v);
+                        let vk = self.adapt_const_kind(&tpk, self.kind_of_expr(v), v);
                         let is_untyped_int_to_float = tpk == OpKind::Float
                             && vk == OpKind::Int
                             && self.is_untyped_int_const(v);
@@ -7018,7 +7052,7 @@ impl<'a> Collector<'a> {
                         "`nil` only combines with `==` and `!=`, or as an assignment value for a nilable (error/foreign) type",
                     );
                 }
-                let vk = self.kind_of_expr(val);
+                let vk = self.adapt_const_kind(&tk, self.kind_of_expr(val), val);
                 let t_ok = matches!(tk, OpKind::Unknown | OpKind::Int | OpKind::Float | OpKind::Str);
                 let v_ok = matches!(vk, OpKind::Unknown | OpKind::Int | OpKind::Float | OpKind::Str);
                 let mismatch = tk != OpKind::Unknown
@@ -7066,7 +7100,7 @@ impl<'a> Collector<'a> {
                         "`nil` only combines with `==` and `!=`, or as an assignment value for a nilable (error/foreign) type",
                     );
                 }
-                let vk = self.kind_of_expr(val);
+                let vk = self.adapt_const_kind(&tk, self.kind_of_expr(val), val);
                 let op_sym = match op {
                     AssignOp::SubAssign => "-=",
                     AssignOp::MulAssign => "*=",
@@ -7127,7 +7161,7 @@ impl<'a> Collector<'a> {
                         "`nil` only combines with `==` and `!=`, or as an assignment value for a nilable (error/foreign) type",
                     );
                 }
-                let vk = self.kind_of_expr(val);
+                let vk = self.adapt_const_kind(&tk, self.kind_of_expr(val), val);
                 let is_shift = matches!(op, AssignOp::ShlAssign | AssignOp::ShrAssign);
                 let scalar_mismatch = !is_shift && matches!(
                     (self.place_scalar(target), self.typed_value_scalar(val)),
@@ -7224,6 +7258,7 @@ impl<'a> Collector<'a> {
             if **key_kind != OpKind::Unknown
                 && *ik != OpKind::Unknown
             {
+                let ik = &self.adapt_const_kind(key_kind, ik.clone(), index);
                 let is_untyped_int_to_float = **key_kind == OpKind::Float
                     && *ik == OpKind::Int
                     && self.is_untyped_int_const(index);
@@ -7277,6 +7312,7 @@ impl<'a> Collector<'a> {
         };
         let is_array = is_array_kind || const_arr_len.is_some();
         let needs_int_idx = needs_int_idx || is_array;
+        let ik = &self.adapt_const_kind(&OpKind::Int, ik.clone(), index);
         if needs_int_idx && !matches!(ik, OpKind::Unknown | OpKind::Int | OpKind::Void) {
             self.emit_e1002(
                 index.span(),
@@ -7419,7 +7455,7 @@ impl<'a> Collector<'a> {
         for (idx, bound_opt) in [lo, hi].into_iter().enumerate() {
             let Some(bound) = bound_opt else { continue };
             self.check_single_value_position(bound, "a slice bound", /*binding_position=*/ false);
-            let k = self.kind_of_expr(bound);
+            let k = self.adapt_const_kind(&OpKind::Int, self.kind_of_expr(bound), bound);
             if !matches!(k, OpKind::Unknown | OpKind::Int | OpKind::Void) {
                 self.emit_e1002(
                     bound.span(),
@@ -7643,7 +7679,7 @@ impl<'a> Collector<'a> {
             if expected == OpKind::Unknown {
                 continue;
             }
-            let ik = self.kind_of_expr(item);
+            let ik = self.adapt_const_kind(&expected, self.kind_of_expr(item), item);
             // #2788: `ik == expected` collapses every integer width into
             // `Int` and both float widths into `Float`, so a TYPED element
             // whose concrete spelling differs (`int` into `int64`, `float64`
@@ -7753,7 +7789,7 @@ impl<'a> Collector<'a> {
             if expected == OpKind::Unknown {
                 continue;
             }
-            let ik = self.kind_of_expr(item);
+            let ik = self.adapt_const_kind(&expected, self.kind_of_expr(item), item);
             // #2788: a typed element of another concrete numeric width.
             let scalar_mismatch = self
                 .scalar_names_conflict(self.scalar_of_ty(&resolved_ty), self.typed_value_scalar(item));
@@ -7943,7 +7979,7 @@ impl<'a> Collector<'a> {
                 && exp_key != OpKind::Interface
                 && self.non_single_value_count(k).is_none()
             {
-                let kk = self.kind_of_expr(k);
+                let kk = self.adapt_const_kind(&exp_key, self.kind_of_expr(k), k);
                 // #2788: a typed key of another concrete numeric width.
                 let scalar_mismatch = self
                     .scalar_names_conflict(self.scalar_of_ty(&resolved_key), self.typed_value_scalar(k));
@@ -8018,7 +8054,7 @@ impl<'a> Collector<'a> {
                 if matches!(bare_v, Expr::Lit { kind: LitKind::Nil, .. }) {
                     continue;
                 }
-                let vk = self.kind_of_expr(v);
+                let vk = self.adapt_const_kind(&exp_val, self.kind_of_expr(v), v);
                 // #2788: a typed value of another concrete numeric width.
                 let scalar_mismatch = self
                     .scalar_names_conflict(self.scalar_of_ty(&resolved_val), self.typed_value_scalar(v));
@@ -9375,7 +9411,8 @@ impl<'a> Collector<'a> {
                                 );
                                 return;
                             }
-                            let got = self.kind_of_expr(key_arg);
+                            let got =
+                                self.adapt_const_kind(&want, self.kind_of_expr(key_arg), key_arg);
                             let int_to_float_conflict = want == OpKind::Float
                                 && got == OpKind::Int
                                 && !self.is_untyped_int_const(key_arg);
@@ -9415,7 +9452,8 @@ impl<'a> Collector<'a> {
                         }
                     }
                     OpKind::Map(k_expected, _) => {
-                        let kk = self.kind_of_expr(key_arg);
+                        let kk =
+                            self.adapt_const_kind(k_expected, self.kind_of_expr(key_arg), key_arg);
                         let is_untyped_int_to_float = **k_expected == OpKind::Float
                             && kk == OpKind::Int
                             && self.is_untyped_int_const(key_arg);

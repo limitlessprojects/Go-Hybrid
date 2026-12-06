@@ -1291,7 +1291,14 @@ fn classify_make_size(&self, st: &FnState, e: &Expr) -> MakeSize {
                 Some(_) => MakeSize::Negative,
                 None => MakeSize::BadLiteral("integer"),
             },
-            LitKind::Float(_) => MakeSize::BadLiteral("float"),
+            // T2: an integral float constant is an int size, as in Go.
+            LitKind::Float(_) => match crate::const_overflow::const_float_value(bare) {
+                Some(f) if f.fract() == 0.0 && f >= 0.0 && f < i64::MAX as f64 => {
+                    MakeSize::Ok(f as i128)
+                }
+                Some(f) if f.fract() == 0.0 && f >= 0.0 => MakeSize::Overflow,
+                _ => MakeSize::BadLiteral("float"),
+            },
             LitKind::Str(_) | LitKind::RawStr(_) => MakeSize::BadLiteral("string"),
             LitKind::Bool(_) => MakeSize::BadLiteral("bool"),
             LitKind::Char(_) => MakeSize::BadLiteral("char"),
