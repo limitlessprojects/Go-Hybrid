@@ -866,7 +866,7 @@ impl Emitter {
                         }
                         let (fn_head, _) = split_type_args(name);
                         if !self.local_vars.contains(fn_head) {
-                            if let Some((_, _, Some(BindingKind::ForeignTy(t)), _)) =
+                            if let Some((_, _, [Some(BindingKind::ForeignTy(t)), _], _)) =
                                 self.fn_shapes.get(fn_head)
                             {
                                 return Some(t);
@@ -877,7 +877,11 @@ impl Emitter {
                     Expr::Field { base, name, .. } => {
                         let (head, _) = split_type_args(name);
                         if let Some(recv_sn) = self.user_struct_name_of(base) {
-                            if let Some((_, _, Some(BindingKind::ForeignTy(t)), _)) = self.fn_shapes.get(&format!("{recv_sn}.{head}")) { return Some(t); }
+                            if let Some((_, _, [Some(BindingKind::ForeignTy(t)), _], _)) =
+                                self.fn_shapes.get(&format!("{recv_sn}.{head}"))
+                            {
+                                return Some(t);
+                            }
                         }
                         if let Expr::Ident { name: pkg, .. } = Self::unwrap_parens(base) {
                             if self.is_unshadowed_pkg_root(pkg) {
@@ -901,7 +905,11 @@ impl Emitter {
                                     _ => None,
                                 };
                             } else if !self.local_vars.contains(pkg) && !self.bindings.contains_key(pkg) {
-                                if let Some((_, _, Some(BindingKind::ForeignTy(t)), _)) = self.fn_shapes.get(&format!("{pkg}.{head}")) { return Some(t); }
+                                if let Some((_, _, [Some(BindingKind::ForeignTy(t)), _], _)) =
+                                    self.fn_shapes.get(&format!("{pkg}.{head}"))
+                                {
+                                    return Some(t);
+                                }
                             }
                         }
                         None
@@ -1489,6 +1497,18 @@ impl Emitter {
             return Err(EmitError::unbound_crate(pkg));
         }
 
+        // fmt.print on a byte buffer → os.Stdout.Write (a byte-slice dump
+        // prints `[104 105]`, not the bytes — the reason the hint exists).
+        if pkg == "fmt" && name == "print" && args.len() == 1 {
+            if let Expr::Ident { name: b, .. } = &args[0].value {
+                if let Some(BindingKind::Bytes) = self.bindings.get(b) {
+                    self.use_package("os");
+                    let t = self.emit_call_arg(&args[0])?;
+                    return Ok(format!("os.Stdout.Write({})", t));
+                }
+            }
+        }
+
         if pkg != "errors" || name != "wrap" {
             self.use_package(pkg);
         }
@@ -1586,18 +1606,6 @@ impl Emitter {
                     Ok(format!("fmt.Errorf(\"%s: %w\", {}, {})", msg, err))
                 }
             };
-        }
-
-        // fmt.print on a byte buffer → os.Stdout.Write (a byte-slice dump
-        // prints `[104 105]`, not the bytes — the reason the hint exists).
-        if pkg == "fmt" && name == "print" && args.len() == 1 {
-            if let Expr::Ident { name: b, .. } = &args[0].value {
-                if let Some(BindingKind::Bytes) = self.bindings.get(b) {
-                    self.use_package("os");
-                    let t = self.emit_call_arg(&args[0])?;
-                    return Ok(format!("os.Stdout.Write({})", t));
-                }
-            }
         }
 
         // Interpolation in a FORMAT-carrying call (Batch E, example 06):
