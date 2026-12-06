@@ -51,6 +51,33 @@ class CheckClaimsLinksTest(unittest.TestCase):
         self.assertEqual(report["refs"], 2)
         self.assertEqual(report["issues"], [])
 
+    def test_root_files_are_checked_regardless_of_filename(self):
+        for name in ("Makefile", "Dockerfile", "build.ninja"):
+            with self.subTest(name=name):
+                claims = CLAIMS.replace("](SPEC-LANGUAGE.md)", f"]({name}#target)")
+                (self.root / "GUARANTEES.md").write_text(claims, encoding="utf-8")
+                target = self.root / name
+                target.touch()
+                present = self.run_tool()
+                self.assertEqual(present.returncode, 0, present.stdout + present.stderr)
+                self.assertEqual(json.loads(present.stdout)["links"], 4)
+
+                target.unlink()
+                missing = self.run_tool()
+                self.assertEqual(missing.returncode, 1, missing.stdout + missing.stderr)
+                self.assertIn({"row": 1, "kind": "missing", "target": name},
+                              json.loads(missing.stdout)["issues"])
+
+    def test_external_destinations_do_not_count_as_local_files(self):
+        for target in ("HTTPS://example.com/path", "//example.com/path",
+                       "mailto:info@example.com", "#details", "?view=raw"):
+            with self.subTest(target=target):
+                claims = CLAIMS.replace("https://example.com/spec", target)
+                (self.root / "GUARANTEES.md").write_text(claims, encoding="utf-8")
+                result = self.run_tool()
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(json.loads(result.stdout)["links"], 4)
+
     def test_missing_file_is_reported(self):
         (self.root / "tests" / "checker-corpus" / "15-good.hy").unlink()
         result = self.run_tool()
