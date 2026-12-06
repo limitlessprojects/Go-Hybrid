@@ -3292,10 +3292,13 @@ impl<'a> Checker<'a> {
         match crate::model::unwrap_parens(callee) {
             Expr::Ident { name, .. } => self.lookup_binding(st, name).is_some(),
             Expr::Field { base, name, .. } => {
+                let base_shape = self.shape_of_expr(st, base);
+                let is_builtin_collection_method = (self.is_prelude_set_shape(&base_shape)
+                    && matches!(name.as_str(), "insert" | "contains" | "remove" | "len"))
+                    || (matches!(&base_shape, TypeShape::Slice(_)) && name == "pop");
                 !matches!(crate::model::unwrap_parens(base), Expr::Ident { name: p, .. } if self.lookup_binding(st, p).is_none() && self.known_package(p))
-                    && receiver_type_name(&self.shape_of_expr(st, base)).is_none()
-                    && (!matches!(name.as_str(), "insert" | "contains" | "remove" | "len" | "pop")
-                        || self.method_decls.iter().any(|((_, m), _)| m == name))
+                    && receiver_type_name(&base_shape).is_none()
+                    && !is_builtin_collection_method
             }
             Expr::FnLit { .. } => false,
             _ => true,
