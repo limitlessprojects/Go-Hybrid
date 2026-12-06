@@ -1847,3 +1847,79 @@ fn assign_literal_overflow_still_rejected() {
     );
     assert_eq!(r.verdict, Verdict::Reject);
 }
+
+// --- issue #5120: index / slice-bound positions take Go's default int ----
+//
+// `a[i]` and `a[lo:hi]` require an integer index; an untyped constant
+// there takes Go's default type `int`, so `1 << 63` is a compile error in
+// the emitted Go. Map keys, array indices, `make` sizes and `for ..in`
+// range bounds already carry their own audits — slice/string index and
+// slice bounds were the remaining default-`int` positions.
+
+const INDEX_INT_OVERFLOW: &str = "\
+fn main() {
+    a := []int{1, 2, 3}
+    fmt.println(\"{a[1 << 63]}\")
+}
+";
+
+const INDEX_ASSIGN_OVERFLOW: &str = "\
+fn main() {
+    a := []int{1, 2, 3}
+    a[1 << 63] = 9
+    fmt.println(\"{a}\")
+}
+";
+
+const SLICE_BOUND_OVERFLOW: &str = "\
+fn main() {
+    a := []int{1, 2, 3}
+    fmt.println(\"{a[0:1 << 63]}\")
+}
+";
+
+const STRING_INDEX_OVERFLOW: &str = "\
+fn main() {
+    s := \"hello\"
+    fmt.println(\"{s[1 << 63]}\")
+}
+";
+
+const INDEX_IN_RANGE_CONTROLS: &str = "\
+fn main() {
+    a := []int{1, 2, 3}
+    s := \"hello\"
+    i := 1
+    fmt.println(\"{a[i]} {a[0:2]} {s[1]} {a[1 << 40]}\")
+}
+";
+
+#[test]
+fn index_and_slice_bound_overflow_is_rejected() {
+    for src in [
+        INDEX_INT_OVERFLOW,
+        INDEX_ASSIGN_OVERFLOW,
+        SLICE_BOUND_OVERFLOW,
+        STRING_INDEX_OVERFLOW,
+    ] {
+        let r = check(src);
+        let cs = error_codes(&r);
+        assert!(
+            cs.iter().any(|c| c == "HYB-E6002"),
+            "expected HYB-E6002 for overflowing index/bound constant, got {:?}",
+            cs
+        );
+        assert_eq!(r.verdict, Verdict::Reject);
+    }
+}
+
+#[test]
+fn index_in_range_controls_accept() {
+    let r = check(INDEX_IN_RANGE_CONTROLS);
+    assert!(
+        error_codes(&r).is_empty(),
+        "in-range index/bound controls must accept, got {:?}",
+        error_codes(&r)
+    );
+    assert_eq!(r.verdict, Verdict::Accept);
+}
