@@ -2194,6 +2194,17 @@ impl Emitter {
                 {
                     format!("for {} := {}; {} < {}; {}++ {{", v, lo_t, v, hi_t, v)
                 } else {
+                    // `hi` is evaluated before the loop, so a non-literal `lo`
+                    // is too, first: `lo..hi` evaluates left to right, like the
+                    // inclusive form (`hyLo := lo; hyHi := hi`). `hyLo := lo`
+                    // types exactly as the head's `v := lo` does.
+                    let lo_t = if matches!(lo, Expr::Lit { .. }) {
+                        lo_t
+                    } else {
+                        let lo_once = self.next_temp("hyLo");
+                        self.push(&format!("{} := {}", lo_once, lo_t));
+                        lo_once
+                    };
                     let hi_once = self.next_temp("hyHi");
                     self.push(&format!("{} := {}", hi_once, hi_t));
                     format!("for {} := {}; {} < {}; {}++ {{", v, lo_t, v, hi_once, v)
