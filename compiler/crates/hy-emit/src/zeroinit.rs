@@ -38,6 +38,37 @@ use super::Emitter;
 /// contain itself by value), so this only bounds pathological inputs.
 const MAX_DEPTH: usize = 16;
 
+/// Split a generic argument list on top-level commas only: commas inside
+/// nested `[…]` type arguments and `fn(…)` parameter lists do not split.
+fn split_top_level_commas(s: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut depth = 0i32;
+    let mut start = 0usize;
+    for (i, c) in s.char_indices() {
+        match c {
+            '[' | '(' => depth += 1,
+            ']' | ')' => depth -= 1,
+            ',' if depth == 0 => {
+                out.push(&s[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    out.push(&s[start..]);
+    out
+}
+
+/// Parse a rendered type string back into a `TypeExpr` via the same
+/// `fn _f(_p T)` parameter trick `struct_lit_field_decls` uses.
+fn parse_type_str(src: &str) -> Option<TypeExpr> {
+    let wrapped = format!("fn _f(_p {}) {{}}\n", src.trim());
+    let Decl::Fn(f) = parse_file("n5.hy", &wrapped).ok()?.decls.into_iter().next()? else {
+        return None;
+    };
+    f.params.into_iter().next().map(|p| p.ty)
+}
+
 impl Emitter {
     /// The Go initializer that gives a zero value of `ty` allocated maps
     /// (N5), or None when Go's zero value already is the Hybrid one.
@@ -116,14 +147,63 @@ impl Emitter {
         args: &[TypeExpr],
     ) -> TypeExpr {
         match ty {
-            TypeExpr::Named { name, .. } => params.iter().zip(args.iter()).find_map(|(p, a)| (p.name == *name).then(|| a.clone())).unwrap_or_else(|| ty.clone()),
+            TypeExpr::Named { name, span } => {
+                if let Some(t) = params
+                    .iter()
+                    .zip(args.iter())
+                    .find_map(|(p, a)| (p.name == *name).then(|| a.clone()))
+                {
+                    return t;
+                }
+                // A parameterized named type keeps its arguments folded into
+                // the name string (`pair[t, string]`): substitute inside each
+                // top-level argument so `pair[t, string]` under `t -> int64`
+                // becomes `pair[int64, string]`.
+                let Some(i) = name.find('[') else {
+                    return ty.clone();
+                };
+                if !name.ends_with(']') {
+                    return ty.clone();
+                }
+                let head = &name[..i];
+                let inner = &name[i + 1..name.len() - 1];
+                let mut rendered = Vec::new();
+                for a in split_top_level_commas(inner) {
+                    let Some(t) = parse_type_str(a) else {
+                        return ty.clone();
+                    };
+                    rendered.push(Self::n5_substitute_type_params(&t, params, args).render());
+                }
+                TypeExpr::Named {
+                    name: format!("{}[{}]", head, rendered.join(", ")),
+                    span: *span,
+                }
+            }
             TypeExpr::Pointer { to, span } => TypeExpr::Pointer { to: Box::new(Self::n5_substitute_type_params(to, params, args)), span: *span },
             TypeExpr::Slice { elem, span } => TypeExpr::Slice { elem: Box::new(Self::n5_substitute_type_params(elem, params, args)), span: *span },
             TypeExpr::Array { len, elem, span } => TypeExpr::Array { len: len.clone(), elem: Box::new(Self::n5_substitute_type_params(elem, params, args)), span: *span },
             TypeExpr::Map { key, value, span } => TypeExpr::Map { key: Box::new(Self::n5_substitute_type_params(key, params, args)), value: Box::new(Self::n5_substitute_type_params(value, params, args)), span: *span },
             TypeExpr::Chan { dir, elem, span } => TypeExpr::Chan { dir: *dir, elem: Box::new(Self::n5_substitute_type_params(elem, params, args)), span: *span },
             TypeExpr::Option { elem, span } => TypeExpr::Option { elem: Box::new(Self::n5_substitute_type_params(elem, params, args)), span: *span },
-            TypeExpr::Fn { .. } => ty.clone(),
+            TypeExpr::Fn {
+                params: fn_params,
+                results,
+                span,
+            } => TypeExpr::Fn {
+                params: fn_params
+                    .iter()
+                    .map(|p| Param {
+                        name: p.name.clone(),
+                        ty: Self::n5_substitute_type_params(&p.ty, params, args),
+                        span: p.span,
+                    })
+                    .collect(),
+                results: results
+                    .iter()
+                    .map(|t| Self::n5_substitute_type_params(t, params, args))
+                    .collect(),
+                span: *span,
+            },
         }
     }
 
@@ -138,7 +218,7 @@ impl Emitter {
         }
         let (params, fields) = self.n5_generic_structs.get(head)?;
         let args_str = name.strip_prefix(head)?.strip_prefix('[')?.strip_suffix(']')?;
-        let src = format!("fn _f({}) {{}}\n", args_str.split(',').enumerate().map(|(idx, a)| format!("_p{idx} {}", a.trim())).collect::<Vec<_>>().join(", "));
+        let src = format!("fn _f({}) {{}}\n", split_top_level_commas(args_str).iter().enumerate().map(|(idx, a)| format!("_p{idx} {}", a.trim())).collect::<Vec<_>>().join(", "));
         let Decl::Fn(func) = parse_file("n5.hy", &src).ok()?.decls.into_iter().next()? else { return None };
         (func.params.len() == params.len()).then(|| {
             let arg_tys: Vec<TypeExpr> = func.params.into_iter().map(|p| p.ty).collect();
@@ -205,5 +285,28 @@ impl Emitter {
             }
         }
         cur
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Issue #5015: `n5_substitute_type_params` must recurse into the folded
+    // name of a parameterized `Named` type and into `Fn` params/results.
+    #[test]
+    fn substitute_into_parameterized_named_and_fn() {
+        let params = vec![TypeParam {
+            name: "t".into(),
+            constraint: None,
+        }];
+        let args = vec![parse_type_str("int64").expect("parse int64")];
+        let inner = parse_type_str("pair[t, string]").expect("parse pair[t, string]");
+        let sub = Emitter::n5_substitute_type_params(&inner, &params, &args);
+        assert_eq!(sub.render(), "pair[int64, string]");
+
+        let fnty = parse_type_str("fn(x t, ys []pair[t, string]) t").expect("parse fn type");
+        let sub = Emitter::n5_substitute_type_params(&fnty, &params, &args);
+        assert_eq!(sub.render(), "fn(int64, []pair[int64, string]) int64");
     }
 }
