@@ -64,6 +64,13 @@ class MarkerDetectionTests(unittest.TestCase):
         hits = list(MOD.scan(str(root)))
         self.assertEqual(sorted(h[1] for h in hits), [1, 5])
 
+    def test_consecutive_start_markers_are_both_reported(self):
+        root = self._tree({
+            "nested.md": "<<<<<<< first\nold\n<<<<<<< second\nmid\n>>>>>>> branch\n"
+        })
+        hits = list(MOD.scan(str(root)))
+        self.assertEqual(sorted(h[1] for h in hits), [1, 3])
+
     def test_unknown_extension_is_skipped(self):
         root = self._tree({"weird.xyz": "<<<<<<< HEAD\n>>>>>>> main\n"})
         self.assertEqual(list(MOD.scan(str(root))), [])
@@ -188,6 +195,31 @@ class WorkflowStructureTests(unittest.TestCase):
         })
         self.assertEqual(list(MOD.scan(str(root))), [])
 
+    def test_leading_tab_in_workflow_is_reported(self):
+        # YAML forbids tabs for indentation; GitHub Actions rejects workflows
+        # with tab-indented lines at parse time with zero jobs created.
+        for filename in ("ci.yml", "release.yaml"):
+            with self.subTest(filename=filename):
+                root = self._tree({
+                    f".github/workflows/{filename}": (
+                        "name: ci\non:\n\tpush:\njobs: {}\n"
+                    ),
+                })
+                hits = [h for h in MOD.scan(str(root)) if h[3] == "workflow"]
+                self.assertEqual(len(hits), 1)
+                self.assertEqual(hits[0][1], 3)
+
+    def test_tab_inside_space_indented_run_block_is_allowed(self):
+        # Tabs inside a space-indented `run: |` block (e.g., Makefile recipes
+        # or TSV literals) are valid YAML content, not tab indentation.
+        root = self._tree({
+            ".github/workflows/ci.yml": (
+                "name: ci\non: push\njobs:\n  build:\n    steps:\n"
+                "      - run: |\n          \t@echo hi\n"
+            ),
+        })
+        self.assertEqual(list(MOD.scan(str(root))), [])
+
 
 class CliTests(unittest.TestCase):
     def _run(self, root):
@@ -254,6 +286,17 @@ class CliTests(unittest.TestCase):
             res = self._run(td)
             self.assertEqual(res.returncode, 1)
             self.assertIn("conflict marker", res.stderr.lower())
+
+    def test_tab_indented_workflow_exits_one(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td, ".github", "workflows")
+            d.mkdir(parents=True)
+            Path(d, "ci.yml").write_text(
+                "name: ci\non:\n\tpush:\njobs: {}\n", encoding="utf-8")
+            res = self._run(td)
+            self.assertEqual(res.returncode, 1, res.stderr)
+            self.assertIn("ci.yml", res.stderr)
+            self.assertIn("workflow structure", res.stderr.lower())
 
 
 if __name__ == "__main__":
