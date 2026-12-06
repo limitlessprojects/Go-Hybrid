@@ -932,9 +932,18 @@ impl<'a> Checker<'a> {
                         return None;
                     }
                     if name == "some" {
+                        // An untyped literal payload takes its Go default
+                        // type (`some(3)` is `option[int]`), as Go infers.
                         let elem = args
                             .first()
-                            .and_then(|a| self.ty_of_expr(st, &a.value))
+                            .and_then(|a| {
+                                self.ty_of_expr(st, &a.value).or_else(|| {
+                                    Self::lit_type_name(&a.value).map(|n| TypeExpr::Named {
+                                        name: n.to_string(),
+                                        span: *span,
+                                    })
+                                })
+                            })
                             .unwrap_or_else(|| TypeExpr::Named {
                                 name: "any".to_string(),
                                 span: *span,
