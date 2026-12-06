@@ -50,3 +50,25 @@ fn other_alias_receivers_stay_invalid() {
         assert!(d.iter().any(|m| m.contains("HYB-E2007")), "{d:?}");
     }
 }
+
+#[test]
+fn const_sees_methods_declared_later() {
+    let src = "struct pt {\n    x int\n}\n\nconst xs = []int{pt{x: 1}.add(300)}\n\nfn (p pt) add(v u8) int {\n    return p.x + int(v)\n}\n\nfn main() {\n    fmt.println(xs[0])\n}\n";
+    let (v, d) = check(src);
+    assert_eq!(v, Verdict::Reject, "{d:?}");
+    assert!(d.iter().any(|m| m.contains("HYB-E6002")), "{d:?}");
+}
+
+#[test]
+fn alias_of_fieldless_struct_is_a_receiver() {
+    let src = "struct e {\n}\n\ntype ea = e\n\nfn (x ea) name() string {\n    return \"e\"\n}\n\nfn main() {\n    fmt.println(e{}.name())\n}\n";
+    let (v, d) = check(src);
+    assert_eq!(v, Verdict::Accept, "{d:?}");
+}
+
+#[test]
+fn alias_receiver_read_keeps_map_slot_loan() {
+    let src = "struct acct {\n    bal int\n}\n\nstruct eng {\n    m map[string]acct\n}\n\ntype engine = eng\n\nfn (e *engine) size() int {\n    return len(e.m)\n}\n\nfn main() {\n    e := eng{m: map[string]acct{\"a\": acct{bal: 10}}}\n    n := &e.m[\"a\"]\n    n.bal = 99\n    fmt.println(e.size())\n    n.bal = 100\n    fmt.println(e.m[\"a\"].bal)\n}\n";
+    let (v, d) = check(src);
+    assert_eq!(v, Verdict::Accept, "{d:?}");
+}

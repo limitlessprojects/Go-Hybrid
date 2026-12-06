@@ -936,14 +936,17 @@ impl<'a> Checker<'a> {
 
     /// `type point = pt` with a non-generic local `struct pt`: Go accepts
     /// `func (p point) m()` and the method joins `pt`'s method set, so the
-    /// receiver's key is `pt`. Any other alias target (primitive, foreign,
-    /// instantiated generic) is not a receiver: None.
+    /// receiver's key is `pt`. Other alias targets (primitive, foreign,
+    /// instantiated generic, and — a known gap Go accepts — a pointer
+    /// alias like `type pp = *pt`) yield None and stay invalid receivers.
     pub(crate) fn receiver_alias_struct(&self, ty: &TypeExpr) -> Option<String> {
         match (ty, self.resolve_type_alias(ty)) {
             (TypeExpr::Named { name: a, .. }, TypeExpr::Named { name, .. })
                 if self.type_aliases.contains_key(a)
-                    && self.structs.contains_key(&name)
-                    && self.struct_type_params.get(&name).is_none_or(Vec::is_empty) =>
+                    && self
+                        .struct_type_params
+                        .get(&name)
+                        .is_some_and(Vec::is_empty) =>
             {
                 Some(name)
             }
