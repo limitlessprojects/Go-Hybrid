@@ -34,6 +34,7 @@ this file is the human-normative record.
 | A8 | top-level `?` exit contract — NOT exercised by this corpus (noted so nobody mistakes absence for coverage) | — |
 | LOAN-ESCAPE | "loans never escape functions" (Tier-0 Layer-2 text; unambiguous, but has no A-number — flagged OQ4) | `HYB-E3104` family (SPEC O2) |
 | IMMUT | T22 deep immutability: a `const` binding is frozen — no rebind, no element/index write, no field store through it; reads stay legal (the file-level form lowers to package-level state every task body reaches ambiently) | `HYB-E3006` |
+| PKGVAR | writes to curated package variables: a write rooted at a package-level variable of a curated package (`os.args`, `io.eof`, `http.default_client`, ...) — element store, field store, rebind, or passing it to a parameter/foreign call that writes through it — is rejected outside `managed(...)`; reads stay legal (the variable lowers to the same ambient package-level state as IMMUT's file-level form, with a foreign root) | `HYB-E3014` |
 
 The code column exists so checker output, SPEC-LANGUAGE.md rules, and this
 table are joinable from day one (registry format `HYB-Exxxx`, decided
@@ -1112,3 +1113,64 @@ the move freeze reach the send path as well.
 | struct-chan-shared-map-send-reject | REJECT | A1b | `HYB-E3003` | the map field aliases the sender's `m`; moving the struct over the channel freezes that storage, so `m["after"] = 2` is a write through a live alias |
 
 With this registration the corpus is **139 programs — ACCEPT 45 · ACCEPT-MANAGED 2 · REJECT 92**.
+
+-------------------------------------------------------------------------------
+
+## Additive corpus registration — 2026-11-29: writes to curated package variables (issue #4930)
+
+One program (descriptive naming, per the #267 precedent):
+
+| case | verdict | rule | code | note |
+|------|---------|------|------|------|
+| foreign-package-var-write-at-task | REJECT | PKGVAR | `HYB-E3014` | five write forms rooted at curated package variables in one program — element store in a task body (`os.args[0] = id`), rebind (`io.eof = ...`), field store (`http.default_client.timeout = ...`), helper-parameter write (`set_first(os.args, v)`), foreign in-place mutator (`sort.strings(os.args)`) — all accepted with 0 diagnostics on main 762d806 while `go run -race` fired 10/10 on the minimal repro; nothing crosses a spawn site, so O4 never saw the state (the #37 class with a foreign root). The accept side (reads, `managed(...)` hatch, plain locals) is pinned in `compiler/crates/hy-check/tests/package_var_write.rs` |
+
+With this registration the corpus is **140 programs — ACCEPT 45 · ACCEPT-MANAGED 2 · REJECT 93**.
+
+The alias follow-up on PR #4931 (a falsifier measured the direct-root fix still accepting every form below, with `go build -race` firing on the emitted Go) adds one more program in the same style:
+
+| case | verdict | rule | code | note |
+|------|---------|------|------|------|
+| foreign-package-var-write-via-alias | REJECT | PKGVAR | `HYB-E3014` | five write forms through a LOCAL ALIAS of a curated package variable — element store (`xs := os.args; xs[0] = ...`), two-level alias (`ys := xs; ys[0] = ...`), alias to a writing parameter (`set_first(xs, v)`), alias captured by a writing closure, field store (`c := http.default_client; c.timeout = ...`) — all accepted with 0 diagnostics by the direct-root fix. The checker now tracks package-variable provenance on bindings (set from the value at define/rebind, cleared by a rebind to a clean value). The accept side (reads through aliases, alias of a plain local, rebind-to-clean, `managed(...)` hatch, append on a bare alias — the falsifier's race-clean header-rebind form) is pinned in `compiler/crates/hy-check/tests/package_var_write.rs` |
+
+With this registration the corpus is **141 programs — ACCEPT 45 · ACCEPT-MANAGED 2 · REJECT 94**.
+
+The second alias follow-up on PR #4931 (a falsifier measured the binding-level fix still accepting the forms below, with `go build -race` firing 10/10 on the emitted Go) adds three more programs in the same style:
+
+| case | verdict | rule | code | note |
+|------|---------|------|------|------|
+| foreign-package-var-write-via-composite-literal | REJECT | PKGVAR | `HYB-E3014` | the variable's storage laundered through a composite literal — variable as a slice literal element (`v := [][]string{os.args}; v[0][0] = ...`), as a struct literal field (`h := holder{xs: os.args}; h.xs[0] = ...`), a literal holding a direct alias (`[][]string{xs}`), and an element projected back out (`s := v[0]; s[0] = ...`). Provenance is now a property of the VALUE: a literal containing a package variable or a provenance binding at any nesting depth confers it, and projections out of a tainted container carry it |
+| foreign-package-var-write-via-map-element | REJECT | PKGVAR | `HYB-E3014` | the variable stored INTO a container element and written through it — `m["k"] = os.args; m["k"][0] = ...`, plus the element read back out (`s := m["k"]; s[0] = ...`). Provenance is recorded at the element/field store against the container's root binding (whole-binding granularity: no per-element provenance map exists; the root's rebind to a clean value clears it). The store itself stays legal — tracking is not a ban on storing; slice element and struct field stores record the same way |
+| foreign-package-var-write-via-call-result | REJECT | PKGVAR | `HYB-E3014` | the variable handed back through a call result — `ys := identity(xs); ys[0] = ...` where `xs := os.args`, a plain copy of the result (`zs := ys`), and the pointer form (`pc := idp(c); pc.timeout = ...` through `http.default_client`). A call result inherits the provenance of its receiver or any argument (the provenance map needs no binding shape, unlike the alias link). Provably-fresh copy callees (#194) are exempt: their results are new storage by construction |
+
+With this registration the corpus is **144 programs — ACCEPT 45 · ACCEPT-MANAGED 2 · REJECT 97**.
+
+The third alias follow-up on PR #4931 (a falsifier measured the append carve-out still accepting the forms below, with `go build -race` firing 10/10 on the emitted Go) adds one more program in the same style:
+
+| case | verdict | rule | code | note |
+|------|---------|------|------|------|
+| foreign-package-var-write-via-append | REJECT | PKGVAR | `HYB-E3014` | the variable placed by a NON-SPREAD `append` — `v = append(v, xs); v[0][0] = ...` with `xs := os.args` (the append copies the slice header, so the new element IS the variable), and handed back through a call result whose callee returns it the same way (`fn get() [][]string { return append([][]string{}, os.args) }`). The append arm now confers the provenance of every non-spread argument; spread arguments (`append(v, xs...)`) copy the elements and confer nothing, and a file-local callee's return expressions are scanned for direct package-variable references with the same spread distinction. The accept side (spread placement, clean non-spread appends, spread-built callee returns) is pinned in `compiler/crates/hy-check/tests/package_var_write.rs` |
+
+With this registration the corpus is **145 programs — ACCEPT 45 · ACCEPT-MANAGED 2 · REJECT 98**.
+
+The fourth alias follow-up on PR #4931 (a falsifier re-measured the round-3 head and found the return scan's own dispatch artifacts: it only dispatched on `Expr::Ident` callees and bailed on any callee whose result count was not exactly one — both forms below accepted with `go build -race` firing 10/10 on the emitted Go) adds two more programs in the same style:
+
+| case | verdict | rule | code | note |
+|------|---------|------|------|------|
+| foreign-package-var-write-via-method-return | REJECT | PKGVAR | `HYB-E3014` | the variable handed back through a METHOD's return — `ys := cfg{}.get(); ys[0] = ...` where `fn (c cfg) get() []string { return os.args }` (pointer-receiver spelling in the same program). A method call's callee is an `Expr::Field`, and that branch consulted only the receiver's provenance, so the method's body was never scanned. The scan now resolves the method through `method_decls` (keyed by (receiver base type, name)) and runs the same binding-free return scan. The accept side (a method returning a fresh value; a method returning a receiver field, already rejected via receiver provenance) is pinned in `compiler/crates/hy-check/tests/package_var_write.rs` |
+| foreign-package-var-write-via-multi-result | REJECT | PKGVAR | `HYB-E3014` | the variable handed back at ONE position of a multi-result callee — `fn get() ([]string, bool) { return os.args, true }` (position 0) and `fn get2() (bool, []string) { return true, os.args }` (position 1); the round-3 scan bailed unless `results.len() == 1`. A multi-value define/rebind now judges each result position against the callee's return expressions at that position, so the accept side — a write through the CLEAN position of a mixed callee — stays legal and is pinned in `compiler/crates/hy-check/tests/package_var_write.rs` |
+
+The fifth alias follow-up on PR #4931 (a falsifier re-measured head ad17d3af and found two guard-exclusion holes in the return scan itself: a named result ANYWHERE took the whole declaration out of the scan, and a generic callee never resolved because the parser folds type arguments into the callee name — both forms below accepted with `go build -race` firing 10/10 on the emitted Go) adds two more programs in the same style:
+
+| case | verdict | rule | code | note |
+|------|---------|------|------|------|
+| foreign-package-var-write-via-generic-callee | REJECT | PKGVAR | `HYB-E3014` | the variable handed back through a GENERIC callee's return — `ys := get[string](); ys[0] = ...` where `fn get[t]() []string { return os.args }`, and the multi-result spelling (`get2[t]` returning `os.args, true`). The parser folds type arguments into the callee name, and the scan looked the declaration up under the full name only, so the body was never scanned. Callee names are now resolved under the bare head (`base_named_type_str`), and the `type_params` / named-result bails are dropped. (Generic methods cannot declare type parameters — Go forbids it, BUILDABLE fires first — so no generic-method site is in the fixture; the method route's head-strip is pinned at checker level in `compiler/crates/hy-check/tests/package_var_write.rs`.) The accept side (a generic callee returning a clean value, a generic fresh-copy callee keeping the #194 carve-out, a shadowed name raising no E3014) is pinned in `compiler/crates/hy-check/tests/package_var_write.rs` |
+| foreign-package-var-write-via-named-result | REJECT | PKGVAR | `HYB-E3014` | the variable handed back at position 0 of a two-result callee whose SECOND result is named — `fn get() ([]string, ok bool) { return os.args, true }`. The round-4 scan bailed out of the whole declaration whenever any result was named. Explicit return values are now judged per position regardless of naming; a named result assigned and then bare-returned carries no values to judge and stays in the disclosed laundered-local class. The accept side (a named-result callee returning only clean values, the named-result-then-bare-return form) is pinned in `compiler/crates/hy-check/tests/package_var_write.rs` |
+
+The sixth alias follow-up on PR #4931 (the summaries change the earlier rounds disclosed as a separate change: a falsifier race-measured the disclosed L-family at 10/10 - laundered locals, multi-hop returns, and their generic and method-route spellings) adds two more programs in the same style:
+
+| case | verdict | rule | code | note |
+|------|---------|------|------|------|
+| foreign-package-var-write-via-laundered-return | REJECT | PKGVAR | `HYB-E3014` | the variable handed back through a callee's own LOCAL - `fn get() []string { tmp := os.args; return tmp }` (the falsifier's L1/G3), plus its generic (`getg[t]`) and method-route spellings in the same program. The binding-free return scan judged return expressions with every local name carrying nothing, so the parked-in-a-local form was invisible to it. The scan is replaced by return-value provenance summaries: each file-local function and method gets a per-position summary (absolute origins, parameter passthrough, receiver passthrough) computed by walking its body in its own binding state with the same provenance evaluator, to a fixpoint over the file's call graph, and call sites instantiate the summary. The accept side (a callee parking a clean value or a spread-built fresh copy in its local, a local rebound to a clean value before the return, an inner shadowing define that dies at its block's end) is pinned in `compiler/crates/hy-check/tests/package_var_write.rs` |
+| foreign-package-var-write-via-multi-hop-return | REJECT | PKGVAR | `HYB-E3014` | the variable handed back through MORE THAN ONE callee body (the falsifier's L3) - `outer` returning `inner()` where `inner` returns `os.args`; the composed form (inner launders through its local, outer parks the inner result in its own local); and the method-route form (a method returning its helper method's laundered result). The binding-free scan never entered a nested callee's body; summaries resolve it by construction, an outer summary being computed against the inner callee's summary. The accept side (a chain whose innermost callee returns only clean values, a parameter-passthrough chain called with a clean argument) is pinned in `compiler/crates/hy-check/tests/package_var_write.rs` |
+
+With this registration the corpus is **151 programs — ACCEPT 45 · ACCEPT-MANAGED 2 · REJECT 104**.

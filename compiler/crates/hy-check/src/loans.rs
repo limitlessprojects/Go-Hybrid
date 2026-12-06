@@ -18,13 +18,16 @@
 
 use crate::foreign::{self, CallMode};
 use crate::model::{
-    as_addr_of, collect_addr_of_roots, collect_ref_roots, move_operand_ident, unwrap_parens, Binding, Checker, FnState,
-    Loan, LoanTarget, MoveKind, TypeShape,
+    as_addr_of, collect_addr_of_roots, collect_ref_roots, move_operand_ident, unwrap_parens, Binding,
+    CalleeKey, Checker, FnState, Loan, LoanTarget, MoveKind, ReturnPositionSummary, ReturnSummary,
+    TypeShape,
 };
 use crate::shape::receiver_type_name;
 use crate::walk::{self, CallRef};
 use hy_diag::{Diagnostic, Span};
-use hy_syntax::{AssignOp, Block, Expr, FnDecl, LocalDecl, LocalKind, Place, PlaceKind, Stmt};
+use hy_syntax::{
+    AssignOp, Block, Expr, FnDecl, ForKind, LocalDecl, LocalKind, Place, PlaceKind, Stmt,
+};
 use std::collections::{HashMap, HashSet};
 
 /// Read-only / non-map-mutating builtin call targets that can never insert or
@@ -36,6 +39,43 @@ const A3_PURE_FNS: &[&str] = &[
 /// Read-only packages (`fmt.println(m)`, `strings.split(...)`) — their
 /// methods receive values without storing to them (#111).
 const A3_PURE_PKGS: &[&str] = &["fmt", "strings", "strconv", "math", "unicode"];
+
+/// The return-value provenance summary table (#4930 sixth follow-up):
+/// one summary per file-local function or method, keyed exactly as
+/// the declaration tables are (`fns` by name, `method_decls` by
+/// (receiver base type, name)).
+type ReturnSummaryTable = HashMap<CalleeKey, ReturnSummary>;
+
+/// Sentinel provenance seeded for a method receiver in a summary
+/// walk (`summarize_decl`): the receiver is a method's implicit
+/// first argument, so its "origin" is itself, recorded so the
+/// summary can report receiver passthrough. Real origins are dotted
+/// package names (`os.args`); the control-character prefix cannot
+/// collide with one.
+const SUMMARY_RECEIVER_ORIGIN: &str = "\u{1}receiver";
+
+/// Sentinel provenance seeded for parameter `index` in a summary
+/// walk: a value flowing from that parameter to a return is
+/// passthrough, recorded against the parameter, not lost.
+fn summary_param_origin(index: usize) -> String {
+    format!("\u{1}param:{}", index)
+}
+
+/// Record one provenance atom (a dotted origin, or a summary-walk
+/// sentinel naming a parameter or the receiver) into a summary
+/// position.
+fn summary_record_atom(position: &mut ReturnPositionSummary, atom: &str) {
+    if atom == SUMMARY_RECEIVER_ORIGIN {
+        position.receiver = true;
+    } else if let Some(idx) = atom
+        .strip_prefix("\u{1}param:")
+        .and_then(|n| n.parse::<usize>().ok())
+    {
+        position.params.insert(idx);
+    } else {
+        position.origins.insert(atom.to_string());
+    }
+}
 
 /// First segment of a dotted path (`e.services` -> `e`): the binding whose
 /// storage the path reaches through.
@@ -1862,7 +1902,7 @@ impl<'a> Checker<'a> {
                 .collect();
             let pre_st = st.clone();
             let mut overwritten = Vec::new();
-            for info in resolved {
+            for (pos, info) in resolved.into_iter().enumerate() {
                 overwritten.push(info.name.clone());
                 let is_view = matches!(info.shape, TypeShape::BorrowHandle(_));
                 let carries = self.shape_may_share(&info.shape);
@@ -1895,7 +1935,7 @@ impl<'a> Checker<'a> {
                         st.share_edge(&info.name, &peer);
                     }
                 }
-                self.record_storage_from_snapshot(st, &pre_st, &info.name, &l.values[0], &overwritten, true, true);
+                self.record_storage_from_snapshot_at(st, &pre_st, &info.name, &l.values[0], &overwritten, true, true, Some(pos));
                 if let Some(origin) = info.shadowed_origin {
                     if let Some(b) = st.env_lookup_mut(&info.name) {
                         if b.non_owned_origin.is_none() {
@@ -2632,6 +2672,49 @@ impl<'a> Checker<'a> {
         local: bool,
         multi: bool,
     ) {
+        self.record_storage_from_snapshot_at(st, pre_st, name, value, overwritten, local, multi, None)
+    }
+
+    /// `record_storage_from_snapshot` for one binding of a multi-value
+    /// define (`a, b := f()`): `pos` is the binding's result position,
+    /// and the provenance judgment adds the per-position return scan
+    /// (`call_result_package_var_at`) to the whole-expression one, so
+    /// a binding whose own position hands back a package variable is
+    /// marked while a clean sibling position stays clean (#4930
+    /// fourth follow-up, form M4).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn record_storage_from_snapshot_at(
+        &self,
+        st: &mut FnState,
+        pre_st: &FnState,
+        name: &str,
+        value: &Expr,
+        overwritten: &[String],
+        local: bool,
+        multi: bool,
+        pos: Option<usize>,
+    ) {
+        // #4930 alias follow-up: package-variable provenance follows the
+        // binding's CURRENT value. A define/rebind whose value resolves
+        // to a curated package variable (directly, through another
+        // provenance binding, or through a re-slice of one) marks the
+        // binding; any other value clears the mark, so a rebind to a
+        // clean value makes later writes through the binding legal
+        // again. Recorded before the fresh-copy early return below: a
+        // fresh copy is precisely one of the clearing values.
+        if name != "_" {
+            match self
+                .expr_package_var_provenance(pre_st, value)
+                .or_else(|| pos.and_then(|p| self.call_result_package_var_at(pre_st, value, p)))
+            {
+                Some(dotted) => {
+                    st.pkg_var_origins.insert(name.to_string(), dotted);
+                }
+                None => {
+                    st.pkg_var_origins.remove(name);
+                }
+            }
+        }
         if name == "_" || self.call_returns_fresh_copy(pre_st, value) {
             return;
         }
@@ -8009,6 +8092,10 @@ impl<'a> Checker<'a> {
         self.preserve_peers_before_sever(st, name, shadows_outer);
         st.aliases.remove(name);
         st.share_clear(name);
+        // #4930: a fresh binding starts with no package-variable
+        // provenance; `record_storage_from_snapshot` re-records it from
+        // the initialiser right after this (when it runs at all).
+        st.pkg_var_origins.remove(name);
         for cp in closure_peers {
             st.share_edge(name, &cp);
         }
@@ -8282,6 +8369,18 @@ impl<'a> Checker<'a> {
                     true
                 }
                 None => {
+                    // #4930: a write rooted at a curated package variable
+                    // (`os.args[0] = ...`, `io.eof = ...`,
+                    // `http.default_client.timeout = ...`) writes ambient
+                    // package-level state — HYB-E3014 outside `managed(...)`.
+                    // Inside the hatch the write is the block's auditable
+                    // decision and bookkeeping proceeds as for any write.
+                    if let Some(dotted) = self.package_var_write_root(st, t) {
+                        if !self.in_managed_at(t.span) {
+                            self.emit_package_var_write_error(&dotted, t.span);
+                            return true;
+                        }
+                    }
                     if let PlaceKind::Ident(name) = &t.kind {
                         if let Some(b) = self.lookup_binding(st, name) {
                             if b.is_let {
@@ -8591,7 +8690,7 @@ impl<'a> Checker<'a> {
                             st.share_edge(name, &peer);
                         }
                     }
-                    if !info.is_fresh_copy { self.record_storage_from_snapshot(st, &pre_st, name, v, &overwritten, false, false); }
+                    if !info.is_fresh_copy { self.record_storage_from_snapshot(st, &pre_st, name, v, &overwritten, false, false); } else { st.pkg_var_origins.remove(name); }
                     self.record_move_const_and_a3_loans(st, name, v, idx);
                     // rebind may create a fresh alias — ident copies AND
                     // call results that hand back argument storage (#38)
@@ -8611,6 +8710,39 @@ impl<'a> Checker<'a> {
                     self.record_closure_mutations(st, name, v);
                 } else {
                     let root = t.root();
+                    // #4930 second follow-up (PR #4931 falsifier,
+                    // direction B): a store INTO an element or field of
+                    // a local container (`m["k"] = os.args`,
+                    // `v[0] = xs`, `h.xs = os.args`) puts the package
+                    // variable's storage INSIDE the root binding's
+                    // value, so the root binding acquires the
+                    // provenance: a later write through any element or
+                    // field of the root (`m["k"][0] = ...`) resolves
+                    // through `package_var_write_root` exactly like a
+                    // write through a direct alias. The store itself
+                    // stays legal — it reads the value, it does not
+                    // write the variable.
+                    //
+                    // Granularity is the WHOLE root binding: the
+                    // checker keeps no per-element provenance map, so
+                    // one tainted element taints the container until
+                    // the root itself is rebound to a clean value (a
+                    // bare rebind clears, as for a binding-level
+                    // alias). Storing a clean value into one element
+                    // does NOT clear the mark — other elements may
+                    // still hold the variable's storage. The documented
+                    // false-positive surface is a write through a
+                    // DIFFERENT, clean element of a once-tainted
+                    // container; the alternative (per-element tracking)
+                    // has no home in the current FnState maps.
+                    if !root.is_empty()
+                        && root != "_"
+                        && self.lookup_binding(&pre_st, root).is_some()
+                    {
+                        if let Some(dotted) = self.expr_package_var_provenance(&pre_st, v) {
+                            st.pkg_var_origins.insert(root.to_string(), dotted);
+                        }
+                    }
                     if !info.is_fresh_copy {
                         self.record_place_store_from_snapshot(st, &pre_st, root, v, &overwritten);
                     }
@@ -8621,6 +8753,7 @@ impl<'a> Checker<'a> {
             }
             self.record_parallel_assign_fanout(st, &pre_st, targets, values, &is_const_write);
         } else if values.len() == 1 && targets.len() > 1 {
+            let pre_st = st.clone();
             let moved_non_owned = self.moved_non_owned_origin_in_expr(st, &values[0]);
             let shapes = self.multi_value_shapes(st, &values[0], targets.len());
             let tys = self.multi_value_tys(st, &values[0], targets.len());
@@ -8745,6 +8878,27 @@ impl<'a> Checker<'a> {
                         }
                     }
                     self.record_multi_value_share_and_alias(st, name, &shape, &values[0]);
+                    // #4930 fourth follow-up: package-variable
+                    // provenance follows the binding's latest value on
+                    // a multi-value rebind too (this branch previously
+                    // never recorded it, so the assign spelling of the
+                    // multi-result route — `ys, ok = get()` — kept
+                    // whatever mark the binding already had). Judged
+                    // against the pre-assignment state at the target's
+                    // own result position, like the define path.
+                    if name != "_" {
+                        match self
+                            .expr_package_var_provenance(&pre_st, &values[0])
+                            .or_else(|| self.call_result_package_var_at(&pre_st, &values[0], i))
+                        {
+                            Some(dotted) => {
+                                st.pkg_var_origins.insert(name.clone(), dotted);
+                            }
+                            None => {
+                                st.pkg_var_origins.remove(name);
+                            }
+                        }
+                    }
                     if may_share {
                         for r in &ref_roots {
                             if r != name && self.binding_may_share(st, r) {
@@ -9049,6 +9203,1114 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// The dotted package variable a local binding's current value may
+    /// alias (#4930 alias follow-up): its own recorded provenance, else
+    /// the provenance of the root of its alias chain. The recorded
+    /// entry is the primary path — `expr_package_var_provenance`
+    /// stamps it at define/rebind time for every value form that can
+    /// carry the variable's storage, including call results that hand
+    /// back argument storage (`ys := identity(xs)` records the
+    /// provenance of `xs` directly on `ys`). The alias-chain fallback
+    /// covers plain copies linked through `st.aliases` (#38) whose
+    /// recording predates or bypasses the stamp.
+    fn binding_package_var_provenance(&self, st: &FnState, name: &str) -> Option<String> {
+        if let Some(dotted) = st.pkg_var_origins.get(name) {
+            return Some(dotted.clone());
+        }
+        let root = crate::freeze::resolve_alias(st, name);
+        if root != name {
+            return st.pkg_var_origins.get(&root).cloned();
+        }
+        None
+    }
+
+    /// The dotted curated package variable an expression's value
+    /// may alias, judged against the finished summary table
+    /// (`self.return_summaries`). The summary walk (`summarize_decl`)
+    /// calls the table-parameterized twin
+    /// (`expr_package_var_provenance_in`) against the table under
+    /// construction instead.
+    fn expr_package_var_provenance(&self, st: &FnState, e: &Expr) -> Option<String> {
+        self.expr_package_var_provenance_in(&self.return_summaries, st, e)
+    }
+
+    /// The dotted curated package variable an expression's value may
+    /// alias (#4930 alias follow-up): the variable itself
+    /// (`xs := os.args`), a binding that already carries provenance
+    /// (`ys := xs`), a re-slice of either (`ys := xs[:]` — a re-slice
+    /// shares the backing array), or the result of `append` on one
+    /// (append may write into the same backing array, so its result
+    /// keeps the source's provenance — the checker cannot prove a
+    /// reallocation).
+    ///
+    /// Second follow-up (PR #4931 falsifier, directions A and C): the
+    /// value may also carry the variable's storage inside a container
+    /// or across a call boundary —
+    /// - a composite literal holding the variable or a provenance
+    ///   binding at any nesting depth (`v := [][]string{os.args}`,
+    ///   `h := holder{xs: os.args}`, `v := [][]string{xs}`): the
+    ///   literal's value CONTAINS the variable's backing store, so the
+    ///   binding it lands in carries the provenance and a write
+    ///   through an element or field of it resolves at the write
+    ///   sites;
+    /// - a call result whose receiver or any argument carries
+    ///   provenance (`ys := identity(xs)`, `ys := idp(c)`): with no
+    ///   interprocedural summary the checker cannot rule out the
+    ///   result handing back argument storage — the same conservative
+    ///   stance `record_alias` takes for the #38 alias link. A call
+    ///   that provably returns a fresh copy (#194) is the exception:
+    ///   its result is new storage by construction.
+    ///
+    /// Third follow-up (PR #4931 falsifier round 3): two more routes —
+    /// - a NON-SPREAD `append` argument (`v = append(v, xs)`): the
+    ///   appended value's slice header is copied into the result, so
+    ///   the new element IS the argument and shares its backing
+    ///   array; spread arguments keep the carve-out (their elements
+    ///   are copied into the destination). The same distinction
+    ///   governs returns built on `append([]T{}, src)`: only the
+    ///   spread spelling is a fresh copy;
+    /// - a file-local callee whose return expressions reference the
+    ///   variable directly (`fn get() [][]string { return
+    ///   append([][]string{}, os.args) }`, or the plain `return
+    ///   os.args`): a narrow binding-free scan of the callee's
+    ///   returns (`callee_return_package_var_in`); returns laundered
+    ///   through the callee's own locals stay outside it.
+    ///
+    /// Fourth follow-up (PR #4931 falsifier round 4): two dispatch
+    /// artifacts of the third round's scan are closed —
+    /// - a METHOD callee (`fn (c cfg) get() []string { return
+    ///   os.args }`): the scan only dispatched on `Expr::Ident`
+    ///   callees, so a method body was never scanned; the dispatch
+    ///   now resolves methods through `method_decls` as well
+    ///   (`method_return_package_var_in`);
+    /// - a MULTI-RESULT callee (`fn get() ([]string, bool) { return
+    ///   os.args, true }`): the scan bailed unless the callee had
+    ///   exactly one result. A multi-value define/rebind now judges
+    ///   each result position against the callee's return expressions
+    ///   at that same position (`call_result_package_var_at`), so a
+    ///   clean sibling result stays clean.
+    ///
+    /// Sixth follow-up (the summaries change the earlier rounds
+    /// disclosed as a separate change): the binding-free return scan
+    /// is replaced by return-value provenance SUMMARIES
+    /// (`compute_return_summaries`). Each file-local function and
+    /// method gets a per-position summary computed by walking its
+    /// body in its own binding state with this same evaluator: the
+    /// package variables its returns may carry (directly, parked in
+    /// its locals first, or handed through a nested callee - the
+    /// laundered-local and multi-hop forms the scan could not see),
+    /// the parameters whose storage flows to each position
+    /// (passthrough), and the method receiver's. Call sites
+    /// instantiate the summary against the actual arguments. A bare
+    /// `return` still contributes nothing, so a named result
+    /// assigned and then bare-returned stays outside the summary, as
+    /// before.
+    ///
+    /// Anything else — a fresh copy, an arithmetic or comparison
+    /// result, a receive — yields a value copy or fresh storage: no
+    /// provenance.
+    fn expr_package_var_provenance_in(
+        &self,
+        table: &ReturnSummaryTable,
+        st: &FnState,
+        e: &Expr,
+    ) -> Option<String> {
+        match crate::model::unwrap_parens(e) {
+            Expr::Field { base, name, .. } => {
+                if let Expr::Ident { name: pkg, .. } = crate::model::unwrap_parens(base) {
+                    if self.lookup_binding(st, pkg).is_none() && self.known_package(pkg) {
+                        let head = name
+                            .split_once('[')
+                            .map(|(h, _)| h)
+                            .unwrap_or(name.as_str());
+                        if foreign::is_package_var(pkg, head) {
+                            return Some(format!("{}.{}", pkg, head));
+                        }
+                        // A non-variable member of a package (a
+                        // function or type name used as a value)
+                        // carries no storage.
+                        return None;
+                    }
+                    // The base is a local binding (or an unresolved
+                    // name): the projection below handles it.
+                    return self.binding_package_var_provenance(st, pkg);
+                }
+                // The base is a composite expression (a literal, a
+                // call result, a nested projection): the projection
+                // carries the base's provenance.
+                self.expr_package_var_provenance_in(table, st, base)
+            }
+            Expr::Ident { name, .. } => self.binding_package_var_provenance(st, name),
+            Expr::Slice { base, .. } => self.expr_package_var_provenance_in(table, st, base),
+            Expr::Move { operand, .. } => self.expr_package_var_provenance_in(table, st, operand),
+            // Projections OUT of a provenance container (`s := h.xs`,
+            // `s := v[0]`, `t := c.transport`): a field or element
+            // read copies the field/element VALUE, and when that value
+            // is itself reference-typed storage (a slice, map or
+            // pointer field/element) the copy still points at the
+            // package variable's backing store — the projection
+            // carries the container's provenance. When the projected
+            // value is a plain scalar (a string element, a duration
+            // field) the recorded provenance is inert: no write can go
+            // through a scalar copy, so no legal program is rejected
+            // by the mark.
+            Expr::Index { base, .. } => self.expr_package_var_provenance_in(table, st, base),
+            Expr::SliceLit { items, .. } => items
+                .iter()
+                .find_map(|it| self.expr_package_var_provenance_in(table, st, it)),
+            Expr::StructLit { fields, .. } => fields
+                .iter()
+                .find_map(|f| self.expr_package_var_provenance_in(table, st, &f.value)),
+            Expr::MapLit { entries, .. } => entries
+                .iter()
+                .find_map(|(_, v)| self.expr_package_var_provenance_in(table, st, v)),
+            Expr::Call { callee, args, .. } => {
+                // `append` keeps its dedicated arm, with the spread /
+                // non-spread distinction the third falsifier round
+                // measured (PR #4931, forms P2-P4): the FIRST
+                // argument's storage flows into the result (append may
+                // write into the destination's backing array), and so
+                // does every NON-SPREAD later argument — `append(dst,
+                // xs)` copies the slice HEADER of `xs`, so the new
+                // element IS `xs` and shares its backing array. A
+                // SPREAD argument is different: `append(dst, xs...)`
+                // copies the ELEMENTS of `xs` into the destination's
+                // storage, so the result shares the destination's
+                // backing, not the source's — the case the original
+                // carve-out was written for, and race-clean as
+                // measured (form N1).
+                if let Expr::Ident { name, .. } = crate::model::unwrap_parens(callee) {
+                    if name.as_str() == "append" {
+                        let mut iter = args.iter();
+                        if let Some(first) = iter.next() {
+                            if let Some(dotted) =
+                                self.expr_package_var_provenance_in(table, st, &first.value)
+                            {
+                                return Some(dotted);
+                            }
+                        }
+                        for a in iter {
+                            if a.spread {
+                                continue;
+                            }
+                            if let Some(dotted) =
+                                self.expr_package_var_provenance_in(table, st, &a.value)
+                            {
+                                return Some(dotted);
+                            }
+                        }
+                        return None;
+                    }
+                }
+                // A call that provably returns a fresh copy (#194)
+                // cannot hand back argument storage.
+                if self.call_returns_fresh_copy(st, e) {
+                    return None;
+                }
+                // A method call's receiver is an implicit argument: a
+                // result handed back from a provenance receiver carries
+                // the receiver's provenance the same way.
+                if let Expr::Field { base, .. } = crate::model::unwrap_parens(callee) {
+                    if let Some(dotted) = self.expr_package_var_provenance_in(table, st, base) {
+                        return Some(dotted);
+                    }
+                    if let Expr::Ident { name, .. } = crate::model::unwrap_parens(base) {
+                        if let Some(dotted) = self.binding_package_var_provenance(st, name) {
+                            return Some(dotted);
+                        }
+                    }
+                }
+                for a in args {
+                    if let Some(dotted) = self.expr_package_var_provenance_in(table, st, &a.value) {
+                        return Some(dotted);
+                    }
+                }
+                // Third falsifier round (form G1): a file-local
+                // callee whose return expressions reference a package
+                // variable DIRECTLY — no argument crosses, the callee
+                // reads the variable in its own body (`fn get()
+                // [][]string { return append([][]string{}, os.args)
+                // }`, or the plain `return os.args`) — hands the
+                // variable's storage to the caller, so the result
+                // carries the provenance (see
+                // `callee_return_package_var_in`): the judgment is the
+                // callee's return-value provenance summary, computed
+                // in the callee's own binding state, so a value
+                // laundered through the callee's locals or handed
+                // through a nested callee is in the summary too.
+                if let Expr::Ident { name, .. } = crate::model::unwrap_parens(callee) {
+                    if let Some(dotted) = self.callee_return_package_var_in(table, st, name) {
+                        return Some(dotted);
+                    }
+                }
+                // Fourth falsifier round (forms F10/M1/M2): the same
+                // scan for a METHOD callee. A method call's callee is
+                // an `Expr::Field`, so the Ident dispatch above never
+                // fired for it and the method's body went unscanned —
+                // `fn (c cfg) get() []string { return os.args }` handed
+                // the variable to the caller with no diagnostic. The
+                // declaration is resolved through `method_decls` (the
+                // table keyed by (receiver base type, name) that
+                // `lib.rs` fills for receiver'd functions) and judged
+                // by the same return-value summary as a plain
+                // function.
+                if let Expr::Field { base, name, .. } = crate::model::unwrap_parens(callee) {
+                    if let Some(dotted) = self.method_return_package_var_in(table, st, base, name) {
+                        return Some(dotted);
+                    }
+                }
+                None
+            }
+            _ => None,
+        }
+    }
+
+    /// The dotted package variable a file-local callee hands back
+    /// through its single result, if any (#4930 third follow-up,
+    /// form G1; sixth follow-up: summaries). The judgment comes from
+    /// the callee's return-value provenance summary
+    /// (`compute_return_summaries`): the origins its own body may
+    /// return at position 0, computed in the callee's binding state -
+    /// so a value parked in a callee local first (`tmp := os.args;
+    /// return tmp`) and a value handed through a nested callee
+    /// (multi-hop) are both in the summary, where the third round's
+    /// binding-free scan of return expressions saw only a direct
+    /// reference. Argument flow is the Call arm's job (any argument
+    /// carrying provenance confers it on the result before this is
+    /// consulted), so only the summary's absolute origins are read
+    /// here. Fifth follow-up: a named result or a type parameter
+    /// does not exempt the declaration - the summary judges what the
+    /// body returns, not the result types.
+    fn callee_return_package_var_in(
+        &self,
+        table: &ReturnSummaryTable,
+        st: &FnState,
+        name: &str,
+    ) -> Option<String> {
+        if self.lookup_binding(st, name).is_some() {
+            return None;
+        }
+        // A generic instantiation folds its type arguments into the
+        // callee name (`get[string]`), so the declaration is looked
+        // up under the bare head too - the same idiom the rest of the
+        // checker uses (`base_named_type_str`). A local binding under
+        // the bare head shadows the file-level function exactly as a
+        // binding under the full name does.
+        let head = Self::base_named_type_str(name);
+        if self.lookup_binding(st, head).is_some() {
+            return None;
+        }
+        let fdecl = self.fns.get(name).or_else(|| self.fns.get(head))?;
+        if fdecl.results.len() != 1 {
+            return None;
+        }
+        self.summary_origin_at(table, fdecl, 0)
+    }
+
+    /// The first absolute origin a declaration's summary records at
+    /// one result position, if any.
+    fn summary_origin_at(
+        &self,
+        table: &ReturnSummaryTable,
+        fdecl: &FnDecl,
+        pos: usize,
+    ) -> Option<String> {
+        table
+            .get(&Self::callee_key(fdecl))?
+            .get(pos)?
+            .origins
+            .iter()
+            .next()
+            .cloned()
+    }
+
+    /// The summary table key for a declaration: a method keys by
+    /// (receiver base type, name), the key `build_tables` fills
+    /// `method_decls` with; a plain function keys by name.
+    fn callee_key(fdecl: &FnDecl) -> CalleeKey {
+        match &fdecl.receiver {
+            Some(r) => CalleeKey::Method(
+                Self::base_named_type(&r.ty).unwrap_or_default(),
+                fdecl.name.clone(),
+            ),
+            None => CalleeKey::Fn(fdecl.name.clone()),
+        }
+    }
+
+    /// Resolve a method callee at a call site to its declaration
+    /// (#4930 fourth follow-up): the receiver's base named type comes
+    /// from the call-site base expression — the same resolution
+    /// `call_receiver_is_pointer` uses (`ty_of_expr` first, the
+    /// struct/pointer shape as fallback, so a composite-literal
+    /// receiver like `cfg{}` resolves directly) — and the declaration
+    /// is the `method_decls` entry keyed by (base type, method name),
+    /// the table `lib.rs` fills for receiver'd functions (top-level
+    /// functions live in `fns` instead; the two never mix). A call on
+    /// a package name (`os.args` style bases, `pkg.Fn()`) is not a
+    /// method call. When the receiver's type does not resolve, the
+    /// scan fails open and the route stays unjudged — the same
+    /// posture the Ident scan takes for a shadowed callee name.
+    fn method_decl_for_call(&self, st: &FnState, base: &Expr, name: &str) -> Option<&FnDecl> {
+        if let Expr::Ident { name: pkg, .. } = crate::model::unwrap_parens(base) {
+            if self.lookup_binding(st, pkg).is_none() && self.known_package(pkg) {
+                return None;
+            }
+        }
+        let head = Self::base_named_type_str(name);
+        let recv_base = self
+            .ty_of_expr(st, base)
+            .map(|t| self.resolve_type_alias(&t))
+            .and_then(|t| Self::base_named_type(&t))
+            .or_else(|| match self.shape_of_expr(st, base) {
+                TypeShape::Struct(Some(s)) => Some(Self::base_named_type_str(&s).to_string()),
+                TypeShape::Pointer(inner) => match *inner {
+                    TypeShape::Struct(Some(s)) => Some(Self::base_named_type_str(&s).to_string()),
+                    _ => None,
+                },
+                _ => None,
+            })?;
+        self.method_decls.get(&(recv_base, head.to_string())).copied()
+    }
+
+    /// The single-result method twin of `callee_return_package_var_in`
+    /// (#4930 fourth follow-up, forms F10/M1/M2; sixth follow-up:
+    /// summaries): a method hands the variable's storage to the
+    /// caller through its summary's origins at position 0, exactly
+    /// as a plain function does - the fourth round's dispatch fix
+    /// resolved the declaration through `method_decls`, and the
+    /// sixth round reads the same declaration's summary instead of
+    /// scanning its return expressions binding-free.
+    fn method_return_package_var_in(
+        &self,
+        table: &ReturnSummaryTable,
+        st: &FnState,
+        base: &Expr,
+        name: &str,
+    ) -> Option<String> {
+        let fdecl = self.method_decl_for_call(st, base, name)?;
+        if fdecl.results.len() != 1 {
+            return None;
+        }
+        self.summary_origin_at(table, fdecl, 0)
+    }
+
+    /// The dotted package variable a call result at position `pos`
+    /// may alias through the callee's return-value provenance
+    /// summary (#4930 fourth follow-up, form M4; sixth follow-up:
+    /// summaries): `fn get() ([]string, bool) { return os.args,
+    /// true }` hands the variable back at position 0 and nothing at
+    /// position 1, so a multi-value define/rebind judges each result
+    /// position against the callee's summary at that position.
+    ///
+    /// The summary entry is instantiated against the call: an
+    /// absolute origin names the variable directly; a passthrough
+    /// entry names a parameter, and the provenance of the argument
+    /// actually passed at that index is the result's (a SPREAD
+    /// argument confers nothing - spread copies elements into fresh
+    /// storage, the distinction the `append` arm draws); a method's
+    /// receiver entry resolves against the receiver expression. The
+    /// fourth round could not attribute argument flow to a position
+    /// at all; the summary's passthrough set is exactly that
+    /// attribution. Plain functions and methods are both resolved; a
+    /// shadowed callee name is a local value, not the file-level
+    /// function.
+    fn call_result_package_var_at(&self, st: &FnState, value: &Expr, pos: usize) -> Option<String> {
+        self.call_result_package_var_at_in(&self.return_summaries, st, value, pos)
+    }
+
+    fn call_result_package_var_at_in(
+        &self,
+        table: &ReturnSummaryTable,
+        st: &FnState,
+        value: &Expr,
+        pos: usize,
+    ) -> Option<String> {
+        let e = match crate::model::unwrap_parens(value) {
+            Expr::Try { operand, .. } => crate::model::unwrap_parens(operand),
+            other => other,
+        };
+        let Expr::Call { callee, args, .. } = e else {
+            return None;
+        };
+        let (fdecl, receiver_base) = match crate::model::unwrap_parens(callee) {
+            Expr::Ident { name, .. } => {
+                if self.lookup_binding(st, name).is_some() {
+                    return None;
+                }
+                // Generic instantiation folds its type arguments into
+                // the callee name (`get[string]`): look the
+                // declaration up under the bare head too, as
+                // `callee_return_package_var_in` does, and treat a local
+                // binding under the head as shadowing the file-level
+                // function.
+                let head = Self::base_named_type_str(name);
+                if self.lookup_binding(st, head).is_some() {
+                    return None;
+                }
+                (
+                    self.fns.get(name).or_else(|| self.fns.get(head)).copied()?,
+                    None,
+                )
+            }
+            Expr::Field { base, name, .. } => {
+                (self.method_decl_for_call(st, base, name)?, Some(base))
+            }
+            _ => return None,
+        };
+        let summary = table.get(&Self::callee_key(fdecl))?;
+        let position = summary.get(pos)?;
+        if let Some(dotted) = position.origins.iter().next() {
+            return Some(dotted.clone());
+        }
+        for idx in &position.params {
+            if let Some(arg) = args.get(*idx) {
+                if arg.spread {
+                    continue;
+                }
+                if let Some(dotted) = self.expr_package_var_provenance_in(table, st, &arg.value)
+                {
+                    return Some(dotted);
+                }
+            }
+        }
+        if position.receiver {
+            if let Some(base) = receiver_base {
+                if let Some(dotted) = self.expr_package_var_provenance_in(table, st, base) {
+                    return Some(dotted);
+                }
+            }
+        }
+        None
+    }
+
+    // -----------------------------------------------------------------
+    // Return-value provenance summaries (#4930 sixth follow-up)
+    // -----------------------------------------------------------------
+
+    /// Compute the return-value provenance summary of every
+    /// file-local function and method, to a fixpoint over the file's
+    /// call graph. A summary entry grows only as nested callees'
+    /// summaries fill in (origins are drawn from the finite curated
+    /// package-variable set, passthrough from the finite parameter
+    /// list), so the iteration settles; the round cap is a
+    /// belt-and-braces bound, not the mechanism. Called once from
+    /// `check_file` after the file tables are built, before any body
+    /// is checked.
+    pub(crate) fn compute_return_summaries(&mut self) {
+        let mut decls: Vec<(CalleeKey, &FnDecl)> = Vec::new();
+        for (name, f) in &self.fns {
+            decls.push((CalleeKey::Fn(name.clone()), *f));
+        }
+        for ((base, name), f) in &self.method_decls {
+            decls.push((CalleeKey::Method(base.clone(), name.clone()), *f));
+        }
+        let mut table: ReturnSummaryTable = decls
+            .iter()
+            .map(|(k, f)| {
+                (
+                    k.clone(),
+                    vec![ReturnPositionSummary::default(); f.results.len()],
+                )
+            })
+            .collect();
+        for _ in 0..64 {
+            let mut changed = false;
+            for (key, fdecl) in &decls {
+                let summary = self.summarize_decl(&table, fdecl);
+                if table.get(key) != Some(&summary) {
+                    table.insert(key.clone(), summary);
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        drop(decls);
+        self.return_summaries = table;
+    }
+
+    /// One declaration's summary against the current table: walk the
+    /// body in a synthetic state seeded like the real one (receiver,
+    /// parameters, named results - the seeding `check_fn` does in
+    /// lib.rs), with each parameter's provenance seeded to a sentinel
+    /// naming the parameter and the receiver's to a sentinel naming
+    /// the receiver, so a value flowing from a parameter (or the
+    /// receiver) to a return is recorded as passthrough instead of
+    /// being lost. The walk tracks binding provenance with the same
+    /// discipline the real walk uses - define/rebind restamps from
+    /// the value judged against the pre-state, an element or field
+    /// store stamps the container root, block scopes snapshot and
+    /// restore - evaluating every value with
+    /// `expr_package_var_provenance_in`, the one evaluator, in the
+    /// callee's own binding state. No parallel evaluator exists for
+    /// the walk: the spread / non-spread `append` distinction, the
+    /// re-slice and projection rules, and the fresh-copy carve-out
+    /// are the evaluator's own.
+    fn summarize_decl(&self, table: &ReturnSummaryTable, fdecl: &FnDecl) -> ReturnSummary {
+        let mut summary: ReturnSummary =
+            vec![ReturnPositionSummary::default(); fdecl.results.len()];
+        let Some(body) = &fdecl.body else {
+            return summary;
+        };
+        let mut st = FnState::default();
+        if let Some(r) = &fdecl.receiver {
+            let base_shape = self.shape_of_type(&r.ty);
+            let (shape, ty) = if r.is_pointer {
+                (
+                    TypeShape::Pointer(Box::new(base_shape)),
+                    Some(hy_syntax::TypeExpr::Pointer {
+                        to: Box::new(r.ty.clone()),
+                        span: r.ty.span(),
+                    }),
+                )
+            } else {
+                (base_shape, Some(r.ty.clone()))
+            };
+            st.env.insert(
+                r.name.clone(),
+                Binding {
+                    shape,
+                    ty,
+                    immutable: false,
+                    is_let: false,
+                    managed_taint: false,
+                    moved: None,
+                    non_owned_origin: None,
+                    slot_loan: false,
+                },
+            );
+            st.pkg_var_origins
+                .insert(r.name.clone(), SUMMARY_RECEIVER_ORIGIN.to_string());
+        }
+        for (i, p) in fdecl.params.iter().enumerate() {
+            st.env.insert(
+                p.name.clone(),
+                Binding {
+                    shape: self.shape_of_type(&p.ty),
+                    ty: Some(p.ty.clone()),
+                    immutable: false,
+                    is_let: false,
+                    managed_taint: false,
+                    moved: None,
+                    non_owned_origin: None,
+                    slot_loan: false,
+                },
+            );
+            st.pkg_var_origins
+                .insert(p.name.clone(), summary_param_origin(i));
+        }
+        for r in &fdecl.results {
+            if let Some(name) = &r.name {
+                if name != "_" {
+                    st.env.insert(
+                        name.clone(),
+                        Binding {
+                            shape: self.shape_of_type(&r.ty),
+                            ty: Some(r.ty.clone()),
+                            immutable: false,
+                            is_let: false,
+                            managed_taint: false,
+                            moved: None,
+                            non_owned_origin: None,
+                            slot_loan: false,
+                        },
+                    );
+                    st.named_results.push(name.clone());
+                }
+            }
+        }
+        self.summary_walk_block(table, &mut st, body, fdecl, &mut summary);
+        summary
+    }
+
+    fn summary_walk_block(
+        &self,
+        table: &ReturnSummaryTable,
+        st: &mut FnState,
+        block: &Block,
+        fdecl: &FnDecl,
+        summary: &mut ReturnSummary,
+    ) {
+        for stmt in &block.stmts {
+            self.summary_walk_stmt(table, st, stmt, fdecl, summary);
+        }
+    }
+
+    /// Walk a block as a fresh scope: the state's own snapshot
+    /// discipline restores outer provenance at the pop (re-applying
+    /// rebinds of outer bindings made inside), exactly as in the
+    /// real walk.
+    fn summary_walk_scoped(
+        &self,
+        table: &ReturnSummaryTable,
+        st: &mut FnState,
+        block: &Block,
+        fdecl: &FnDecl,
+        summary: &mut ReturnSummary,
+    ) {
+        st.scope_push();
+        self.summary_walk_block(table, st, block, fdecl, summary);
+        st.scope_pop();
+    }
+
+    fn summary_walk_stmt(
+        &self,
+        table: &ReturnSummaryTable,
+        st: &mut FnState,
+        stmt: &Stmt,
+        fdecl: &FnDecl,
+        summary: &mut ReturnSummary,
+    ) {
+        match stmt {
+            Stmt::Local(decl) => self.summary_local_decl(table, st, decl),
+            Stmt::Assign {
+                targets,
+                op: AssignOp::Assign,
+                values,
+                ..
+            } => self.summary_assign(table, st, targets, values),
+            Stmt::Return { values, .. } => {
+                // A bare `return` (or a short value list) contributes
+                // nothing, as in the per-position scan this replaces:
+                // a named result assigned and then bare-returned
+                // stays outside the summary.
+                if values.len() == fdecl.results.len() {
+                    for (pos, value) in values.iter().enumerate() {
+                        // The whole-expression judgment, plus the
+                        // summary instantiation for a direct call
+                        // value: the instantiation reads the nested
+                        // callee's absolute origins first, which the
+                        // whole-expression judgment can mask (a method
+                        // call on this walk's own receiver reports
+                        // the receiver sentinel there, while the
+                        // nested method's summary ALSO carries its
+                        // origins). A call used as one return value
+                        // is single-result, so its own position is 0.
+                        if let Some(atom) =
+                            self.call_result_package_var_at_in(table, st, value, 0)
+                        {
+                            summary_record_atom(&mut summary[pos], &atom);
+                        }
+                        if let Some(atom) = self.expr_package_var_provenance_in(table, st, value)
+                        {
+                            summary_record_atom(&mut summary[pos], &atom);
+                        }
+                    }
+                }
+            }
+            Stmt::If {
+                init,
+                then,
+                otherwise,
+                ..
+            } => {
+                // The init statement's bindings live for the whole
+                // `if`; each branch is walked in its own scope with
+                // the init applied (stamping is deterministic, so
+                // walking the init once per branch is sound).
+                st.scope_push();
+                if let Some(i) = init {
+                    self.summary_walk_stmt(table, st, i, fdecl, summary);
+                }
+                self.summary_walk_block(table, st, then, fdecl, summary);
+                st.scope_pop();
+                if let Some(o) = otherwise {
+                    st.scope_push();
+                    if let Some(i) = init {
+                        self.summary_walk_stmt(table, st, i, fdecl, summary);
+                    }
+                    self.summary_walk_stmt(table, st, o, fdecl, summary);
+                    st.scope_pop();
+                }
+            }
+            Stmt::For { kind, body, .. } => {
+                st.scope_push();
+                match kind {
+                    ForKind::Range { var, .. } => {
+                        self.define_binding(
+                            st,
+                            var,
+                            TypeShape::Unknown,
+                            None,
+                            false,
+                            false,
+                            false,
+                        );
+                    }
+                    ForKind::Iterate { vars, expr } => {
+                        // The iterated value's provenance flows to
+                        // the value variable (a projection: elements
+                        // carry the container's provenance); any
+                        // index/key variable is a plain scalar copy.
+                        let atom = self.summary_value_atom(table, st, expr, None);
+                        for (i, var) in vars.iter().enumerate() {
+                            self.define_binding(
+                                st,
+                                var,
+                                TypeShape::Unknown,
+                                None,
+                                false,
+                                false,
+                                false,
+                            );
+                            if i + 1 == vars.len() {
+                                self.summary_stamp(st, var, atom.clone());
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+                self.summary_walk_block(table, st, body, fdecl, summary);
+                st.scope_pop();
+            }
+            Stmt::Block { block, .. } => {
+                self.summary_walk_scoped(table, st, block, fdecl, summary)
+            }
+            Stmt::Managed { body, .. } => {
+                self.summary_walk_scoped(table, st, body, fdecl, summary)
+            }
+            Stmt::Match { subject, arms, .. } => {
+                for arm in arms {
+                    st.scope_push();
+                    if let hy_syntax::MatchPattern::Path {
+                        binding: Some(name),
+                        ..
+                    } = &arm.pattern
+                    {
+                        // The payload binding copies the subject's
+                        // payload value out: a projection, carrying
+                        // the subject's provenance.
+                        let atom = self.summary_value_atom(table, st, subject, None);
+                        self.define_binding(
+                            st,
+                            name,
+                            TypeShape::Unknown,
+                            None,
+                            false,
+                            false,
+                            false,
+                        );
+                        self.summary_stamp(st, name, atom);
+                    }
+                    self.summary_walk_block(table, st, &arm.body, fdecl, summary);
+                    st.scope_pop();
+                }
+            }
+            Stmt::Select { arms, .. } => {
+                for arm in arms {
+                    st.scope_push();
+                    if let hy_syntax::SelectArmKind::Recv { names, .. } = &arm.kind {
+                        // A receive yields a copy of the sent value;
+                        // the evaluator records no provenance for a
+                        // receive (the send of the variable itself is
+                        // rejected fail-closed upstream), so the
+                        // received names start clean.
+                        for name in names {
+                            self.define_binding(
+                                st,
+                                name,
+                                TypeShape::Unknown,
+                                None,
+                                false,
+                                false,
+                                false,
+                            );
+                        }
+                    }
+                    self.summary_walk_block(table, st, &arm.body, fdecl, summary);
+                    st.scope_pop();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// A define in a summary walk: stamp each new binding with the
+    /// provenance of its value, judged against the pre-state -
+    /// mirroring `record_storage_from_snapshot_at`'s discipline,
+    /// with the summary instantiation consulted first so a nested
+    /// callee's absolute origins are not masked by the
+    /// whole-expression judgment (a call on the walk's own receiver
+    /// reports the receiver sentinel there, while the nested
+    /// callee's summary ALSO carries its own origins).
+    fn summary_local_decl(&self, table: &ReturnSummaryTable, st: &mut FnState, decl: &LocalDecl) {
+        let pre = st.clone();
+        let immutable = matches!(decl.kind, LocalKind::Let | LocalKind::Const);
+        let is_let = matches!(decl.kind, LocalKind::Let);
+        if decl.values.len() == 1 && decl.names.len() > 1 {
+            // Multi-value define from one call: each binding is
+            // judged at its own result position.
+            for (i, name) in decl.names.iter().enumerate() {
+                let atom = self.summary_value_atom(table, &pre, &decl.values[0], Some(i));
+                let shape = self.summary_result_shape(&pre, &decl.values[0], i, decl.ty.as_ref());
+                self.define_binding(st, name, shape, decl.ty.clone(), immutable, false, is_let);
+                self.summary_stamp(st, name, atom);
+            }
+            return;
+        }
+        for (i, name) in decl.names.iter().enumerate() {
+            let value = decl.values.get(i);
+            let atom = value.and_then(|v| self.summary_value_atom(table, &pre, v, None));
+            let shape = match (&decl.ty, value) {
+                (Some(t), _) => self.shape_of_type(t),
+                (None, Some(v)) => self.shape_of_expr(&pre, v),
+                (None, None) => TypeShape::Unknown,
+            };
+            let ty = decl
+                .ty
+                .clone()
+                .or_else(|| value.and_then(|v| self.ty_of_expr(&pre, v)));
+            self.define_binding(st, name, shape, ty, immutable, false, is_let);
+            self.summary_stamp(st, name, atom);
+        }
+    }
+
+    /// An assignment in a summary walk (plain `=` only - the real
+    /// walk restamps provenance only there too): a bare-binding
+    /// target follows the define discipline against the pre-state; a
+    /// store into an element or field of a local container stamps
+    /// the container's root binding (direction B of the second
+    /// follow-up - the store itself stays legal, the root acquires
+    /// the stored value's provenance).
+    fn summary_assign(
+        &self,
+        table: &ReturnSummaryTable,
+        st: &mut FnState,
+        targets: &[Place],
+        values: &[Expr],
+    ) {
+        let pre = st.clone();
+        if values.len() == 1 && targets.len() > 1 {
+            // Multi-value rebind from one call: per-position, like
+            // the multi-value define.
+            for (i, t) in targets.iter().enumerate() {
+                let atom = self.summary_value_atom(table, &pre, &values[0], Some(i));
+                match &t.kind {
+                    PlaceKind::Ident(name) => self.summary_stamp(st, name, atom),
+                    _ => {
+                        if let (Some(root), Some(a)) = (self.summary_store_root(&pre, t), atom) {
+                            st.pkg_var_origins.insert(root, a);
+                        }
+                    }
+                }
+            }
+            return;
+        }
+        if values.len() != targets.len() {
+            return;
+        }
+        for (t, v) in targets.iter().zip(values.iter()) {
+            match &t.kind {
+                PlaceKind::Ident(name) => {
+                    let atom = self.summary_value_atom(table, &pre, v, None);
+                    self.summary_stamp(st, name, atom);
+                }
+                _ => {
+                    if let Some(root) = self.summary_store_root(&pre, t) {
+                        if let Some(atom) = self.summary_value_atom(table, &pre, v, None) {
+                            st.pkg_var_origins.insert(root, atom);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// The provenance atom of a value in a summary walk: the
+    /// per-position summary instantiation first when the value is a
+    /// call (absolute origins dominate, and passthrough resolves
+    /// against this walk's own sentinels), then the
+    /// whole-expression judgment.
+    fn summary_value_atom(
+        &self,
+        table: &ReturnSummaryTable,
+        st: &FnState,
+        value: &Expr,
+        pos: Option<usize>,
+    ) -> Option<String> {
+        let e = match crate::model::unwrap_parens(value) {
+            Expr::Try { operand, .. } => crate::model::unwrap_parens(operand),
+            other => other,
+        };
+        if matches!(e, Expr::Call { .. }) {
+            if let Some(atom) =
+                self.call_result_package_var_at_in(table, st, value, pos.unwrap_or(0))
+            {
+                return Some(atom);
+            }
+        }
+        self.expr_package_var_provenance_in(table, st, value)
+    }
+
+    /// Stamp (or clear) one binding's provenance in a summary walk.
+    fn summary_stamp(&self, st: &mut FnState, name: &str, atom: Option<String>) {
+        if name == "_" {
+            return;
+        }
+        match atom {
+            Some(a) => {
+                st.pkg_var_origins.insert(name.to_string(), a);
+            }
+            None => {
+                st.pkg_var_origins.remove(name);
+            }
+        }
+    }
+
+    /// The root binding of an element/field store place, when the
+    /// root is a local binding (direction B's condition).
+    fn summary_store_root(&self, st: &FnState, t: &Place) -> Option<String> {
+        let root = t.root();
+        if root.is_empty() || root == "_" {
+            return None;
+        }
+        if self.lookup_binding(st, root).is_some() {
+            Some(root.to_string())
+        } else {
+            None
+        }
+    }
+
+    /// The declared shape of one result position of a call value,
+    /// for a multi-value define's binding (the walk's bindings only
+    /// need shapes for later receiver resolution; an unresolvable
+    /// callee leaves the shape Unknown, the fail-open fallback the
+    /// rest of the checker uses).
+    fn summary_result_shape(
+        &self,
+        st: &FnState,
+        value: &Expr,
+        pos: usize,
+        decl_ty: Option<&hy_syntax::TypeExpr>,
+    ) -> TypeShape {
+        if let Some(t) = decl_ty {
+            return self.shape_of_type(t);
+        }
+        let e = match crate::model::unwrap_parens(value) {
+            Expr::Try { operand, .. } => crate::model::unwrap_parens(operand),
+            other => other,
+        };
+        if let Expr::Call { callee, .. } = e {
+            let fdecl = match crate::model::unwrap_parens(callee) {
+                Expr::Ident { name, .. } => {
+                    let head = Self::base_named_type_str(name);
+                    self.fns.get(name).or_else(|| self.fns.get(head)).copied()
+                }
+                Expr::Field { base, name, .. } => self.method_decl_for_call(st, base, name),
+                _ => None,
+            };
+            if let Some(f) = fdecl {
+                if let Some(r) = f.results.get(pos) {
+                    return self.shape_of_type(&r.ty);
+                }
+            }
+        }
+        TypeShape::Unknown
+    }
+
+    /// Resolve a write target to its curated-package-variable root
+    /// (issue #4930, HYB-E3014). A place rooted at `pkg.member` — element
+    /// store `os.args[0]`, field store `http.default_client.timeout`,
+    /// rebind `io.eof` — writes Go package-level state when `pkg` is not a
+    /// local binding (a shadowing local wins: its fields are the local's
+    /// own business) and `member` is a package-level variable of the
+    /// curated surface (`foreign::is_package_var`). Returns the dotted
+    /// name (`os.args`) for the diagnostic.
+    ///
+    /// Alias follow-up: a place rooted at a local binding whose current
+    /// value may alias a package variable (`xs[0]` / `c.timeout` after
+    /// `xs := os.args` / `c := http.default_client`) resolves to that
+    /// variable — writing through the alias writes the variable's
+    /// backing store. A BARE alias rebind (`xs = clean`) is not a write
+    /// through anything: the `Ident` arm stays `None` here, and the
+    /// rebind itself clears the binding's provenance (see
+    /// `record_storage_from_snapshot`).
+    fn package_var_write_root(&self, st: &FnState, p: &Place) -> Option<String> {
+        match &p.kind {
+            PlaceKind::Field { base, name } => {
+                if let PlaceKind::Ident(pkg) = &base.kind {
+                    if self.lookup_binding(st, pkg).is_none() && self.known_package(pkg) {
+                        let head = name
+                            .split_once('[')
+                            .map(|(h, _)| h)
+                            .unwrap_or(name.as_str());
+                        if foreign::is_package_var(pkg, head) {
+                            return Some(format!("{}.{}", pkg, head));
+                        }
+                    }
+                    if let Some(dotted) = self.binding_package_var_provenance(st, pkg) {
+                        return Some(dotted);
+                    }
+                }
+                self.package_var_write_root(st, base)
+            }
+            PlaceKind::Index { base, .. } | PlaceKind::AddrOf { base } => {
+                if let PlaceKind::Ident(name) = &base.kind {
+                    if let Some(dotted) = self.binding_package_var_provenance(st, name) {
+                        return Some(dotted);
+                    }
+                }
+                self.package_var_write_root(st, base)
+            }
+            _ => None,
+        }
+    }
+
+    /// The expression twin of `package_var_write_root`, for call arguments,
+    /// method receivers, and `&...` operands (issue #4930): unwraps
+    /// Field/Index/Slice/AddrOf/Move chains down to the `pkg.member` root.
+    /// A bare local alias (`xs` after `xs := os.args`) also resolves —
+    /// in these positions the alias VALUE is handed to a write the
+    /// caller does not control (a mutating parameter, `copy`'s
+    /// destination, a `pop` receiver), which is a write through it.
+    fn package_var_expr_root(&self, st: &FnState, e: &Expr) -> Option<String> {
+        match crate::model::unwrap_parens(e) {
+            Expr::Field { base, name, .. } => {
+                if let Expr::Ident { name: pkg, .. } = crate::model::unwrap_parens(base) {
+                    if self.lookup_binding(st, pkg).is_none() && self.known_package(pkg) {
+                        let head = name
+                            .split_once('[')
+                            .map(|(h, _)| h)
+                            .unwrap_or(name.as_str());
+                        if foreign::is_package_var(pkg, head) {
+                            return Some(format!("{}.{}", pkg, head));
+                        }
+                    }
+                }
+                self.package_var_expr_root(st, base)
+            }
+            Expr::Ident { name, .. } => self.binding_package_var_provenance(st, name),
+            Expr::Index { base, .. } | Expr::Slice { base, .. } => {
+                self.package_var_expr_root(st, base)
+            }
+            Expr::AddrOf { operand, .. } | Expr::Move { operand, .. } => {
+                self.package_var_expr_root(st, operand)
+            }
+            _ => None,
+        }
+    }
+
+    /// HYB-E3014 — write to a curated package variable (issue #4930): the
+    /// write site's span, the resolved dotted variable in the message.
+    /// Call sites guard with `in_managed_at`: inside `managed(...)` the
+    /// write is the hatch's explicit, auditable decision.
+    fn emit_package_var_write_error(&mut self, dotted: &str, span: Span) {
+        let (pkg, _) = dotted.split_once('.').unwrap_or((dotted, ""));
+        let msg = format!(
+            "cannot write to `{}` — it is a package-level variable of curated package `{}`",
+            dotted, pkg
+        );
+        let notes = vec![
+            "a curated package variable lowers to Go package-level state that every task body reaches ambiently — an accepted write would be a data race with zero spawn-site evidence (issue #4930; the issue #37 class with a foreign root)".to_string(),
+            "reads stay legal — the ban is on the write, not the value: copy it into a local first and write to the copy, or pass the state explicitly as a parameter or through a channel".to_string(),
+            "if the write is genuinely synchronized or one-time setup, guard it with `managed(\"why this is safe\", \"mutex\"|\"interop\")` — the explicit, auditable hatch".to_string(),
+        ];
+        self.diags.push(
+            Diagnostic::error("HYB-E3014", self.path.clone(), span, msg).with_notes(notes),
+        );
+    }
+
     /// O8 slot/field loans (`&m[k]`, `&c.field`) lower in `hy-emit` to a copy
     /// plus an unconditional store-back (`m[k] = s`, `c.field = f`) at the end
     /// of the declaring block. Taking an index or field loan of a `const`
@@ -9072,6 +10334,13 @@ impl<'a> Checker<'a> {
             self.find_const_write_in_roots(st, &roots, &const_roots, val.span(), None)
         {
             self.emit_const_write_error(&const_name, val.span());
+        }
+        // #4930: the same store-back writes through a curated package
+        // variable (`&os.args[0]`, `&http.default_client.timeout`).
+        if let Some(dotted) = self.package_var_expr_root(st, operand) {
+            if !self.in_managed_at(val.span()) {
+                self.emit_package_var_write_error(&dotted, val.span());
+            }
         }
     }
 
@@ -9287,6 +10556,16 @@ impl<'a> Checker<'a> {
                                 true
                             }
                             None => {
+                                // #4930: package-variable write roots are
+                                // rejected inside closures too (HYB-E3014).
+                                if let Some(dotted) = self.package_var_write_root(&cst, t) {
+                                    if !self.in_managed_at(t.span) {
+                                        if check_writes {
+                                            self.emit_package_var_write_error(&dotted, t.span);
+                                        }
+                                        return true;
+                                    }
+                                }
                                 if let PlaceKind::Ident(name) = &t.kind {
                                     if let Some(b) = self.lookup_binding(&cst, name) {
                                         if b.is_let {
@@ -9669,11 +10948,11 @@ impl<'a> Checker<'a> {
                     (name.clone(), shape, ty, immutable || shadowed_const)
                 })
                 .collect();
-            for (name, shape, ty, is_imm) in resolved {
+            for (pos, (name, shape, ty, is_imm)) in resolved.into_iter().enumerate() {
                 overwritten.push(name.clone());
                 self.define_binding(st, &name, shape.clone(), ty, is_imm, false, is_let);
                 if move_operand_ident(&l.values[0]).is_none() {
-                    self.record_storage_from_snapshot(st, &pre_st, &name, &l.values[0], &overwritten, true, true);
+                    self.record_storage_from_snapshot_at(st, &pre_st, &name, &l.values[0], &overwritten, true, true, Some(pos));
                 }
             }
             self.link_multi_value_return_aliases(st, &l.values[0], &l.names);
@@ -9727,6 +11006,25 @@ impl<'a> Checker<'a> {
         }
         if let Some(hit) = self.const_arg_root(st, &first.value, declared) {
             self.emit_const_write_error(&hit, first.value.span());
+        }
+        // #4930: `copy(os.args, src)` / `append(os.args, ...)` /
+        // `clear(os.args)` write into the package variable's backing store.
+        // Alias follow-up exception: `append(xs, ...)` on a BARE local
+        // alias only rebinds the alias's slice header (the falsifier's
+        // form D on PR #4931, measured race-clean) — the ban applies to
+        // appends rooted at the variable itself or at a projection of an
+        // alias, which follow the direct form.
+        let bare_alias_append = name.as_str() == "append"
+            && matches!(
+                crate::model::unwrap_parens(&first.value),
+                Expr::Ident { .. }
+            );
+        if !bare_alias_append {
+            if let Some(dotted) = self.package_var_expr_root(st, &first.value) {
+                if !self.in_managed_at(first.value.span()) {
+                    self.emit_package_var_write_error(&dotted, first.value.span());
+                }
+            }
         }
     }
 
@@ -9847,6 +11145,9 @@ impl<'a> Checker<'a> {
             }
         }
         let mut hits: Vec<(String, Span)> = Vec::new();
+        // #4930: same call sites, foreign roots — package variables passed
+        // to a mutating parameter / foreign mutator (HYB-E3014).
+        let mut pkg_hits: Vec<(String, Span)> = Vec::new();
         if let Expr::Field {
             base,
             name: method_name,
@@ -9936,8 +11237,16 @@ impl<'a> Checker<'a> {
                             Some(declared),
                         )
                     });
+                let pkg_root = if recv_const.is_none() && !self.in_managed_at(base.span()) {
+                    self.package_var_expr_root(st, base)
+                } else {
+                    None
+                };
                 if let Some(const_name) = recv_const {
                     hits.push((const_name, base.span()));
+                }
+                if let Some(dotted) = pkg_root {
+                    pkg_hits.push((dotted, base.span()));
                 }
             }
         }
@@ -10100,16 +11409,29 @@ impl<'a> Checker<'a> {
                 }
             });
 
-            let Some(const_name) = const_name else {
-                continue;
-            };
-
-            if mutates {
-                hits.push((const_name, a.value.span()));
+            match const_name {
+                Some(const_name) => {
+                    if mutates {
+                        hits.push((const_name, a.value.span()));
+                    }
+                }
+                None => {
+                    // #4930: passing a curated package variable to a
+                    // parameter (or foreign call) that writes through it
+                    // is a write to ambient package state (HYB-E3014).
+                    if mutates && !self.in_managed_at(a.value.span()) {
+                        if let Some(dotted) = self.package_var_expr_root(st, &a.value) {
+                            pkg_hits.push((dotted, a.value.span()));
+                        }
+                    }
+                }
             }
         }
         for (const_name, span) in hits {
             self.emit_const_write_error(&const_name, span);
+        }
+        for (dotted, span) in pkg_hits {
+            self.emit_package_var_write_error(&dotted, span);
         }
     }
 
