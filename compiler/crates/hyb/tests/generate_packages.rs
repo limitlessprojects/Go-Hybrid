@@ -102,3 +102,33 @@ fn conflicting_non_test_packages_still_reject() {
     assert!(stderr.contains("disagree on the package"), "{}", stderr);
     assert!(!m.0.join("calc.hy.go").exists());
 }
+
+#[test]
+fn generate_preserves_fresh_output_timestamp_and_rewrites_changed_output() {
+    let m = Module::new("incremental");
+    m.write("app.go", "package demo\n");
+    assert_success(&m.hyb(&["generate", "."]));
+    let path = m.0.join("calc.hy.go");
+    let first = fs::read(&path).unwrap();
+
+    // Set an old timestamp so a rewrite is observable even on coarse filesystems.
+    let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(946_684_800);
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(old)
+        .unwrap();
+    let before = fs::metadata(&path).unwrap().modified().unwrap();
+    let repeat = m.hyb(&["generate", "."]);
+    assert_success(&repeat);
+    assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), before);
+    assert_eq!(fs::read(&path).unwrap(), first);
+    assert!(String::from_utf8_lossy(&repeat.stdout).contains("0 file(s) written"));
+
+    m.write("calc.hy", "pub fn add(a int, b int) int { return a - b }\n");
+    assert!(!m.hyb(&["generate", "--check", "."]).status.success());
+    assert_success(&m.hyb(&["generate", "."]));
+    assert_ne!(fs::read(&path).unwrap(), first);
+    assert_success(&m.hyb(&["generate", "--check", "."]));
+}

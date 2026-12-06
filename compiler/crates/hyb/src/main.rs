@@ -686,16 +686,16 @@ fn generate_one(
                     out_disp
                 ));
             }
+            if existing == out_text {
+                return Ok(GenOutcome::Fresh(out_disp));
+            }
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(format!("reading {}: {}", out_disp, e)),
     }
 
     if check_only {
-        match std::fs::read_to_string(&out_path) {
-            Ok(existing) if existing == out_text => Ok(GenOutcome::Fresh(out_disp)),
-            _ => Ok(GenOutcome::Drift(out_disp)),
-        }
+        Ok(GenOutcome::Drift(out_disp))
     } else {
         std::fs::write(&out_path, &out_text)
             .map_err(|e| format!("writing {}: {}", out_disp, e))?;
