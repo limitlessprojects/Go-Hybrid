@@ -6,9 +6,10 @@ use hy_emit::emit_go;
 use hy_syntax::parse_file;
 use std::process::Command;
 
-fn run(src: &str) -> String {
+fn run(name: &str, src: &str) -> String {
     let go_src = emit_go(&parse_file("t.hy", src).expect("parse")).expect("emit");
-    let go_file = std::env::temp_dir().join(format!("hy_match_term_{}.go", std::process::id()));
+    let go_file =
+        std::env::temp_dir().join(format!("hy_match_term_{name}_{}.go", std::process::id()));
     std::fs::write(&go_file, &go_src).expect("write go");
     let out = Command::new("go")
         .args(["run", go_file.to_str().unwrap()])
@@ -88,5 +89,74 @@ fn main() {
     fmt.println(k(some(4)))
 }
 "#;
-    assert_eq!(run(src), "1 5 1\n1 5 2 4\n1 1 7\nmid\n0");
+    assert_eq!(run("arms", src), "1 5 1\n1 5 2 4\n1 1 7\nmid\n0");
+}
+
+/// A `panic` the program has rebound (closure local, match binding, user
+/// fn) is an ordinary call: its arm falls through, so no trailing
+/// `panic("unreachable")` may follow the match.
+#[test]
+fn shadowed_panic_does_not_terminate_an_arm() {
+    let locals = r#"package main
+
+fn nothing() option[int] {
+    return none
+}
+
+fn f(o option[int]) {
+    match o {
+        some(v) if v > 5: return
+        some(v) if v > 3: return
+        some(v): return
+        none: {
+            panic := fn(s string) {
+                fmt.println("local", s)
+            }
+            panic("d")
+        }
+    }
+    fmt.println("after")
+}
+
+fn g(o option[fn()]) {
+    match o {
+        some(panic) if true: panic()
+        none if false: return
+        some(panic): panic()
+        none: return
+    }
+    fmt.println("after")
+}
+
+fn hi() {
+    fmt.println("bound")
+}
+
+fn main() {
+    f(nothing())
+    g(some(hi))
+}
+"#;
+    assert_eq!(run("locals", locals), "local d\nafter\nbound\nafter");
+    let user_fn = r#"package main
+
+fn panic(s string) {
+    fmt.println("user", s)
+}
+
+fn f(o option[int]) {
+    match o {
+        some(v) if v > 5: panic("a")
+        some(v) if v > 3: panic("b")
+        some(v): panic("c")
+        none: panic("d")
+    }
+    fmt.println("after")
+}
+
+fn main() {
+    f(some(9))
+}
+"#;
+    assert_eq!(run("user_fn", user_fn), "user a\nafter");
 }
