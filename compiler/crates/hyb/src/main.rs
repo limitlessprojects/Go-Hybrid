@@ -1715,6 +1715,8 @@ fn build_with_bridge(
     }
     gb.args(["-o", &out_path, "."])
         .current_dir(&ws)
+        // The temporary bridge module is independent of the caller's Go workspace.
+        .env("GOWORK", "off")
         .env("GOFLAGS", "-p=2")
         // Already 1 here for the cgo broker; -race needs it for the
         // same reason, so the value is unchanged either way.
