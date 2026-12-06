@@ -3767,7 +3767,12 @@ impl<'a> Collector<'a> {
         let name = name.trim();
         let base = Checker::base_named_type_str(name);
         if self.ck.structs.contains_key(base) || self.ck.struct_type_params.contains_key(base) {
-            return OpKind::Struct(Some(name.to_string()));
+            // #5195: one instantiation, one spelling (`box[ib]` == `box[int]`).
+            return OpKind::Struct(Some(if name.contains('[') {
+                self.canon_type_str(name, &HashMap::new(), depth)
+            } else {
+                name.to_string()
+            }));
         }
         if let Some(target) = self.ck.type_aliases.get(base) {
             return self.kind_of_ty(target, depth + 1);
@@ -3854,6 +3859,10 @@ impl<'a> Collector<'a> {
                 if let Some(arg) = subst.get(name.as_str()) {
                     return self.kind_of_type_str(arg, depth + 1);
                 }
+                // #5195: `stack[t]` → `stack[string]`.
+                if name.contains('[') {
+                    return self.kind_of_named(&self.canon_type_str(name, subst, depth), depth);
+                }
                 self.kind_of_named(name, depth)
             }
             TypeExpr::Pointer { to, .. } => {
@@ -3888,6 +3897,36 @@ impl<'a> Collector<'a> {
                 ),
             ),
         }
+    }
+
+    /// `s` with type parameters substituted and alias / Hybrid-numeric type
+    /// arguments of a generic struct or `option`/`set` spelled canonically
+    /// (`box[ib]` → `box[int]`), so two spellings of one type compare equal.
+    fn canon_type_str(&self, s: &str, subst: &HashMap<String, String>, depth: usize) -> String {
+        let s = s.trim();
+        if depth > 8 {
+            return s.to_string();
+        }
+        if let Some(a) = subst.get(s) {
+            return self.canon_type_str(a, &HashMap::new(), depth + 1);
+        }
+        if let Some((base, inner)) = s.strip_suffix(']').and_then(|r| r.split_once('[')) {
+            if base == "option" || base == "set" || self.ck.struct_type_params.contains_key(base) {
+                let args: Vec<String> = split_top_level_type_args(inner)
+                    .into_iter()
+                    .map(|a| self.canon_type_str(a, subst, depth + 1))
+                    .collect();
+                return format!("{base}[{}]", args.join(", "));
+            }
+            return s.to_string();
+        }
+        if self.fn_type_params.contains(s) {
+            return s.to_string();
+        }
+        if let Some(t) = self.ck.type_aliases.get(s) {
+            return self.canon_type_str(&t.render(), &HashMap::new(), depth + 1);
+        }
+        canonical_numeric_name(s).unwrap_or(s).to_string()
     }
 
     fn struct_type_arg_map(&self, full_name: &str) -> HashMap<String, String> {
@@ -4158,12 +4197,23 @@ impl<'a> Collector<'a> {
                 if let Some(sn) = self.struct_base_name(&bk) {
                     if let Some(m) = self.ck.method_decls.get(&(sn, head.to_string())) {
                         if m.type_params.is_empty() {
+                            // #5195: `h := b.merge` on a `box[int]` takes a
+                            // `box[int]`, not the declared `box[t]`.
+                            let subst = self
+                                .struct_name(&bk)
+                                .map(|full| self.method_recv_subst(m, &full))
+                                .unwrap_or_default();
                             return OpKind::Fn(
                                 m.results
                                     .iter()
-                                    .map(|r| self.kind_of_ty(&r.ty, 0))
+                                    .map(|r| self.kind_of_ty_with_subst(&r.ty, &subst, 0))
                                     .collect(),
-                                Some(m.params.iter().map(|p| self.param_kind(p, 0)).collect()),
+                                Some(
+                                    m.params
+                                        .iter()
+                                        .map(|p| self.param_kind_with_subst(p, &subst, 0))
+                                        .collect(),
+                                ),
                             );
                         }
                     }
@@ -5488,7 +5538,7 @@ impl<'a> Collector<'a> {
         let (m, tn) = self.method_expr_decl(base, name)?;
         let subst = self.method_recv_subst(m, &tn);
         let mut params = Vec::with_capacity(m.params.len() + 1);
-        params.push(OpKind::Struct(Some(tn)));
+        params.push(self.kind_of_named(&tn, 0));
         for p in &m.params {
             params.push(self.param_kind_with_subst(p, &subst, 0));
         }
@@ -5544,8 +5594,22 @@ impl<'a> Collector<'a> {
         let scoped = |s: &str| self.scopes.iter().any(|l| l.contains_key(s));
         let is_option =
             |b: &Expr| matches!(b, Expr::Ident { name, .. } if name == "option" && !scoped(name));
+        // The parser folds `set[T]` into one identifier; only a basic
+        // (comparable) element is claimed.
+        let is_basic = |s: &str| {
+            matches!(s, "string" | "bool" | "byte" | "rune") || canonical_numeric_name(s) == Some(s)
+        };
         match e {
             Expr::Ident { name, .. } if scoped(name) => None,
+            Expr::Ident { name, .. }
+                if name
+                    .strip_prefix("set[")
+                    .and_then(|r| r.strip_suffix(']'))
+                    .is_some_and(is_basic)
+                    && !scoped("set") =>
+            {
+                Some(name.clone())
+            }
             Expr::Ident { name, .. }
                 if self.fn_type_params.contains(name)
                     || matches!(
@@ -5621,7 +5685,7 @@ impl<'a> Collector<'a> {
             );
             return;
         }
-        let recv_kind = OpKind::Struct(Some(tn.clone()));
+        let recv_kind = self.kind_of_named(&tn, 0);
         let recv = &args[0].value;
         let got_kind = self.kind_of_expr(recv);
         if kinds_conflict(&recv_kind, &got_kind) {
@@ -8333,10 +8397,20 @@ impl<'a> Collector<'a> {
                         }
                         // #5195: the parameter kinds are known too (a bound
                         // method expression `f := box[int].get; f("x")`).
+                        // Only a struct-vs-scalar mismatch is claimed: struct
+                        // spellings may still carry unsubstituted type
+                        // parameters (`getter[int]()`), and an untyped
+                        // constant fits a foreign named scalar (`f(5)` into
+                        // `time.duration`), so everything else fails open.
                         OpKind::Fn(_, Some(ref want)) if self.multi_value_arg_count(args).is_none() => {
                             for (w, a) in want.iter().zip(args) {
                                 let got = self.kind_of_expr(&a.value);
-                                if kinds_conflict(w, &got) {
+                                let scalar = |k: &OpKind| {
+                                    matches!(k, OpKind::Int | OpKind::Float | OpKind::Bool | OpKind::Str)
+                                };
+                                let struct_vs_scalar = matches!(w, OpKind::Struct(Some(_))) && scalar(&got)
+                                    || scalar(w) && matches!(got, OpKind::Struct(Some(_)));
+                                if struct_vs_scalar {
                                     self.emit_e1002(
                                         a.value.span(),
                                         format!(

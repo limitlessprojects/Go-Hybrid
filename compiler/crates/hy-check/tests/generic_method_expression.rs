@@ -174,13 +174,90 @@ fn generic_method_expression_type_arguments_accept() {
             "nested",
             "fn main() {\n    fmt.println(box[box[string]].get(box[box[string]]{v: box[string]{v: \"n\"}}).v)\n}\n",
         ),
-        ("alias", "type ib = int\n\nfn main() {\n    fmt.println(box[ib].get(box[int]{v: 6}))\n}\n"),
+        (
+            "alias",
+            "type ib = int\n\nfn main() {\n    b := box[ib]{v: 1}\n    fmt.println(box[ib].get(box[int]{v: 6}), box[ib].get(b))\n    f := box[ib].get\n    fmt.println(f(b))\n}\n",
+        ),
+        (
+            "set",
+            "fn main() {\n    b := box[set[int]]{}\n    f := box[set[int]].get\n    fmt.println(f(b), box[set[int]].get(b))\n}\n",
+        ),
         (
             "foreign",
             "import \"time\"\n\nfn main() {\n    f := box[time.duration].get\n    fmt.println(f)\n}\n",
         ),
     ] {
         let r = check(src);
+        assert_eq!(r.verdict, Verdict::Accept, "{name}: {:?}", r.diagnostics);
+    }
+}
+
+/// Valid Go that `main` accepted: calls through fn-typed locals must not be
+/// refused by spelling (receiver substitution, aliases, generic fn results)
+/// or by an untyped constant meeting a foreign named scalar, and
+/// self-typed generic methods must substitute their receiver arguments.
+#[test]
+fn fn_value_calls_and_self_typed_methods_accept() {
+    const EXTRA: &str = r#"fn (b box[t]) merge(o box[t]) box[t] {
+    return o
+}
+
+struct pt {
+    x int
+}
+
+type ib = int
+
+type p2 = pt
+
+struct stack[t any] {
+    xs []t
+}
+
+fn (s stack[t]) with(x t) stack[t] {
+    return s
+}
+
+fn (s stack[t]) join(o stack[t]) stack[t] {
+    return o
+}
+
+fn getter[t any]() fn(b box[t]) t {
+    return fn(b box[t]) t {
+        return b.v
+    }
+}
+
+"#;
+    for (name, body) in [
+        (
+            "method_value_subst",
+            "    b := box[int]{v: 1}\n    h := b.merge\n    fmt.println(h(box[int]{v: 2}).v)",
+        ),
+        (
+            "generic_fn_result",
+            "    g := getter[int]()\n    fmt.println(g(box[int]{v: 1}))",
+        ),
+        (
+            "alias_args",
+            "    b := box[ib]{v: 1}\n    g := fn(x box[int]) int {\n        return x.v\n    }\n    fmt.println(g(b))\n    h := fn(x box[pt]) int {\n        return x.v.x\n    }\n    fmt.println(h(box[p2]{v: pt{x: 2}}))\n    k := fn(x box[i64]) i64 {\n        return x.v\n    }\n    fmt.println(k(box[int64]{v: 3}))",
+        ),
+        (
+            "untyped_const_to_foreign",
+            "    f := fn(d time.duration) time.duration {\n        return d\n    }\n    fmt.println(f(5), f(0))\n    h := fn(m time.month) time.month {\n        return m\n    }\n    fmt.println(h(3))\n    j := fn(c os.file_mode) os.file_mode {\n        return c\n    }\n    fmt.println(j(0644))",
+        ),
+        (
+            "self_typed",
+            "    s := stack[string]{}\n    s = stack[string].with(s, \"a\")\n    s = stack[string].join(s, s)\n    j := stack[string].join\n    s = j(s, s)\n    fmt.println(len(s.xs))",
+        ),
+    ] {
+        let imports = if body.contains("time.") {
+            "import \"time\"\nimport \"os\"\n\n"
+        } else {
+            ""
+        };
+        let src = format!("{imports}{PRELUDE}{EXTRA}fn main() {{\n{body}\n}}\n");
+        let r = check_file(&parse_file("t.hy", &src).expect("parses"));
         assert_eq!(r.verdict, Verdict::Accept, "{name}: {:?}", r.diagnostics);
     }
 }
