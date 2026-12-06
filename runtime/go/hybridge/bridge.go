@@ -100,11 +100,17 @@ func Cross2(fn unsafe.Pointer, a1, a2 uintptr) uint64 {
 	return v
 }
 
+// Cross3 executes a guarded crossing with 3 arguments.
 func Cross3(fn unsafe.Pointer, a1, a2, a3 uintptr) uint64 {
 	v := callFast3(fn, a1, a2, a3)
 	if v == needsDeep {
 		DeepPathCount.Add(1) // diagnostic parity with Cross1 (see row 4)
 		i := acquireDeep()
+		v = callDeep3(fn, a1, a2, a3, deepTops[i])
+		releaseDeep(i)
+	}
+	return v
+}
 		v = callDeep3(fn, a1, a2, a3, deepTops[i])
 		releaseDeep(i)
 	}
