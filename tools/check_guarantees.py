@@ -259,9 +259,18 @@ def write_doc(root: Path, table_path: Path, doc_override: str | None = None) -> 
     rendered = render_table(table)
     if not doc_path.is_file():
         raise Misuse(f"doc: {doc_path} does not exist")
-    doc = doc_path.read_text(encoding="utf-8")
+    # Keep existing newline bytes so rendering does not rewrite the surrounding prose.
+    doc = doc_path.read_bytes().decode("utf-8")
     if BEGIN in doc and END in doc:
-        updated = doc[: doc.index(BEGIN)] + rendered + doc[doc.index(END) + len(END) + 1 :]
+        start = doc.index(BEGIN)
+        end = doc.index(END) + len(END)
+        if doc.startswith("\r\n", start + len(BEGIN)):
+            rendered = rendered.replace("\n", "\r\n")
+        if doc.startswith("\r\n", end):
+            end += 2
+        elif doc.startswith("\n", end):
+            end += 1
+        updated = doc[:start] + rendered + doc[end:]
     else:
         # first adoption: replace the contiguous table block that follows the header row
         lines = doc.splitlines(keepends=True)
@@ -271,8 +280,10 @@ def write_doc(root: Path, table_path: Path, doc_override: str | None = None) -> 
         end = start
         while end < len(lines) and lines[end].lstrip().startswith("|"):
             end += 1
+        if lines[start].endswith("\r\n"):
+            rendered = rendered.replace("\n", "\r\n")
         updated = "".join(lines[:start]) + rendered + "".join(lines[end:])
-    doc_path.write_text(updated, encoding="utf-8")
+    doc_path.write_bytes(updated.encode("utf-8"))
     print(f"rendered {len(table['rows'])} claim rows into {doc_path}")
 
 
