@@ -58,6 +58,28 @@ fn usage_error(output: Output, expected: &str) {
 }
 
 #[test]
+fn text_check_shows_the_same_recovery_hint_as_json_for_frontend_errors() {
+    let inputs = Inputs::new();
+    fs::write(inputs.0.join("name.hy"), "fn WorkerID() int { return 3 }\n").unwrap();
+    for (file, code) in [("name.hy", "HYB-E0001"), ("bad.hy", "HYB-E0002")] {
+        let json = inputs.check(&["--json", file]);
+        let text = inputs.check(&[file]);
+        assert_eq!(json.status.code(), Some(1));
+        assert_eq!(text.status.code(), Some(1));
+        let report: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+        let diag = &report["diagnostics"][0];
+        assert_eq!(diag["code"], code);
+        let hints = diag["fixits"].as_array().unwrap();
+        assert!(!hints.is_empty());
+        let printed = String::from_utf8(text.stdout).unwrap();
+        for hint in hints {
+            let description = hint["description"].as_str().unwrap();
+            assert!(printed.contains(description), "missing {description:?} in {printed}");
+        }
+    }
+}
+
+#[test]
 fn rejects_extra_operands_before_checking_any_file() {
     let inputs = Inputs::new();
     for args in [
