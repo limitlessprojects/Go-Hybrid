@@ -51,6 +51,26 @@ class CheckClaimsLinksTest(unittest.TestCase):
         self.assertEqual(report["refs"], 2)
         self.assertEqual(report["issues"], [])
 
+    def test_case_insensitive_url_schemes_remain_external(self):
+        # RFC 3986: URI schemes are case-insensitive. Capitalized HTTPS
+        # citations must not be mistaken for missing local evidence.
+        for destination in (
+            "HTTP://example.com/spec",
+            "HtTpS://example.com/spec#section",
+            "MAILTO:person@example.com/path",
+        ):
+            with self.subTest(destination=destination):
+                claims = CLAIMS.replace(
+                    "(https://example.com/spec)", f"({destination})")
+                (self.root / "GUARANTEES.md").write_text(
+                    claims, encoding="utf-8")
+                result = self.run_tool()
+                report = json.loads(result.stdout)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertTrue(report["ok"])
+                self.assertEqual(report["links"], 4)
+                self.assertEqual(report["issues"], [])
+
     def test_missing_file_is_reported(self):
         (self.root / "tests" / "checker-corpus" / "15-good.hy").unlink()
         result = self.run_tool()
