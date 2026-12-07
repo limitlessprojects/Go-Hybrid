@@ -173,6 +173,21 @@ class WorkflowStructureTests(unittest.TestCase):
         })
         self.assertEqual(list(MOD.scan(str(root))), [])
 
+    def test_document_end_accepts_whitespace_and_comments(self):
+        for suffix in ("  ", " # end", "\t# end"):
+            with self.subTest(suffix=suffix):
+                root = self._tree({
+                    ".github/workflows/ci.yml": f"--- {{name: ci}}\n...{suffix}\n",
+                })
+                self.assertEqual(list(MOD.scan(str(root))), [])
+
+    def test_document_end_rejects_trailing_content(self):
+        path = os.path.join(".github", "workflows", "ci.yml")
+        for line in ("... temporary note", "...\tjobs: {}"):
+            with self.subTest(line=line):
+                root = self._tree({path: f"name: ci\non: push\n{line}\n"})
+                self.assertEqual(list(MOD.scan(str(root))), [(path, 3, line, "workflow")])
+
     def test_quoted_top_level_keys_are_allowed(self):
         # Quoted keys such as 'on': or "name": are standard in Actions YAML
         # to avoid boolean coercion under YAML 1.1 parsers.

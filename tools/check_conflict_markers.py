@@ -59,6 +59,8 @@ WORKFLOW_EXT = ".yml"
 TOP_LEVEL_KEY_RE = re.compile(
     r"^(?:[A-Za-z_][A-Za-z0-9_.\-]*|'[^'\n]+'|\"[^\"\n]+\")\s*:"
 )
+# YAML permits only separation whitespace and a comment after the document end.
+DOCUMENT_END_RE = re.compile(r"\.\.\.(?:[ \t]+(?:#.*)?)?")
 
 
 def is_text_candidate(path):
@@ -114,7 +116,7 @@ def scan_workflow_file(path):
                 if (
                     stripped.startswith("#")
                     or stripped.startswith("---")
-                    or stripped.startswith("...")
+                    or DOCUMENT_END_RE.fullmatch(stripped)
                     or stripped.startswith("%")
                 ):
                     continue
