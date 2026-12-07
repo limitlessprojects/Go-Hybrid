@@ -51,7 +51,7 @@ use hy_syntax::{
 };
 use std::collections::{HashMap, HashSet};
 
-use crate::model::{as_addr_of, unwrap_parens, Checker};
+use crate::model::{as_addr_of, unwrap_parens, Checker, FnState};
 
 /// Lightweight operand-kind classification for issue #425: distinguishes
 /// `Int`, `Float`, and `Bool` (which `TypeShape::Primitive` collapses) so
@@ -1088,7 +1088,12 @@ impl<'a> Collector<'a> {
         let int_to_float_conflict = want == OpKind::Float
             && got == OpKind::Int
             && !self.is_untyped_int_const(&args[0].value);
-        if kinds_conflict(&want, &got) || int_to_float_conflict {
+        // #5174: an untyped integral float constant converts to the set's
+        // integer element type (Go: `2.0` fits an `int` slot).
+        let untyped_float_to_int = want == OpKind::Int
+            && got == OpKind::Float
+            && self.is_untyped_integral_float_const(&args[0].value, None);
+        if (kinds_conflict(&want, &got) && !untyped_float_to_int) || int_to_float_conflict {
             self.emit_e1002(
                 args[0].value.span(),
                 format!(
@@ -1122,7 +1127,12 @@ impl<'a> Collector<'a> {
         let int_to_float_conflict = want == OpKind::Float
             && got == OpKind::Int
             && !self.is_untyped_int_const(&args[0].value);
-        if kinds_conflict(&want, &got) || int_to_float_conflict {
+        // #5174: an untyped integral float constant converts to the option's
+        // integer payload type.
+        let untyped_float_to_int = want == OpKind::Int
+            && got == OpKind::Float
+            && self.is_untyped_integral_float_const(&args[0].value, None);
+        if (kinds_conflict(&want, &got) && !untyped_float_to_int) || int_to_float_conflict {
             self.emit_e1002(
                 args[0].value.span(),
                 format!(
@@ -2144,7 +2154,13 @@ impl<'a> Collector<'a> {
                     (Some(w), Some(v)) if w != v
                 );
                 // #2771: `var c [4]int = a` where `a` is a `[3]int`.
-                if kinds_conflict(&want, &vk)
+                // #5174: an untyped integral float constant converts to an
+                // integer slot (Go: `var a int = 2.0` builds); the fixed-width
+                // range check stays with HYB-E6002.
+                let untyped_float_to_int = want == OpKind::Int
+                    && vk == OpKind::Float
+                    && self.is_untyped_integral_float_const(&l.values[0], None);
+                if (kinds_conflict(&want, &vk) && !untyped_float_to_int)
                     || int_float_conflict
                     || scalar_mismatch
                     || self.sized_array_names_differ(
@@ -2176,7 +2192,12 @@ impl<'a> Collector<'a> {
                         (Some(w), Some(g)) if w != g
                     );
                     // #2771: sized-array length must match the declared type.
-                    if kinds_conflict(&want, &vk)
+                    // #5174: an untyped integral float constant converts to an
+                    // integer slot (Go: `var a, b int = 2.0, 4.0` builds).
+                    let untyped_float_to_int = want == OpKind::Int
+                        && vk == OpKind::Float
+                        && self.is_untyped_integral_float_const(v, None);
+                    if (kinds_conflict(&want, &vk) && !untyped_float_to_int)
                         || int_float_conflict
                         || scalar_mismatch
                         || self.sized_array_names_differ(
@@ -2291,6 +2312,22 @@ impl<'a> Collector<'a> {
         }
     }
 
+    /// #5174: an untyped float constant with a finite, integral value
+    /// converts to an integer slot under Go's untyped-constant rules
+    /// (SPEC T2 / X4): `var a int = 2.0`, `x = 5.0`, `take(2.0)`,
+    /// `[]int{1.0}` and `ch <- 2.0` on a `chan int` are all valid Go.
+    /// A float *variable*, a typed float constant (`const f float64`),
+    /// or a non-integral constant (`2.5`) still conflicts, and the
+    /// fixed-width range check stays with HYB-E6002 (const_overflow.rs).
+    fn is_untyped_integral_float_const(&self, value: &Expr, st: Option<&FnState>) -> bool {
+        self.const_expr_scalar(value).is_none()
+            && !self.ck.expr_has_local_or_binder(value)
+            && self
+                .ck
+                .const_float_fold(value, st)
+                .is_some_and(|v| v.is_finite() && v.fract() == 0.0)
+    }
+
     fn check_const_decl(&mut self, cd: &hy_syntax::ConstDecl) {
         let Some(t) = &cd.ty else {
             return;
@@ -2308,11 +2345,7 @@ impl<'a> Collector<'a> {
         );
         let untyped_integral_float_to_int = want == OpKind::Int
             && vk == OpKind::Float
-            && self.const_expr_scalar(&cd.value).is_none()
-            && self
-                .ck
-                .const_float_fold(&cd.value, None)
-                .is_some_and(|v| v.is_finite() && v.fract() == 0.0);
+            && self.is_untyped_integral_float_const(&cd.value, None);
         if unheaded_array_shorthand || untyped_integral_float_to_int {
             return;
         }
@@ -2792,7 +2825,12 @@ impl<'a> Collector<'a> {
             let elem = *elem;
             let int_float_conflict =
                 elem == OpKind::Float && vk == OpKind::Int && !self.is_untyped_int_const(value);
-            if kinds_conflict(&elem, &vk) || int_float_conflict {
+            // #5174: an untyped integral float constant converts to the
+            // channel's integer element type (Go: `ch <- 2.0` on `chan int`).
+            let untyped_float_to_int = elem == OpKind::Int
+                && vk == OpKind::Float
+                && self.is_untyped_integral_float_const(value, None);
+            if (kinds_conflict(&elem, &vk) && !untyped_float_to_int) || int_float_conflict {
                 self.emit_e1002(
                     value.span(),
                     format!(
@@ -4046,7 +4084,21 @@ impl<'a> Collector<'a> {
                     if lk == OpKind::Str && rk == OpKind::Str {
                         OpKind::Str
                     } else if lk.is_numeric() && rk.is_numeric() {
-                        if lk == OpKind::Float || rk == OpKind::Float {
+                        // #5174: an untyped integral float constant adopts the
+                        // other operand's integer type (Go: `x + 2.0` is `int`
+                        // when `x` is `int`); two untyped constants keep the
+                        // float kind (`2.0 * 3` stays float64, as in Go).
+                        if (lk == OpKind::Float
+                            && rk == OpKind::Int
+                            && !self.is_untyped_int_const(rhs)
+                            && self.is_untyped_integral_float_const(lhs, None))
+                            || (rk == OpKind::Float
+                                && lk == OpKind::Int
+                                && !self.is_untyped_int_const(lhs)
+                                && self.is_untyped_integral_float_const(rhs, None))
+                        {
+                            OpKind::Int
+                        } else if lk == OpKind::Float || rk == OpKind::Float {
                             OpKind::Float
                         } else {
                             OpKind::Int
@@ -4059,7 +4111,21 @@ impl<'a> Collector<'a> {
                     let lk = self.kind_of_expr(lhs);
                     let rk = self.kind_of_expr(rhs);
                     if lk.is_numeric() && rk.is_numeric() {
-                        if lk == OpKind::Float || rk == OpKind::Float {
+                        // #5174: an untyped integral float constant adopts the
+                        // other operand's integer type (Go: `x * 2.0` is `int`
+                        // when `x` is `int`); two untyped constants keep the
+                        // float kind (`2.0 * 3` stays float64, as in Go).
+                        if (lk == OpKind::Float
+                            && rk == OpKind::Int
+                            && !self.is_untyped_int_const(rhs)
+                            && self.is_untyped_integral_float_const(lhs, None))
+                            || (rk == OpKind::Float
+                                && lk == OpKind::Int
+                                && !self.is_untyped_int_const(lhs)
+                                && self.is_untyped_integral_float_const(rhs, None))
+                        {
+                            OpKind::Int
+                        } else if lk == OpKind::Float || rk == OpKind::Float {
                             OpKind::Float
                         } else {
                             OpKind::Int
@@ -5655,13 +5721,18 @@ impl<'a> Collector<'a> {
             let int_to_float_conflict = want == OpKind::Float
                 && got == OpKind::Int
                 && !self.is_untyped_int_const(&a.value);
+            // #5174: an untyped integral float constant converts to an
+            // integer parameter slot (Go: `take(2.0)` builds).
+            let untyped_float_to_int = want == OpKind::Int
+                && got == OpKind::Float
+                && self.is_untyped_integral_float_const(&a.value, None);
             // #2770: both sides share `OpKind::Float`/`Int` but differ in the
             // concrete type (`float32` vs `float64`, `int` vs `int64`).
             let scalar_mismatch = matches!(
                 (self.scalar_of_ty(&p.ty), self.typed_value_scalar(&a.value)),
                 (Some(w), Some(g)) if w != g
             );
-            if kinds_conflict(&want, &got)
+            if (kinds_conflict(&want, &got) && !untyped_float_to_int)
                 || int_to_float_conflict
                 || scalar_mismatch
                 || self.sized_array_names_differ(
@@ -5724,12 +5795,17 @@ impl<'a> Collector<'a> {
             let int_to_float_conflict = want == OpKind::Float
                 && got == OpKind::Int
                 && !self.is_untyped_int_const(&a.value);
+            // #5174: an untyped integral float constant converts to an
+            // integer parameter slot (Go: `m(2.0)` builds).
+            let untyped_float_to_int = want == OpKind::Int
+                && got == OpKind::Float
+                && self.is_untyped_integral_float_const(&a.value, None);
             // #2770: concrete numeric type differing under one `OpKind`.
             let scalar_mismatch = matches!(
                 (self.scalar_of_ty(&p.ty), self.typed_value_scalar(&a.value)),
                 (Some(w), Some(g)) if w != g
             );
-            if kinds_conflict(&want, &got)
+            if (kinds_conflict(&want, &got) && !untyped_float_to_int)
                 || int_to_float_conflict
                 || scalar_mismatch
                 || self.sized_array_names_differ(
@@ -5970,8 +6046,13 @@ impl<'a> Collector<'a> {
         let is_untyped_int_to_float = *want == OpKind::Float
             && *got == OpKind::Int
             && self.is_untyped_int_const(val);
+        // #5174: an untyped integral float constant converts to an integer
+        // result slot (Go: `return 2.0` from an `int` fn builds).
+        let is_untyped_float_to_int = *want == OpKind::Int
+            && *got == OpKind::Float
+            && self.is_untyped_integral_float_const(val, None);
         let conflict = (*want == OpKind::Float && *got == OpKind::Int && !is_untyped_int_to_float)
-            || kinds_conflict(want, got);
+            || (kinds_conflict(want, got) && !is_untyped_float_to_int);
         if !conflict {
             return false;
         }
@@ -6242,7 +6323,12 @@ impl<'a> Collector<'a> {
         let typed_int_to_float = want == OpKind::Float
             && got == OpKind::Int
             && !self.is_untyped_int_const(value);
-        if kinds_conflict(&want, &got) || typed_int_to_float {
+        // #5174: an untyped integral float constant converts to the channel's
+        // integer element type (Go: `ch <- 2.0` on `chan int` builds).
+        let untyped_float_to_int = want == OpKind::Int
+            && got == OpKind::Float
+            && self.is_untyped_integral_float_const(value, None);
+        if (kinds_conflict(&want, &got) && !untyped_float_to_int) || typed_int_to_float {
             self.emit_send_mismatch(value, &got.label(), &want.label());
         }
     }
@@ -6629,10 +6715,12 @@ impl<'a> Collector<'a> {
                     // comparison arms above.
                     let int_float_conflict = (lk == OpKind::Float
                         && rk == OpKind::Int
-                        && !self.is_untyped_int_const(rhs))
+                        && !self.is_untyped_int_const(rhs)
+                        && !self.is_untyped_integral_float_const(lhs, None))
                         || (lk == OpKind::Int
                             && rk == OpKind::Float
-                            && !self.is_untyped_int_const(lhs));
+                            && !self.is_untyped_int_const(lhs)
+                            && !self.is_untyped_integral_float_const(rhs, None));
                     if equality_kinds_conflict(&lk, &rk)
                         || int_float_conflict
                         || self.scalar_conflict(lhs, rhs)
@@ -6709,8 +6797,13 @@ impl<'a> Collector<'a> {
                 let mismatch = lk != OpKind::Unknown
                     && rk != OpKind::Unknown
                     && lk.is_numeric() != rk.is_numeric();
-                let int_float_conflict = (lk == OpKind::Float && rk == OpKind::Int && !self.is_untyped_int_const(rhs))
-                    || (lk == OpKind::Int && rk == OpKind::Float && !self.is_untyped_int_const(lhs));
+                // #5174: an untyped integral float constant converts to the
+                // integer side (Go: `x * 2.0`, `x == 2.0`, `x + 2.0` with
+                // `x` an `int` all build).
+                let int_float_conflict = (lk == OpKind::Float && rk == OpKind::Int && !self.is_untyped_int_const(rhs)
+                    && !self.is_untyped_integral_float_const(lhs, None))
+                    || (lk == OpKind::Int && rk == OpKind::Float && !self.is_untyped_int_const(lhs)
+                        && !self.is_untyped_integral_float_const(rhs, None));
                 if !l_ok || !r_ok || mismatch || int_float_conflict || self.scalar_conflict(lhs, rhs) {
                     self.emit_e1002(
                         span,
@@ -6732,8 +6825,13 @@ impl<'a> Collector<'a> {
                 let mismatch = lk != OpKind::Unknown
                     && rk != OpKind::Unknown
                     && lk.is_numeric() != rk.is_numeric();
-                let int_float_conflict = (lk == OpKind::Float && rk == OpKind::Int && !self.is_untyped_int_const(rhs))
-                    || (lk == OpKind::Int && rk == OpKind::Float && !self.is_untyped_int_const(lhs));
+                // #5174: an untyped integral float constant converts to the
+                // integer side (Go: `x * 2.0`, `x == 2.0`, `x + 2.0` with
+                // `x` an `int` all build).
+                let int_float_conflict = (lk == OpKind::Float && rk == OpKind::Int && !self.is_untyped_int_const(rhs)
+                    && !self.is_untyped_integral_float_const(lhs, None))
+                    || (lk == OpKind::Int && rk == OpKind::Float && !self.is_untyped_int_const(lhs)
+                        && !self.is_untyped_integral_float_const(rhs, None));
                 if !l_ok || !r_ok || mismatch || int_float_conflict || self.scalar_conflict(lhs, rhs) {
                     self.emit_e1002(
                         span,
@@ -6754,8 +6852,13 @@ impl<'a> Collector<'a> {
                     BinOp::Mul => "*",
                     _ => "/",
                 };
-                let int_float_conflict = (lk == OpKind::Float && rk == OpKind::Int && !self.is_untyped_int_const(rhs))
-                    || (lk == OpKind::Int && rk == OpKind::Float && !self.is_untyped_int_const(lhs));
+                // #5174: an untyped integral float constant converts to the
+                // integer side (Go: `x * 2.0`, `x == 2.0`, `x + 2.0` with
+                // `x` an `int` all build).
+                let int_float_conflict = (lk == OpKind::Float && rk == OpKind::Int && !self.is_untyped_int_const(rhs)
+                    && !self.is_untyped_integral_float_const(lhs, None))
+                    || (lk == OpKind::Int && rk == OpKind::Float && !self.is_untyped_int_const(lhs)
+                        && !self.is_untyped_integral_float_const(rhs, None));
                 if !matches!(lk, OpKind::Unknown | OpKind::Int | OpKind::Float)
                     || !matches!(rk, OpKind::Unknown | OpKind::Int | OpKind::Float)
                     || int_float_conflict
@@ -6856,8 +6959,14 @@ impl<'a> Collector<'a> {
                     let is_untyped_int_to_float = tk == OpKind::Float
                         && vk == OpKind::Int
                         && self.is_untyped_int_const(&values[0]);
+                    // #5174: an untyped integral float constant converts to
+                    // an integer target (Go: `x = 5.0` builds) — the
+                    // fixed-width range check stays with HYB-E6002.
+                    let is_untyped_float_to_int = tk == OpKind::Int
+                        && vk == OpKind::Float
+                        && self.is_untyped_integral_float_const(&values[0], None);
                     let conflict = (tk == OpKind::Float && vk == OpKind::Int && !is_untyped_int_to_float)
-                        || kinds_conflict(&tk, &vk);
+                        || (kinds_conflict(&tk, &vk) && !is_untyped_float_to_int);
                     // #2770: `g = f` between a `float64` and a `float32` local.
                     let scalar_mismatch = matches!(
                         (self.place_scalar(target), self.typed_value_scalar(&values[0])),
@@ -6912,8 +7021,13 @@ impl<'a> Collector<'a> {
                         let is_untyped_int_to_float = tpk == OpKind::Float
                             && vk == OpKind::Int
                             && self.is_untyped_int_const(v);
+                        // #5174: an untyped integral float constant converts
+                        // to an integer target (Go: `x = 5.0` builds).
+                        let is_untyped_float_to_int = tpk == OpKind::Int
+                            && vk == OpKind::Float
+                            && self.is_untyped_integral_float_const(v, None);
                         let conflict = (tpk == OpKind::Float && vk == OpKind::Int && !is_untyped_int_to_float)
-                            || kinds_conflict(&tpk, &vk);
+                            || (kinds_conflict(&tpk, &vk) && !is_untyped_float_to_int);
                         let scalar_mismatch = matches!(
                             (self.place_scalar(t), self.typed_value_scalar(v)),
                             (Some(tp), Some(vp)) if tp != vp
@@ -7671,8 +7785,13 @@ impl<'a> Collector<'a> {
             let is_untyped_int_to_float = expected == OpKind::Float
                 && ik == OpKind::Int
                 && self.is_untyped_int_const(item);
+            // #5174: an untyped integral float constant converts to an
+            // integer element (Go: `[3]int{1.0}` builds).
+            let is_untyped_float_to_int = expected == OpKind::Int
+                && ik == OpKind::Float
+                && self.is_untyped_integral_float_const(item, None);
             let conflict = (expected == OpKind::Float && ik == OpKind::Int && !is_untyped_int_to_float)
-                || kinds_conflict(&expected, &ik)
+                || (kinds_conflict(&expected, &ik) && !is_untyped_float_to_int)
                 || scalar_mismatch
                 || deep_conflict.is_some();
             if !conflict {
@@ -7778,11 +7897,22 @@ impl<'a> Collector<'a> {
             {
                 continue;
             }
+            // #5174: an untyped integral float constant converts to an
+            // integer element (Go: `[]int{1.0}` builds).
+            if expected == OpKind::Int
+                && ik == OpKind::Float
+                && self.is_untyped_integral_float_const(item, None)
+            {
+                continue;
+            }
             let is_untyped_int_to_float = expected == OpKind::Float
                 && ik == OpKind::Int
                 && self.is_untyped_int_const(item);
+            let is_untyped_float_to_int = expected == OpKind::Int
+                && ik == OpKind::Float
+                && self.is_untyped_integral_float_const(item, None);
             let conflict = (expected == OpKind::Float && ik == OpKind::Int && !is_untyped_int_to_float)
-                || kinds_conflict(&expected, &ik)
+                || (kinds_conflict(&expected, &ik) && !is_untyped_float_to_int)
                 || scalar_mismatch
                 || deep_conflict.is_some();
             if !conflict {
