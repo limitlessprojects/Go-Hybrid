@@ -419,10 +419,24 @@ fn parse_sized_array(s: &str) -> Option<(&str, &str)> {
     }
     let close = t.find(']')?;
     let head = &t[1..close];
-    if head.is_empty() || !head.chars().all(|c| c.is_ascii_digit()) {
+    let first_is_digit = head.chars().next().is_some_and(|c| c.is_ascii_digit());
+    if !first_is_digit || !head.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
         return None;
     }
     Some((head, t[close + 1..].trim()))
+}
+
+/// G2 (#1838): `[010]` and `[8]` name the same Go array type, so compare
+/// lengths by integer value; text mismatch alone is not a conflict.
+fn array_lens_differ(a: &str, b: &str) -> bool {
+    if a == b {
+        return false;
+    }
+    use crate::const_overflow::{parse_int_lit, ConstInt};
+    match (parse_int_lit(a), parse_int_lit(b)) {
+        (Some(ConstInt::Value(x)), Some(ConstInt::Value(y))) => x != y,
+        _ => false, // unparseable or overflowing: fail open
+    }
 }
 
 /// #3280 — check whether two element type strings conflict (numeric scalar width,
@@ -437,7 +451,7 @@ fn elem_types_conflict(want: &str, got: &str) -> bool {
         return elem_types_conflict(w_inner, g_inner);
     }
     if let (Some((wl, we)), Some((gl, ge))) = (parse_sized_array(w), parse_sized_array(g)) {
-        return wl != gl || elem_types_conflict(we, ge);
+        return array_lens_differ(wl, gl) || elem_types_conflict(we, ge);
     }
     false
 }

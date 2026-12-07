@@ -2093,7 +2093,9 @@ b  := u8(300)               // expect: 44 (0x12C truncated to 0x2C)
 
 A slice-to-slice conversion `[]T(s)` requires identical element types
 (Go §Conversions): width, signedness and nesting must match, and fixed-size
-arrays also need equal lengths. `[]int(strs)`, `[]byte(ints)`, `[]uint8(int8s)`
+arrays also need equal lengths, compared by integer value (`[010]int`,
+`[0x8]int`, `[0b1000]int`, `[0o10]int` and `[8]int` are the same type; `[010]int`
+against `[9]int` is rejected). `[]int(strs)`, `[]byte(ints)`, `[]uint8(int8s)`
 and `[][]int(int64_rows)` are rejected (HYB-E1002). The aliases `u8`/`byte`/`uint8`,
 `i32`/`rune`/`int32`, `i64`/`int64` and `f32`/`float32` are interchangeable;
 `string` → `[]byte` and `string` → `[]rune` remain valid.

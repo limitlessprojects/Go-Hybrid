@@ -323,6 +323,8 @@ All SPEC §3 rows verified — see research/claims.md. Headlines: rustygo 127/14
 
 ## Contributor candidate — #1838 slice conversion element types (2026-12-07)
 
-- `check_call_operands` now compares the slice-literal conversion element spelling with the recursive `elem_types_conflict`, so nested slices (`[][]int64` to `[][]int`), array lengths (`[][2]int` to `[][3]int`), width/signedness (`[]int8` to `[]uint8`, `[]float32` to `[]float64`) and zero-value declarations (`var s []string` then `[]int(s)`) reject HYB-E1002 instead of failing `go build`. Alias spellings (u8/byte/uint8, i32/rune/int32, i64/int64, f32/float32) stay accepted.
-- Tests: `slice_conversion_elem_kinds_2725.rs` extended with reject and accept controls; bounty-tests gate exit 0, differential 47/47 accepted + 92/92 rejected, FULL AGREEMENT.
-- Not done: array-length equivalence across literal spellings (`[010]int` vs `[8]int`) was not verified against a real `go build`, so it was skipped; such lengths still compare as text.
+Slice-to-slice conversions `[]T(s)` now compare the source and target element types recursively, the same way named conversions already did. Nested slices (`[][]int64` to `[][]int`), array lengths (`[][2]int` to `[][3]int`), width and signedness (`[]int8` to `[]uint8`, `[]float32` to `[]float64`) and zero-value declarations (`var s []string` then `[]int(s)`) are rejected with HYB-E1002 instead of failing later in `go build`. Alias spellings (u8/byte/uint8, i32/rune/int32, i64/int64, f32/float32) stay equal.
+
+Array lengths are compared by integer value, because Go treats `[010]int`, `[0x8]int`, `[0b1000]int`, `[0o10]int` and `[8]int` as one type (confirmed with `go vet`, which also rejects `[010]int` against `[9]int`). A length that cannot be parsed or overflows is never a reason to reject.
+
+Tests in `slice_conversion_elem_kinds_2725.rs`: reject cases for octal and hex lengths against a different decimal length, a decimal source against a different octal target, and equal octal lengths with different element types; accept cases for octal, hex, binary and `0o` lengths against `[8]`, decimal against hex, and the same octal spelling on both sides. `cargo test -p hy-check` passes (no failures). The corpus and differential loops were not re-run for this revision.

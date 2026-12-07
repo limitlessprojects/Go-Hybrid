@@ -83,6 +83,22 @@ fn slice_conversions_with_mismatched_element_kinds_reject_e1002() {
             "zero-value []int([]string) (#1838)",
             "fn main() {\n    var s []string\n    _ = []int(s)\n}\n",
         ),
+        (
+            "octal length vs different decimal length (#1838)",
+            "fn main() {\n    var s [][010]int = [][010]int{}\n    _ = [][9]int(s)\n}\n",
+        ),
+        (
+            "hex length vs different decimal length (#1838)",
+            "fn main() {\n    var s [][0x8]int = [][0x8]int{}\n    _ = [][9]int(s)\n}\n",
+        ),
+        (
+            "decimal source vs different octal target length (#1838)",
+            "fn main() {\n    var s [][8]int = [][8]int{}\n    _ = [][011]int(s)\n}\n",
+        ),
+        (
+            "equal octal lengths, different element type (#1838)",
+            "fn main() {\n    var s [][010]int = [][010]int{}\n    _ = [][010]int64(s)\n}\n",
+        ),
     ] {
         let r = check(src);
         assert_eq!(r.verdict, Verdict::Reject, "{name}");
@@ -136,6 +152,30 @@ fn matching_and_unknown_element_kinds_stay_accepted() {
         (
             "zero-value []int([]int)",
             "fn main() {\n    var s []int\n    _ = []int(s)\n}\n",
+        ),
+        (
+            "octal length equals decimal length (#1838)",
+            "fn main() {\n    var s [][010]int = [][010]int{}\n    _ = [][8]int(s)\n}\n",
+        ),
+        (
+            "hex length equals decimal length (#1838)",
+            "fn main() {\n    var s [][0x8]int = [][0x8]int{}\n    _ = [][8]int(s)\n}\n",
+        ),
+        (
+            "decimal length equals hex length (#1838)",
+            "fn main() {\n    var s [][8]int = [][8]int{}\n    _ = [][0x8]int(s)\n}\n",
+        ),
+        (
+            "same octal spelling on both sides (#1838)",
+            "fn main() {\n    var s [][010]int = [][010]int{}\n    _ = [][010]int(s)\n}\n",
+        ),
+        (
+            "binary length equals decimal length (#1838)",
+            "fn main() {\n    var s [][0b1000]int = [][0b1000]int{}\n    _ = [][8]int(s)\n}\n",
+        ),
+        (
+            "0o length equals decimal length (#1838)",
+            "fn main() {\n    var s [][0o10]int = [][0o10]int{}\n    _ = [][8]int(s)\n}\n",
         ),
     ] {
         let r = check(src);
