@@ -271,6 +271,45 @@ class SpecializedReproVerdictTests(unittest.TestCase):
                     SPECIALIZED.propose(123, 1, "fn main() {}", "HYB-E6001", "")
                 self.assertEqual(len(reverted), 1)
 
+    def test_smoke_timeout_and_oserror_return_clean_failure(self):
+        with tempfile.TemporaryDirectory(prefix="specialized-timeout-") as directory:
+            root = Path(directory)
+
+            def timeout_sh(args, **kwargs):
+                if args[0] == "cargo":
+                    return subprocess.CompletedProcess(args, 0, "", "")
+                raise subprocess.TimeoutExpired(args, kwargs.get("timeout", 300))
+
+            def oserror_sh(args, **kwargs):
+                raise OSError("exec format error")
+
+            with contextlib.ExitStack() as stack:
+                for name, value in {
+                    "ROOT": root, "COMPILER": root, "HYB": root / "fake-hyb",
+                    "SMOKE_DIR": root / "smoke", "ACCEPT_CONTROLS": [],
+                }.items():
+                    stack.enter_context(patch.object(SPECIALIZED, name, value))
+                with patch.object(SPECIALIZED, "sh", side_effect=timeout_sh):
+                    ok, reason = SPECIALIZED.smoke("repro.hy", "HYB-E6002", [])
+                self.assertFalse(ok)
+                self.assertIn("timed out", reason)
+                with patch.object(SPECIALIZED, "sh", side_effect=oserror_sh):
+                    ok2, reason2 = SPECIALIZED.smoke("repro.hy", "HYB-E6002", [])
+                self.assertFalse(ok2)
+                self.assertIn("failed to execute", reason2)
+
+    def test_diff_of_adds_no_newline_marker_when_trailing_newline_missing(self):
+        with patch.object(SPECIALIZED, "head", return_value="a\nb"):
+            diff = SPECIALIZED.diff_of("x.hy", "a\nc")
+        self.assertTrue(diff.endswith("\n"))
+        self.assertIn("\\ No newline at end of file\n", diff)
+
+    def test_revert_tree_raises_on_git_failure(self):
+        failed = subprocess.CompletedProcess(["git", "checkout", "--", "."], 1, "", "locked index")
+        with patch.object(SPECIALIZED, "sh", return_value=failed):
+            with self.assertRaisesRegex(RuntimeError, "git checkout -- . failed"):
+                SPECIALIZED.revert_tree()
+
 
 class AutolandReproVerdictTests(unittest.TestCase):
     """Offline tests for autoland's baseline/patched repro gates and log_event CLI args."""
