@@ -518,6 +518,26 @@ pub(crate) fn is_package_root(name: &str) -> bool {
     )
 }
 
+/// Curated Go package constants whose Go spelling preserves underscores and
+/// all-caps segments (so generic `to_go_name` CamelCase conversion would emit
+/// an undefined identifier such as `os.ORdonly` or `os.SeekSet`).
+pub(crate) fn pkg_const_go_name(pkg: &str, name: &str) -> Option<&'static str> {
+    match (pkg, name) {
+        ("os", "o_rdonly") => Some("O_RDONLY"),
+        ("os", "o_wronly") => Some("O_WRONLY"),
+        ("os", "o_rdwr") => Some("O_RDWR"),
+        ("os", "o_append") => Some("O_APPEND"),
+        ("os", "o_create") => Some("O_CREATE"),
+        ("os", "o_excl") => Some("O_EXCL"),
+        ("os", "o_sync") => Some("O_SYNC"),
+        ("os", "o_trunc") => Some("O_TRUNC"),
+        ("os", "seek_set") => Some("SEEK_SET"),
+        ("os", "seek_cur") => Some("SEEK_CUR"),
+        ("os", "seek_end") => Some("SEEK_END"),
+        _ => None,
+    }
+}
+
 /// Members Go spells differently than the naive M4 mapping.
 /// Value: `None` = drop the call parens (it is a variable), `Some(text)` =
 /// emit this expression text instead of `pkg.member`.
