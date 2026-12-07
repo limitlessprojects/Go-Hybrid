@@ -90,6 +90,15 @@ def load_table(path: Path) -> dict:
         raise Misuse(f"{path} is not valid JSON: {exc}") from exc
     if not isinstance(table, dict) or not isinstance(table.get("rows"), list):
         raise Misuse(f"{path} must be an object with a `rows` list")
+    required = ("id", "surface", "does", "claim", "strength", "evidence_md")
+    for idx, row in enumerate(table["rows"]):
+        if not isinstance(row, dict):
+            raise Misuse(f"{path}: row at index {idx} must be a JSON object")
+        missing = [k for k in required if k not in row]
+        if missing:
+            raise Misuse(
+                f"{path}: row at index {idx} is missing required key(s): {', '.join(missing)}"
+            )
     return table
 
 
