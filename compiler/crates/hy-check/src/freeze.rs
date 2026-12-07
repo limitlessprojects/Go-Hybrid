@@ -644,7 +644,13 @@ impl<'a> Checker<'a> {
     fn stmt_mutates_var(stmt: &hy_syntax::Stmt, var: &str) -> bool {
         match stmt {
             hy_syntax::Stmt::Assign { targets, values, .. } => {
-                if targets.iter().any(|t| t.root() == var) {
+                // A mutation can hide in an assignment target's subexpressions
+                // (`buf[i = -1] = 1`, `buf[(fn() int { i = -1; 0 })()] = 1`),
+                // not only in the assigned value (#5017).
+                if targets
+                    .iter()
+                    .any(|t| t.root() == var || Self::place_mutates_var(t, var))
+                {
                     return true;
                 }
                 values.iter().any(|v| Self::expr_mutates_var(v, var))
@@ -777,6 +783,19 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Walk a place's subexpressions looking for a mutation of `var` (#5017).
+    fn place_mutates_var(place: &hy_syntax::Place, var: &str) -> bool {
+        use hy_syntax::PlaceKind;
+        match &place.kind {
+            PlaceKind::Ident(n) => n == var,
+            PlaceKind::Index { base, index } => {
+                Self::place_mutates_var(base, var) || Self::expr_mutates_var(index, var)
+            }
+            PlaceKind::Field { base, .. } => Self::place_mutates_var(base, var),
+            PlaceKind::AddrOf { base } => Self::place_mutates_var(base, var),
+        }
+    }
+
     fn expr_is_or_touches_var(expr: &hy_syntax::Expr, var: &str) -> bool {
         match expr {
             hy_syntax::Expr::Ident { name, .. } => name == var,
@@ -793,7 +812,8 @@ impl<'a> Checker<'a> {
     fn stmt_auto_addr_var(&self, st: &FnState, od: usize, stmt: &hy_syntax::Stmt, var: &str, nested: bool, sc: &mut (HashSet<String>, HashSet<String>)) -> bool {
         use hy_syntax::{ForKind, MatchPattern, SelectArmKind, Stmt};
         match stmt {
-            Stmt::Assign { values: es, .. } | Stmt::Return { values: es, .. } => es.iter().any(|e| self.expr_auto_addr_var(st, od, e, var, sc)),
+            Stmt::Assign { targets, values, .. } => targets.iter().any(|t| self.place_auto_addr_var(st, od, t, var, sc)) || values.iter().any(|e| self.expr_auto_addr_var(st, od, e, var, sc)),
+            Stmt::Return { values: es, .. } => es.iter().any(|e| self.expr_auto_addr_var(st, od, e, var, sc)),
             Stmt::Local(l) => { let h = l.values.iter().any(|e| self.expr_auto_addr_var(st, od, e, var, sc)); (if nested { &mut sc.1 } else { &mut sc.0 }).extend(l.names.iter().filter(|n| n.as_str() != "_").cloned()); h }
             Stmt::Expr { expr: e, .. } | Stmt::Defer { call: e, .. } => self.expr_auto_addr_var(st, od, e, var, sc),
             Stmt::Send { chan: a, value: b, .. } => self.expr_auto_addr_var(st, od, a, var, sc) || self.expr_auto_addr_var(st, od, b, var, sc),
@@ -830,6 +850,18 @@ impl<'a> Checker<'a> {
             Expr::SliceLit { items, .. } => items.iter().any(|e| self.expr_auto_addr_var(st, od, e, var, sc)),
             Expr::MapLit { entries, .. } => entries.iter().any(|(k, v)| self.expr_auto_addr_var(st, od, k, var, sc) || self.expr_auto_addr_var(st, od, v, var, sc)),
             Expr::FnLit { params, body, .. } => { sc.1.extend(params.iter().map(|p| p.name.clone()).filter(|n| n != "_")); self.stmts_auto_addr_var(st, od, &body.stmts, var, true, sc) }
+        }
+    }
+    fn place_auto_addr_var(&self, st: &FnState, od: usize, place: &hy_syntax::Place, var: &str, sc: &mut (HashSet<String>, HashSet<String>)) -> bool {
+        use hy_syntax::PlaceKind;
+        match &place.kind {
+            PlaceKind::Ident(_) => false,
+            PlaceKind::Index { base, index } => {
+                self.place_auto_addr_var(st, od, base, var, sc)
+                    || self.expr_auto_addr_var(st, od, index, var, sc)
+            }
+            PlaceKind::Field { base, .. } => self.place_auto_addr_var(st, od, base, var, sc),
+            PlaceKind::AddrOf { base } => self.place_auto_addr_var(st, od, base, var, sc),
         }
     }
     fn param_is_ptr(&self, params: &[hy_syntax::Param], idx: usize) -> bool {
