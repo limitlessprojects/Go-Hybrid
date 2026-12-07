@@ -2741,6 +2741,7 @@ impl<'a> Collector<'a> {
             Stmt::Block { block, .. } => self.block_scoped(block),
             Stmt::Select { arms, .. } => {
                 self.select_depth += 1;
+                let mut default_count = 0usize;
                 for arm in arms {
                     self.push_scope();
                     match &arm.kind {
@@ -2766,7 +2767,16 @@ impl<'a> Collector<'a> {
                                 self.bind_kind(n, if i == 0 { elem.clone() } else { OpKind::Bool });
                             }
                         }
-                        SelectArmKind::Default => {}
+                        SelectArmKind::Default => {
+                            default_count += 1;
+                            if default_count > 1 {
+                                self.emit_e1002(
+                                    arm.body.span,
+                                    "multiple `default` arms in `select` — Go refuses `multiple defaults` (HYB-E1002)".to_string(),
+                                    "a `select` statement may have at most one `default` arm",
+                                );
+                            }
+                        }
                     }
                     self.block_scoped(&arm.body);
                     self.pop_scope();
