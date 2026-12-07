@@ -138,6 +138,20 @@ pub(crate) fn package_mode(pkg: &str, method: &str) -> CallMode {
             | "NewTLSServer"
             | "NewUnstartedServer"
             | "NewRecorder",
+        )
+        | (
+            "gzip" | "compress/gzip",
+            "new_reader"
+            | "new_writer"
+            | "new_writer_level"
+            | "NewReader"
+            | "NewWriter"
+            | "NewWriterLevel",
+        )
+        | (
+            "tar" | "archive/tar",
+            "new_reader" | "new_writer" | "file_info_header" | "NewReader" | "NewWriter"
+            | "FileInfoHeader",
         ) => CallMode::Produce,
         ("serde_json", "to_string_pretty")
         | ("serde_json", "array")
@@ -214,6 +228,22 @@ pub(crate) fn package_result(pkg: &str, method: &str) -> TypeShape {
         ) => TypeShape::ForeignOpaque("httptest.server".into()),
         ("httptest" | "net/http/httptest", "new_recorder" | "NewRecorder") => {
             TypeShape::ForeignOpaque("httptest.response_recorder".into())
+        }
+        ("gzip" | "compress/gzip", "new_reader" | "NewReader") => {
+            TypeShape::ForeignOpaque("gzip.reader".into())
+        }
+        (
+            "gzip" | "compress/gzip",
+            "new_writer" | "new_writer_level" | "NewWriter" | "NewWriterLevel",
+        ) => TypeShape::ForeignOpaque("gzip.writer".into()),
+        ("tar" | "archive/tar", "new_reader" | "NewReader") => {
+            TypeShape::ForeignOpaque("tar.reader".into())
+        }
+        ("tar" | "archive/tar", "new_writer" | "NewWriter") => {
+            TypeShape::ForeignOpaque("tar.writer".into())
+        }
+        ("tar" | "archive/tar", "file_info_header" | "FileInfoHeader") => {
+            TypeShape::ForeignOpaque("tar.header".into())
         }
         _ if pkg == "atomic" => TypeShape::Primitive,
         _ => TypeShape::Unknown,
@@ -585,6 +615,11 @@ pub(crate) fn foreign_method_surface(recv_type: &str) -> Option<&'static [&'stat
         "write_header",
         "write_string",
     ];
+    const GZIP_READER: &[&str] = &["close", "multistream", "read", "reset"];
+    const GZIP_WRITER: &[&str] = &["close", "flush", "reset", "write"];
+    const TAR_READER: &[&str] = &["next", "read"];
+    const TAR_WRITER: &[&str] = &["add_fs", "close", "flush", "write", "write_header"];
+    const TAR_HEADER: &[&str] = &["file_info"];
     const OS_PROCESS: &[&str] = &["kill", "release", "signal", "wait"];
     const OS_PROCESS_STATE: &[&str] = &[
         "exit_code",
@@ -678,6 +713,11 @@ pub(crate) fn foreign_method_surface(recv_type: &str) -> Option<&'static [&'stat
         "httptest.response_recorder"
         | "httptest.responserecorder"
         | "httptest.ResponseRecorder" => Some(HTTPTEST_RESPONSE_RECORDER),
+        "gzip.reader" | "gzip.Reader" => Some(GZIP_READER),
+        "gzip.writer" | "gzip.Writer" => Some(GZIP_WRITER),
+        "tar.reader" | "tar.Reader" => Some(TAR_READER),
+        "tar.writer" | "tar.Writer" => Some(TAR_WRITER),
+        "tar.header" | "tar.Header" => Some(TAR_HEADER),
         "os.process" | "os.Process" => Some(OS_PROCESS),
         "os.process_state" | "os.processstate" | "os.ProcessState" => Some(OS_PROCESS_STATE),
         "strings.reader" | "strings.Reader" => Some(STRINGS_READER),
@@ -745,6 +785,15 @@ pub(crate) fn method_result(recv_type: &str, method: &str) -> TypeShape {
             TypeShape::ForeignOpaque("http.response".into())
         }
         ("error" | "errors.error", "error") => TypeShape::Str,
+        ("gzip.reader" | "gzip.Reader", "close" | "reset")
+        | ("gzip.writer" | "gzip.Writer", "close" | "flush")
+        | ("tar.writer" | "tar.Writer", "add_fs" | "close" | "flush" | "write_header") => {
+            TypeShape::ForeignOpaque("error".into())
+        }
+        ("tar.reader" | "tar.Reader", "next") => TypeShape::ForeignOpaque("tar.header".into()),
+        ("tar.header" | "tar.Header", "file_info") => {
+            TypeShape::ForeignOpaque("os.file_info".into())
+        }
         ("net.addr" | "net.Addr", "network" | "string") => TypeShape::Str,
         ("net.error" | "net.Error", "error") => TypeShape::Str,
         ("net.error" | "net.Error", "temporary" | "timeout") => TypeShape::Primitive,
