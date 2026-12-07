@@ -736,19 +736,27 @@ impl Emitter {
                 (sig, self.fn_inst(sig, targs, args))
             }
             Expr::Field { base, name, .. } => {
-                if self.is_slice_pop(base, name, args) {
-                    return self.elem_ty_of(base);
+                // The receiver, typed once: the slice-pop check, its element
+                // and method dispatch all reuse it.
+                let recv = self.type_of_in(base, loose);
+                let loose_recv = || match &recv {
+                    Some(_) => recv.clone(),
+                    None if loose => None,
+                    None => self.type_of_in(base, true),
+                };
+                if self.is_slice_pop(base, name, args, loose_recv) {
+                    return self.elem_of(&recv?);
                 }
                 let (head, targs) = split_type_args(name);
                 if let Some(root) = self.assoc_fn_root(base, head) {
                     let sig = self.fn_rets.get(&format!("{root}.{head}"))?;
                     (sig, self.fn_inst(sig, targs, args))
-                } else if let Some(m) = self
-                    .type_of_in(base, loose)
-                    .and_then(|t| self.struct_inst(&t))
-                    .and_then(|(sn, inst)| {
-                        Some((self.method_rets.get(&format!("{sn}.{head}"))?, inst))
-                    })
+                } else if let Some(m) =
+                    recv.as_ref()
+                        .and_then(|t| self.struct_inst(t))
+                        .and_then(|(sn, inst)| {
+                            Some((self.method_rets.get(&format!("{sn}.{head}"))?, inst))
+                        })
                 {
                     m
                 } else {
@@ -1026,7 +1034,12 @@ impl Emitter {
     /// Element type of the collection `e`: slice, array, map value or
     /// channel element.
     pub(crate) fn elem_ty_of(&self, e: &Expr) -> Option<TypeExpr> {
-        match self.n5_resolve_alias(&self.type_of(e)?) {
+        self.elem_of(&self.type_of(e)?)
+    }
+
+    /// Element type of collection type `ty`.
+    fn elem_of(&self, ty: &TypeExpr) -> Option<TypeExpr> {
+        match self.n5_resolve_alias(ty) {
             TypeExpr::Slice { elem, .. }
             | TypeExpr::Array { elem, .. }
             | TypeExpr::Map { value: elem, .. }
@@ -1273,26 +1286,37 @@ impl Emitter {
     }
 
     /// `base.pop()` is the builtin slice pop (`hy_pop(&base)`), not a user
-    /// method or associated fn.
-    fn is_slice_pop(&self, base: &Expr, name: &str, args: &[CallArg]) -> bool {
-        name == "pop" && args.is_empty() && !self.is_user_struct_expr(base)
+    /// method or associated fn. `loose_ty` yields `base`'s loose type.
+    fn is_slice_pop(
+        &self,
+        base: &Expr,
+        name: &str,
+        args: &[CallArg],
+        loose_ty: impl FnOnce() -> Option<TypeExpr>,
+    ) -> bool {
+        name == "pop" && args.is_empty() && !self.is_user_struct_expr(base, loose_ty().as_ref())
     }
 
-    fn is_user_struct_expr(&self, e: &Expr) -> bool {
+    /// `e`, of loose type `ty`, is a user struct value.
+    fn is_user_struct_expr(&self, e: &Expr, ty: Option<&TypeExpr>) -> bool {
         match Self::unwrap_parens(e) {
             Expr::Ident { name, .. } => self.var_struct.contains_key(name),
             Expr::StructLit { .. } => true,
             Expr::Try { operand, .. }
             | Expr::Move { operand, .. }
             | Expr::AddrOf { operand, .. }
-            | Expr::Unary { op: UnOp::Addr, operand, .. } => self.is_user_struct_expr(operand),
+            | Expr::Unary {
+                op: UnOp::Addr,
+                operand,
+                ..
+            } => self.is_user_struct_expr(operand, ty),
             // Recursive since #1553: `o.sub` AND `o.sub.deep` are user
             // structs, not just `o.f`. The old single-hop read made a
             // three-level `o.sub.thing.pop()` look like a builtin pop and
             // rewrite to `hy_pop(&o.sub.thing)` — Go has no such method on
             // a user struct field.
             Expr::Field { .. } | Expr::Call { .. } | Expr::Index { .. } => {
-                self.user_struct_name_of(e).is_some()
+                ty.and_then(|t| self.ty_struct_name(t)).is_some()
             }
             _ => false,
         }
@@ -1376,7 +1400,7 @@ impl Emitter {
 
         // --- slice `.pop()` → prelude helper (example 08's stack shape) ---
         if let Expr::Field { base, name, .. } = callee {
-            if self.is_slice_pop(base, name, args) {
+            if self.is_slice_pop(base, name, args, || self.type_of_in(base, true)) {
                 let peeled = Self::unwrap_parens(base);
                 if matches!(
                     peeled,

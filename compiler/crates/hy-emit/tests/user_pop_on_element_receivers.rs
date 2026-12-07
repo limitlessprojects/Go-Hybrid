@@ -768,3 +768,103 @@ fn main() {
 "#;
     assert_eq!(go_run("u", src), "3\n");
 }
+
+/// A legal blank `struct _` / `type _ = sync.mutex` never resolves the
+/// typing-only `_` that stands for an unknown type arg.
+#[test]
+fn a_blank_struct_is_not_the_unknown_type_arg() {
+    let src = r#"package main
+
+struct _ {
+    n int
+}
+
+struct t {
+    n int
+}
+
+fn (x t) pop() int {
+    return x.n
+}
+
+struct holder[a any] {
+    v a
+}
+
+struct box[u any] {
+    v u
+}
+
+fn wrap[t any](b box[t]) *holder[t] {
+    h := new(holder[t])
+    h.v = b.v
+    return h
+}
+
+fn main() {
+    fmt.println(wrap(box[[]int]{v: []int{9}}).v.pop())
+}
+"#;
+    assert_eq!(go_run("v", src), "9\n");
+}
+
+#[test]
+fn a_blank_alias_is_not_the_unknown_type_arg() {
+    let src = r#"package main
+
+type _ = sync.mutex
+
+struct lk {
+    n int
+}
+
+fn (l *lk) lock() {
+    l.n += 1
+}
+
+struct holder[a any] {
+    v a
+}
+
+struct box[u any] {
+    v u
+}
+
+fn wrap[t any](b box[t]) *holder[t] {
+    h := new(holder[t])
+    h.v = b.v
+    return h
+}
+
+fn main() {
+    h := wrap(box[lk]{v: lk{n: 1}})
+    wrap(box[lk]{v: lk{n: 1}}).v.lock()
+    h.v.lock()
+    fmt.println(h.v.n)
+}
+"#;
+    assert_eq!(go_run("w", src), "2\n");
+}
+
+/// A 40-call `n.pop()…` chain types each receiver once: exponential
+/// re-typing per hop would take minutes here.
+#[test]
+fn long_user_pop_chains_type_in_linear_time() {
+    let src = r#"package main
+
+struct node {
+    v int
+}
+
+fn (n node) pop() node {
+    return node{v: n.v + 1}
+}
+
+fn main() {
+    n := node{v: 0}
+    fmt.println(nCHAIN.v)
+}
+"#
+    .replace("CHAIN", &".pop()".repeat(40));
+    assert_eq!(go_run("x", &src), "40\n");
+}

@@ -893,11 +893,14 @@ impl Emitter {
         // Eager tables (Batch I): user-struct field types + per-fn result
         // shapes. Both are needed BEFORE pass 1 — calls type-resolve against
         // fns declared later in the file.
+        // A blank type (`struct _`, `type _ = …`) declares nothing a program
+        // can name, so it stays out of every type table: `_` is also the
+        // typing-only stand-in for an unknown type arg (expr.rs).
         self.struct_fields = file
             .decls
             .iter()
             .filter_map(|d| match d {
-                Decl::Struct(s) => Some((
+                Decl::Struct(s) if s.name != "_" => Some((
                     s.name.clone(),
                     s.fields
                         .iter()
@@ -911,9 +914,7 @@ impl Emitter {
             .decls
             .iter()
             .filter_map(|d| match d {
-                Decl::Struct(s) => {
-                    Some((s.name.clone(), s.fields.clone()))
-                }
+                Decl::Struct(s) if s.name != "_" => Some((s.name.clone(), s.fields.clone())),
                 _ => None,
             })
             .collect();
@@ -921,7 +922,7 @@ impl Emitter {
             .decls
             .iter()
             .filter_map(|d| match d {
-                Decl::Struct(s) if !s.type_params.is_empty() => {
+                Decl::Struct(s) if s.name != "_" && !s.type_params.is_empty() => {
                     Some((s.name.clone(), (s.type_params.clone(), s.fields.clone())))
                 }
                 _ => None,
@@ -931,7 +932,7 @@ impl Emitter {
             .decls
             .iter()
             .filter_map(|d| match d {
-                Decl::TypeAlias(t) => Some((t.name.clone(), t.ty.clone())),
+                Decl::TypeAlias(t) if t.name != "_" => Some((t.name.clone(), t.ty.clone())),
                 _ => None,
             })
             .collect();
