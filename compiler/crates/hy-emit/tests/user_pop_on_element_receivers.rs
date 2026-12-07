@@ -228,3 +228,191 @@ fn main() {
         "4\n1 1\n3 1\n5\n6\n7\n8\n9\n10\n11\n2\n12\n13\n14\n2\n16\n"
     );
 }
+
+/// A method `(b box) get() result` and an associated fn `box.get() int`
+/// type their calls apart: `r := b.get(); r.pop()` is `result`'s method.
+#[test]
+fn a_method_and_an_assoc_fn_sharing_a_name_type_apart() {
+    let src = r#"package main
+
+struct result {
+    n int
+}
+
+fn (r result) pop() int {
+    return r.n
+}
+
+struct box {
+    v int
+}
+
+fn (b box) get() result {
+    return result{n: b.v}
+}
+
+fn box.get() int {
+    return 3
+}
+
+fn main() {
+    b := box{v: 7}
+    r := b.get()
+    fmt.println(r.pop())
+}
+"#;
+    assert_eq!(go_run("e", src), "7\n");
+}
+
+/// Generic results instantiate: inferred (`identity(t{…})`) and explicit
+/// (`identity[t](…)`) fn type args, and a generic receiver's instantiation
+/// (`box[guarded].get()` keeps `mu.Lock()` casing).
+#[test]
+fn generic_results_instantiate_from_type_args_and_receivers() {
+    let src = r#"package main
+
+struct t {
+    n int
+}
+
+fn (x t) pop() int {
+    return x.n
+}
+
+fn identity[a any](x a) a {
+    return x
+}
+
+struct guarded {
+    mu sync.mutex
+    n int
+}
+
+struct box[u any] {
+    v u
+}
+
+fn (b *box[u]) get() u {
+    return b.v
+}
+
+fn main() {
+    x := identity(t{n: 7})
+    fmt.println(x.pop())
+    y := identity[t](t{n: 8})
+    fmt.println(y.pop())
+    b := &box[guarded]{v: guarded{n: 9}}
+    g := b.get()
+    g.mu.lock()
+    fmt.println(g.n)
+    g.mu.unlock()
+}
+"#;
+    assert_eq!(go_run("f", src), "7\n8\n9\n");
+}
+
+/// `wrap[[]int](…)` returns `holder[[]int]`, not `holder[t]` (a declared
+/// struct `t`): its `arr[0]` is a real slice and `pop()` stays the slice
+/// helper.
+#[test]
+fn type_params_inside_named_generic_results_are_substituted() {
+    let src = r#"package main
+
+struct t {
+    n int
+}
+
+fn (x t) pop() int {
+    return x.n
+}
+
+struct holder[a any] {
+    arr []a
+}
+
+fn wrap[t any](x t) holder[t] {
+    return holder[t]{arr: []t{x}}
+}
+
+fn main() {
+    fmt.println(wrap[[]int]([]int{1, 2}).arr[0].pop())
+}
+"#;
+    assert_eq!(go_run("g", src), "2\n");
+}
+
+/// A generic field casing/range lowering uses the instantiated type, not
+/// a same-named global alias of the param (`type t = sync.mutex`).
+#[test]
+fn generic_field_casing_uses_the_instantiated_type() {
+    let src = r#"package main
+
+type t = sync.mutex
+
+struct lk {
+    n int
+}
+
+fn (l *lk) lock() {
+    l.n += 1
+}
+
+struct holder[t any] {
+    member t
+}
+
+fn main() {
+    xs := []holder[lk]{holder[lk]{member: lk{n: 1}}}
+    xs[0].member.lock()
+    fmt.println(xs[0].member.n)
+}
+"#;
+    assert_eq!(go_run("h", src), "2\n");
+}
+
+#[test]
+fn generic_field_range_uses_the_instantiated_type() {
+    let src = r#"package main
+
+type t = map[string]int
+
+struct holder[t any] {
+    f t
+}
+
+fn main() {
+    h := holder[[]int]{f: []int{9}}
+    for v in h.f {
+        fmt.println(v)
+    }
+}
+"#;
+    assert_eq!(go_run("i", src), "9\n");
+}
+
+/// A generic struct's field that does not use its type params resolves
+/// through any instantiation: `new(holder[int]).arr[0]` is a `vs`.
+#[test]
+fn a_field_independent_of_type_params_types_without_them() {
+    let src = r#"package main
+
+struct vs {
+    n int
+}
+
+fn (v vs) pop() int {
+    return v.n + 1
+}
+
+struct holder[t any] {
+    arr [1]vs
+    x t
+}
+
+fn main() {
+    x := new(holder[int])
+    fmt.println(x.arr[0].pop())
+}
+"#;
+    assert_eq!(go_run("j", src), "1\n");
+}

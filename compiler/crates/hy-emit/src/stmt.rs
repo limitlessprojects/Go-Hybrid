@@ -1336,12 +1336,10 @@ impl Emitter {
         if let Expr::Ident { name, .. } = e {
             return self.bindings.get(name).copied().unwrap_or(BindingKind::Plain);
         }
-        if let Expr::Field { base, name, .. } = e {
+        if let Expr::Field { .. } = e {
             return self
-                .user_struct_name_of(base)
-                .and_then(|sn| self.n5_structs.get(sn))
-                .and_then(|fs| fs.iter().find(|f| &f.name == name))
-                .and_then(|f| self.binding_kind_of_ty(&f.ty))
+                .type_of(e)
+                .and_then(|t| self.binding_kind_of_ty(&t))
                 .unwrap_or(BindingKind::Plain);
         }
         if matches!(e, Expr::MapLit { .. }) {

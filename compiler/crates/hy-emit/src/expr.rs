@@ -11,7 +11,7 @@
 use hy_syntax::*;
 
 use super::{
-    go_quote, special_member, to_go_name, BindingKind, EmitError, Emitter, MemberSpecial,
+    go_quote, special_member, to_go_name, BindingKind, EmitError, Emitter, MemberSpecial, RetSig,
 };
 
 use super::shapes::{
@@ -712,72 +712,112 @@ impl Emitter {
     /// verbatim, and died in `go build` with
     /// `has no field or method lock, but does have method Lock` (#1553).
     pub(crate) fn user_struct_name_of(&self, e: &Expr) -> Option<&str> {
-        match Self::unwrap_parens(e) {
-            Expr::Ident { name, .. } => self.var_struct.get(name).map(String::as_str),
-            Expr::Try { operand, .. }
-            | Expr::Move { operand, .. }
-            | Expr::AddrOf { operand, .. }
-            | Expr::Unary { op: UnOp::Addr, operand, .. } => self.user_struct_name_of(operand),
-            Expr::Index { base, .. } => self.elem_struct_of(base),
-            Expr::Field { base, name, .. } => {
-                let sn = self.user_struct_name_of(base)?;
-                let fty = self
-                    .struct_fields
-                    .get(sn)?
-                    .iter()
-                    .find(|(f, _)| f == name)
-                    .map(|(_, t)| t.as_str())?;
-                if self.is_struct_type_param(sn, fty) {
-                    return None;
-                }
-                self.resolve_to_struct_name(fty)
-            }
-            Expr::StructLit { ty: Some(t), .. } => super::base_ty_name(t).and_then(|n| self.resolve_to_struct_name(&n)),
-            Expr::Call { callee, args, .. } => {
-                if matches!(Self::unwrap_parens(callee), Expr::Ident { name, .. } if name == "new")
-                    && self.is_unshadowed_builtin("new")
-                {
-                    return args
-                        .first()
-                        .and_then(|a| Self::assoc_index_type_arg(&a.value))
-                        .and_then(|n| self.resolve_to_struct_name(&n));
-                }
-                self.ty_struct_name(self.call_ret_ty(callee)?)
-            }
-            _ => None,
-        }
+        self.ty_struct_name(&self.type_of(e)?)
     }
 
-    /// Declared result type of a call to a user fn, associated fn or
-    /// method (`make_stats()`, `box.make_stats()`, `b.get_stats()`).
-    fn call_ret_ty(&self, callee: &Expr) -> Option<&TypeExpr> {
+    /// Result type of a call to a user fn, associated fn or method
+    /// (`make_stats()`, `box.make_stats()`, `b.get_stats()`), generic
+    /// params instantiated from explicit type args, the call's args, or
+    /// the receiver's type; None when a param it needs stays unknown.
+    fn call_ret_ty(&self, callee: &Expr, args: &[CallArg]) -> Option<TypeExpr> {
         let callee_head = match Self::unwrap_parens(callee) {
             Expr::Index { base, .. } => Self::unwrap_parens(base),
             other => other,
         };
         match callee_head {
             Expr::Ident { name, .. } => {
-                let (fn_head, _) = split_type_args(name);
-                if !self.local_vars.contains(fn_head) {
-                    return self.fn_ret_ty.get(fn_head);
+                let (fn_head, targs) = split_type_args(name);
+                if self.local_vars.contains(fn_head) {
+                    return None;
                 }
-                None
+                self.instantiate_fn(self.fn_rets.get(fn_head)?, targs, args)
             }
             Expr::Field { base, name, .. } => {
-                let (head, _) = split_type_args(name);
-                if let Some(recv_sn) = self.user_struct_name_of(base) {
-                    if let Some(t) = self.fn_ret_ty.get(&format!("{recv_sn}.{head}")) {
-                        return Some(t);
+                let (head, targs) = split_type_args(name);
+                if let Some((recv_sn, inst)) = self.type_of(base).and_then(|t| self.struct_inst(&t))
+                {
+                    if let Some(sig) = self.method_rets.get(&format!("{recv_sn}.{head}")) {
+                        let n = sig.type_params.len();
+                        let inst = if inst.len() == n { inst } else { vec![None; n] };
+                        return Self::n5_substitute_type_params(&sig.ret, &sig.type_params, &inst);
                     }
                 }
                 if let Expr::Ident { name: pkg, .. } = Self::unwrap_parens(base) {
                     if !self.local_vars.contains(pkg) && !self.bindings.contains_key(pkg) {
-                        return self.fn_ret_ty.get(&format!("{pkg}.{head}"));
+                        let sig = self.fn_rets.get(&format!("{pkg}.{head}"))?;
+                        return self.instantiate_fn(sig, targs, args);
                     }
                 }
                 None
             }
             _ => None,
+        }
+    }
+
+    /// `sig`'s result with its type params taken from the explicit type
+    /// args (`wrap[[]int]`), else inferred from the positional args.
+    fn instantiate_fn(
+        &self,
+        sig: &RetSig,
+        targs: Option<&str>,
+        args: &[CallArg],
+    ) -> Option<TypeExpr> {
+        let n = sig.type_params.len();
+        if n == 0 {
+            return Some(sig.ret.clone());
+        }
+        let explicit = targs
+            .and_then(|t| Self::parse_type_args(t.strip_prefix('[')?.strip_suffix(']')?))
+            .filter(|a| a.len() == n);
+        let mut inst: Vec<Option<TypeExpr>> = match explicit {
+            Some(a) => a.into_iter().map(Some).collect(),
+            None => vec![None; n],
+        };
+        if inst.iter().any(Option::is_none) && args.iter().all(|a| a.name.is_none()) {
+            for (p, a) in sig.params.iter().zip(args) {
+                if let Some(at) = self.type_of(&a.value) {
+                    self.unify(p, &at, &sig.type_params, &mut inst);
+                }
+            }
+        }
+        Self::n5_substitute_type_params(&sig.ret, &sig.type_params, &inst)
+    }
+
+    /// Bind the type params in param type `p` from arg type `a`
+    /// (`[]t` ← `[]vs` binds `t = vs`); the first binding wins.
+    fn unify(
+        &self,
+        p: &TypeExpr,
+        a: &TypeExpr,
+        params: &[TypeParam],
+        out: &mut [Option<TypeExpr>],
+    ) {
+        if let TypeExpr::Named { name, .. } = p {
+            if let Some(i) = params.iter().position(|q| q.name == *name) {
+                out[i].get_or_insert_with(|| a.clone());
+                return;
+            }
+        }
+        match (p, &self.n5_resolve_alias(a)) {
+            (TypeExpr::Pointer { to: p, .. }, TypeExpr::Pointer { to: a, .. })
+            | (TypeExpr::Slice { elem: p, .. }, TypeExpr::Slice { elem: a, .. })
+            | (TypeExpr::Array { elem: p, .. }, TypeExpr::Array { elem: a, .. })
+            | (TypeExpr::Chan { elem: p, .. }, TypeExpr::Chan { elem: a, .. })
+            | (TypeExpr::Option { elem: p, .. }, TypeExpr::Option { elem: a, .. }) => {
+                self.unify(p, a, params, out)
+            }
+            (
+                TypeExpr::Map {
+                    key: pk, value: pv, ..
+                },
+                TypeExpr::Map {
+                    key: ak, value: av, ..
+                },
+            ) => {
+                self.unify(pk, ak, params, out);
+                self.unify(pv, av, params, out);
+            }
+            _ => {}
         }
     }
 
@@ -786,12 +826,56 @@ impl Emitter {
         self.resolve_to_struct_name(&super::base_ty_name(ty)?)
     }
 
+    /// The user struct `ty` names (through pointers and aliases) and its
+    /// type args as written: `*holder[vs]` → (`holder`, [vs]). Args the
+    /// type does not spell (`holder` from a bare struct hint) are None.
+    fn struct_inst(&self, ty: &TypeExpr) -> Option<(&str, Vec<Option<TypeExpr>>)> {
+        let mut t = ty;
+        while let TypeExpr::Pointer { to, .. } = t {
+            t = to;
+        }
+        let full = super::base_ty_name(&self.n5_resolve_alias(t))?;
+        let sn = self.resolve_to_struct_name(&full)?;
+        let Some((params, _)) = self.n5_generic_structs.get(sn) else {
+            return Some((sn, Vec::new()));
+        };
+        let args = full
+            .split_once('[')
+            .and_then(|(_, a)| Self::parse_type_args(a.strip_suffix(']')?))
+            .filter(|a| a.len() == params.len());
+        Some((
+            sn,
+            match args {
+                Some(a) => a.into_iter().map(Some).collect(),
+                None => vec![None; params.len()],
+            },
+        ))
+    }
+
+    /// Type of field `name` on a value of type `ty`, the struct's type args
+    /// substituted (`holder[vs]`'s `arr []t` is `[]vs`). A field that needs
+    /// a type arg `ty` does not spell is None; one that needs none
+    /// (`arr [1]vs`) resolves regardless.
+    fn field_ty(&self, ty: &TypeExpr, name: &str) -> Option<TypeExpr> {
+        let (sn, args) = self.struct_inst(ty)?;
+        let f = self.n5_structs.get(sn)?.iter().find(|f| f.name == name)?;
+        match self.n5_generic_structs.get(sn) {
+            None => Some(f.ty.clone()),
+            Some((params, _)) => Self::n5_substitute_type_params(&f.ty, params, &args),
+        }
+    }
+
     /// The type of `e` when the emitter can see it: a typed local, a struct
     /// field (generic args substituted), an element, a literal,
-    /// `make`/`append`, a reslice, or a user fn/method result.
+    /// `new`/`make`/`append`, a reslice, or a user fn/method result.
     pub(crate) fn type_of(&self, e: &Expr) -> Option<TypeExpr> {
         match Self::unwrap_parens(e) {
-            Expr::Ident { name, .. } => self.var_type_expr.get(name).cloned(),
+            Expr::Ident { name, span } => self.var_type_expr.get(name).cloned().or_else(|| {
+                Some(TypeExpr::Named {
+                    name: self.var_struct.get(name)?.clone(),
+                    span: *span,
+                })
+            }),
             Expr::Try { operand, .. } | Expr::Move { operand, .. } => self.type_of(operand),
             Expr::AddrOf { operand, span }
             | Expr::Unary {
@@ -831,19 +915,18 @@ impl Emitter {
             }),
             Expr::Index { base, .. } => self.elem_ty_of(base),
             Expr::Slice { base, .. } => self.type_of(base),
-            Expr::Field { base, name, .. } => {
-                let sn = self.user_struct_name_of(base)?;
-                let f = self.n5_structs.get(sn)?.iter().find(|f| f.name == *name)?;
-                if !self.n5_generic_structs.contains_key(sn) {
-                    return Some(f.ty.clone());
-                }
-                // A generic field types only through the instantiation the
-                // base spells out (`holder[vs]`); bare `t` is the param.
-                let inst = super::base_ty_name(&self.n5_resolve_alias(&self.type_of(base)?))?;
-                let fields = self.struct_lit_field_decls(&inst)?;
-                fields.into_iter().find(|f| f.name == *name).map(|f| f.ty)
-            }
+            Expr::Field { base, name, .. } => self.field_ty(&self.type_of(base)?, name),
             Expr::Call { callee, args, .. } => match Self::unwrap_parens(callee) {
+                Expr::Ident { name: b, span } if b == "new" && self.is_unshadowed_builtin(b) => {
+                    let to = TypeExpr::Named {
+                        name: Self::assoc_index_type_arg(&args.first()?.value)?,
+                        span: *span,
+                    };
+                    Some(TypeExpr::Pointer {
+                        to: Box::new(to),
+                        span: *span,
+                    })
+                }
                 Expr::Ident { name: b, .. }
                     if (b == "make" || b == "append") && self.is_unshadowed_builtin(b) =>
                 {
@@ -860,7 +943,7 @@ impl Emitter {
                         _ => self.type_of(a),
                     }
                 }
-                _ => self.call_ret_ty(callee).cloned(),
+                _ => self.call_ret_ty(callee, args),
             },
             _ => None,
         }
@@ -876,20 +959,6 @@ impl Emitter {
             | TypeExpr::Chan { elem, .. } => Some(*elem),
             _ => None,
         }
-    }
-
-    /// User-struct name of the elements of the collection `e` (`hs` in
-    /// `hs[0].pop()`), value or pointer.
-    pub(crate) fn elem_struct_of(&self, e: &Expr) -> Option<&str> {
-        self.ty_struct_name(&self.elem_ty_of(e)?)
-    }
-
-    /// `name` is one of generic struct `sn`'s own type params (`t` in
-    /// `holder[t any]`), not a declared type it shadows.
-    fn is_struct_type_param(&self, sn: &str, name: &str) -> bool {
-        self.n5_generic_structs
-            .get(sn)
-            .is_some_and(|(ps, _)| ps.iter().any(|p| p.name == name))
     }
 
     /// Map a type name to a declared struct, following `type alias = …`
@@ -951,17 +1020,20 @@ impl Emitter {
                     }
                 }
                 // Batch I (recursive since #1553): user-struct field
-                // typing — `stats.mu` and `o.sub.mu` resolve through
-                // var_struct + struct_fields when the field's declared
-                // type is shape-known (18: sync.mutex).
-                if let Some(sn) = self.user_struct_name_of(base.as_ref()) {
-                    if let Some((_, fty)) = self.struct_fields.get(sn).and_then(|fs| fs.iter().find(|(f, _)| f == name)) {
-                        let mut cur = fty.clone();
-                        for _ in 0..16 {
-                            if let Some((k, _)) = super::shapes::SHAPES.iter().find(|(k, _)| *k == cur) { return Some(k); }
-                            let Some(next) = self.n5_aliases.get(&cur).and_then(super::base_ty_name) else { break };
-                            cur = next;
+                // typing — `stats.mu` and `o.sub.mu` resolve through the
+                // instantiated field type when it is shape-known (18:
+                // sync.mutex).
+                if let Some(mut cur) = self.type_of(e).as_ref().and_then(super::base_ty_name) {
+                    for _ in 0..16 {
+                        if let Some((k, _)) = super::shapes::SHAPES.iter().find(|(k, _)| *k == cur)
+                        {
+                            return Some(k);
                         }
+                        let Some(next) = self.n5_aliases.get(&cur).and_then(super::base_ty_name)
+                        else {
+                            break;
+                        };
+                        cur = next;
                     }
                 }
                 None
