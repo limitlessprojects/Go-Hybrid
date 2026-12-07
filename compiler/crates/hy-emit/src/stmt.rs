@@ -1295,10 +1295,13 @@ impl Emitter {
         } else {
             None
         };
-        // Before shadowing: `hs := hs` copies the outer `hs`'s elements.
-        let elem_sn = single_hint
-            .and_then(|_| self.elem_struct_of(&values[0]))
-            .map(str::to_string);
+        // Before shadowing: `hs := hs` types from the outer `hs`. A lone
+        // multi-value (`hs, n := pair()`, `v, ok := m[k]`) types names[0].
+        let tys: Vec<Option<TypeExpr>> = if names.len() == values.len() || values.len() == 1 {
+            values.iter().map(|v| self.type_of(v)).collect()
+        } else {
+            Vec::new()
+        };
         let ptr_flags: Vec<bool> = if names.len() == values.len() {
             values.iter().map(|v| self.expr_is_pointer(v)).collect()
         } else {
@@ -1314,13 +1317,15 @@ impl Emitter {
             } else if let Some(sn) = self.user_struct_name_of(&values[0]).map(str::to_string) {
                 self.var_struct.insert(names[0].clone(), sn);
             }
-            if let Some(sn) = elem_sn {
-                self.var_elem_struct.insert(names[0].clone(), sn);
-            }
         }
         for (name, is_ptr) in names.iter().zip(ptr_flags) {
             if name != "_" && is_ptr {
                 self.pointer_vars.insert(name.clone());
+            }
+        }
+        for (name, ty) in names.iter().zip(tys) {
+            if let Some(ty) = ty.filter(|_| name != "_") {
+                self.var_type_expr.insert(name.clone(), ty);
             }
         }
     }
@@ -2216,17 +2221,17 @@ impl Emitter {
                 // the try before the loop (Batch G).
                 self.hoist_tries_expr(expr)?;
                 let e = self.emit_expr(expr, 0)?;
-                // A range value over a collection of structs is that struct,
-                // so `p.pop()` on it stays a method call. Resolved before the
-                // range vars shadow the collection (`for _, vv in vv`).
+                // A range value over a collection is its element: a struct
+                // (`p.pop()` stays a method call) or a collection (`row[0]`).
+                // Resolved before the range vars shadow it (`for _, vv in vv`).
                 let value_var = match vars.len() {
                     2 => Some(&vars[1]),
                     _ if !self.is_map_expr(expr) => Some(&vars[0]),
                     _ => None,
                 };
-                let range_struct = value_var
+                let range_ty = value_var
                     .filter(|v| *v != "_")
-                    .and_then(|v| Some((v.clone(), self.elem_struct_of(expr)?.to_string())));
+                    .and_then(|v| Some((v.clone(), self.elem_ty_of(expr)?)));
                 let core = match vars.len() {
                     1 => {
                         // `for _ in ch` drains without binding (corpus 17);
@@ -2327,8 +2332,11 @@ impl Emitter {
                         )))
                     }
                 };
-                if let Some((v, sn)) = range_struct {
-                    self.var_struct.insert(v, sn);
+                if let Some((v, ty)) = range_ty {
+                    if let Some(sn) = self.ty_struct_name(&ty).map(str::to_string) {
+                        self.var_struct.insert(v.clone(), sn);
+                    }
+                    self.var_type_expr.insert(v, ty);
                 }
                 core
             }

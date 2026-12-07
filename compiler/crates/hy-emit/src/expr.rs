@@ -734,94 +734,154 @@ impl Emitter {
             }
             Expr::StructLit { ty: Some(t), .. } => super::base_ty_name(t).and_then(|n| self.resolve_to_struct_name(&n)),
             Expr::Call { callee, args, .. } => {
-                let callee_head = match Self::unwrap_parens(callee) {
-                    Expr::Index { base, .. } => Self::unwrap_parens(base),
-                    other => other,
-                };
-                match callee_head {
-                    Expr::Ident { name, .. } => {
-                        if name == "new" && self.is_unshadowed_builtin("new") {
-                            return args.first().and_then(|a| Self::assoc_index_type_arg(&a.value)).and_then(|n| self.resolve_to_struct_name(&n));
-                        }
-                        let (fn_head, _) = split_type_args(name);
-                        if !self.local_vars.contains(fn_head) {
-                            return self.fn_ret_struct.get(fn_head).map(String::as_str);
-                        }
-                        None
-                    }
-                    Expr::Field { base, name, .. } => {
-                        let (head, _) = split_type_args(name);
-                        if let Some(recv_sn) = self.user_struct_name_of(base) {
-                            if let Some(sn) = self.fn_ret_struct.get(&format!("{recv_sn}.{head}")) {
-                                return Some(sn.as_str());
-                            }
-                        }
-                        if let Expr::Ident { name: pkg, .. } = Self::unwrap_parens(base) {
-                            if !self.local_vars.contains(pkg) && !self.bindings.contains_key(pkg) {
-                                return self.fn_ret_struct.get(&format!("{pkg}.{head}")).map(String::as_str);
-                            }
-                        }
-                        None
-                    }
-                    _ => None,
+                if matches!(Self::unwrap_parens(callee), Expr::Ident { name, .. } if name == "new")
+                    && self.is_unshadowed_builtin("new")
+                {
+                    return args
+                        .first()
+                        .and_then(|a| Self::assoc_index_type_arg(&a.value))
+                        .and_then(|n| self.resolve_to_struct_name(&n));
                 }
+                self.ty_struct_name(self.call_ret_ty(callee)?)
             }
             _ => None,
         }
     }
 
-    /// User-struct name of the elements of `ty`: a slice, array or map
-    /// (value) of a struct or of a pointer to one.
-    pub(crate) fn elem_struct_of_ty(&self, ty: &TypeExpr) -> Option<&str> {
-        match self.n5_resolve_alias(ty) {
-            TypeExpr::Slice { elem, .. }
-            | TypeExpr::Array { elem, .. }
-            | TypeExpr::Map { value: elem, .. } => {
-                self.resolve_to_struct_name(&super::base_ty_name(&elem)?)
+    /// Declared result type of a call to a user fn, associated fn or
+    /// method (`make_stats()`, `box.make_stats()`, `b.get_stats()`).
+    fn call_ret_ty(&self, callee: &Expr) -> Option<&TypeExpr> {
+        let callee_head = match Self::unwrap_parens(callee) {
+            Expr::Index { base, .. } => Self::unwrap_parens(base),
+            other => other,
+        };
+        match callee_head {
+            Expr::Ident { name, .. } => {
+                let (fn_head, _) = split_type_args(name);
+                if !self.local_vars.contains(fn_head) {
+                    return self.fn_ret_ty.get(fn_head);
+                }
+                None
+            }
+            Expr::Field { base, name, .. } => {
+                let (head, _) = split_type_args(name);
+                if let Some(recv_sn) = self.user_struct_name_of(base) {
+                    if let Some(t) = self.fn_ret_ty.get(&format!("{recv_sn}.{head}")) {
+                        return Some(t);
+                    }
+                }
+                if let Expr::Ident { name: pkg, .. } = Self::unwrap_parens(base) {
+                    if !self.local_vars.contains(pkg) && !self.bindings.contains_key(pkg) {
+                        return self.fn_ret_ty.get(&format!("{pkg}.{head}"));
+                    }
+                }
+                None
             }
             _ => None,
         }
     }
 
-    /// User-struct name of the elements of the collection `e`: a local
-    /// (`hs`), a struct field (`x.arr`), a literal (`[]vs{…}`, `[vs{…}]`,
-    /// `map[K]vs{…}`), `make(…)`, `append(…)` or a reslice `hs[i:]`.
-    pub(crate) fn elem_struct_of(&self, e: &Expr) -> Option<&str> {
+    /// The user struct `ty` names, value or pointer.
+    pub(crate) fn ty_struct_name(&self, ty: &TypeExpr) -> Option<&str> {
+        self.resolve_to_struct_name(&super::base_ty_name(ty)?)
+    }
+
+    /// The type of `e` when the emitter can see it: a typed local, a struct
+    /// field (generic args substituted), an element, a literal,
+    /// `make`/`append`, a reslice, or a user fn/method result.
+    pub(crate) fn type_of(&self, e: &Expr) -> Option<TypeExpr> {
         match Self::unwrap_parens(e) {
-            Expr::Ident { name, .. } => self.var_elem_struct.get(name).map(String::as_str),
+            Expr::Ident { name, .. } => self.var_type_expr.get(name).cloned(),
+            Expr::Try { operand, .. } | Expr::Move { operand, .. } => self.type_of(operand),
+            Expr::AddrOf { operand, span }
+            | Expr::Unary {
+                op: UnOp::Addr,
+                operand,
+                span,
+            } => Some(TypeExpr::Pointer {
+                to: Box::new(self.type_of(operand)?),
+                span: *span,
+            }),
+            Expr::StructLit { ty: Some(t), .. } => Some(t.clone()),
+            v @ Expr::SliceLit {
+                elem: Some(t),
+                span,
+                ..
+            } => Some(match v.as_array_lit() {
+                Some((_, _, arr)) => arr.clone(),
+                None => TypeExpr::Slice {
+                    elem: t.clone(),
+                    span: *span,
+                },
+            }),
+            Expr::SliceLit {
+                elem: None,
+                items,
+                span,
+            } => Some(TypeExpr::Slice {
+                elem: Box::new(self.type_of(items.first()?)?),
+                span: *span,
+            }),
+            Expr::MapLit {
+                key, value, span, ..
+            } => Some(TypeExpr::Map {
+                key: key.clone(),
+                value: value.clone(),
+                span: *span,
+            }),
+            Expr::Index { base, .. } => self.elem_ty_of(base),
+            Expr::Slice { base, .. } => self.type_of(base),
             Expr::Field { base, name, .. } => {
                 let sn = self.user_struct_name_of(base)?;
                 let f = self.n5_structs.get(sn)?.iter().find(|f| f.name == *name)?;
-                if let TypeExpr::Slice { elem, .. }
-                | TypeExpr::Array { elem, .. }
-                | TypeExpr::Map { value: elem, .. } = &f.ty
+                if !self.n5_generic_structs.contains_key(sn) {
+                    return Some(f.ty.clone());
+                }
+                // A generic field types only through the instantiation the
+                // base spells out (`holder[vs]`); bare `t` is the param.
+                let inst = super::base_ty_name(&self.n5_resolve_alias(&self.type_of(base)?))?;
+                let fields = self.struct_lit_field_decls(&inst)?;
+                fields.into_iter().find(|f| f.name == *name).map(|f| f.ty)
+            }
+            Expr::Call { callee, args, .. } => match Self::unwrap_parens(callee) {
+                Expr::Ident { name: b, .. }
+                    if (b == "make" || b == "append") && self.is_unshadowed_builtin(b) =>
                 {
-                    if super::base_ty_name(elem).is_some_and(|n| self.is_struct_type_param(sn, &n))
-                    {
-                        return None;
+                    let a = &args.first()?.value;
+                    match Self::unwrap_parens(a) {
+                        Expr::Ident { name, span }
+                            if b == "make" && !self.local_vars.contains(name) =>
+                        {
+                            Some(TypeExpr::Named {
+                                name: name.clone(),
+                                span: *span,
+                            })
+                        }
+                        _ => self.type_of(a),
                     }
                 }
-                self.elem_struct_of_ty(&f.ty)
-            }
-            v @ Expr::SliceLit { elem: Some(t), .. } => match v.as_array_lit() {
-                Some((_, _, arr)) => self.elem_struct_of_ty(arr),
-                None => super::base_ty_name(t).and_then(|n| self.resolve_to_struct_name(&n)),
+                _ => self.call_ret_ty(callee).cloned(),
             },
-            Expr::SliceLit {
-                elem: None, items, ..
-            } => self.user_struct_name_of(items.first()?),
-            Expr::MapLit { value, .. } => {
-                super::base_ty_name(value).and_then(|n| self.resolve_to_struct_name(&n))
-            }
-            Expr::Slice { base, .. } => self.elem_struct_of(base),
-            Expr::Call { callee, args, .. }
-                if matches!(Self::unwrap_parens(callee), Expr::Ident { name, .. }
-                    if (name == "make" || name == "append") && self.is_unshadowed_builtin(name)) =>
-            {
-                self.elem_struct_of(&args.first()?.value)
-            }
             _ => None,
         }
+    }
+
+    /// Element type of the collection `e`: slice, array, map value or
+    /// channel element.
+    pub(crate) fn elem_ty_of(&self, e: &Expr) -> Option<TypeExpr> {
+        match self.n5_resolve_alias(&self.type_of(e)?) {
+            TypeExpr::Slice { elem, .. }
+            | TypeExpr::Array { elem, .. }
+            | TypeExpr::Map { value: elem, .. }
+            | TypeExpr::Chan { elem, .. } => Some(*elem),
+            _ => None,
+        }
+    }
+
+    /// User-struct name of the elements of the collection `e` (`hs` in
+    /// `hs[0].pop()`), value or pointer.
+    pub(crate) fn elem_struct_of(&self, e: &Expr) -> Option<&str> {
+        self.ty_struct_name(&self.elem_ty_of(e)?)
     }
 
     /// `name` is one of generic struct `sn`'s own type params (`t` in

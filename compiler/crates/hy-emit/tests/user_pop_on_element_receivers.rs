@@ -133,3 +133,92 @@ fn main() {
 "#;
     assert_eq!(go_run("c", src), "2\n");
 }
+
+/// Element types flow through fn/method results (single and multi-value),
+/// nested collections, range rows, chan ranges and a generic struct
+/// instance's field; `[][]int` and a `[]int` field keep the slice helper.
+#[test]
+fn user_pop_element_types_flow_through_calls_and_nesting() {
+    let src = r#"package main
+
+struct stack {
+    items []int
+}
+
+fn (s *stack) pop() int {
+    n := len(s.items)
+    v := s.items[n - 1]
+    s.items = s.items[:n - 1]
+    return v
+}
+
+struct vs { n int }
+
+fn (v vs) pop() int {
+    return v.n
+}
+
+struct holder[t any] { arr []t }
+
+fn mk() []stack {
+    return []stack{stack{items: []int{1}}}
+}
+
+fn mk2() []vs {
+    return []vs{vs{n: 2}}
+}
+
+fn pair() ([]stack, int) {
+    return []stack{stack{items: []int{3}}}, 1
+}
+
+fn main() {
+    a := make([]stack, 1)
+    a[0].items = []int{4}
+    fmt.println(a[0].pop())
+    hs := mk()
+    fmt.println(hs[0].pop(), mk()[0].pop())
+    ps, n := pair()
+    fmt.println(ps[0].pop(), n)
+    h2 := hs
+    h2[0].items = []int{5}
+    fmt.println(h2[0].pop())
+    h3 := append(hs, stack{items: []int{6}})
+    fmt.println(h3[1].pop())
+    hs[0].items = []int{7}
+    fmt.println(hs[0:][0].pop())
+    g := [][]stack{[]stack{stack{items: []int{8}}}}
+    fmt.println(g[0][0].pop())
+    for _, row in g {
+        row[0].items = []int{9}
+        fmt.println(row[0].pop())
+    }
+    m := map[string][]stack{"a": []stack{stack{items: []int{10}}}}
+    fmt.println(m["a"][0].pop())
+    for _, p in []vs{vs{n: 11}} {
+        fmt.println(p.pop())
+    }
+    for _, p in mk2() {
+        fmt.println(p.pop())
+    }
+    ch := make(chan vs, 1)
+    ch <- vs{n: 12}
+    close(ch)
+    for v in ch {
+        fmt.println(v.pop())
+    }
+    u := [vs{n: 13}]
+    fmt.println(u[0].pop())
+    y := holder[vs]{arr: []vs{vs{n: 14}}}
+    fmt.println(y.arr[0].pop())
+    q := [][]int{[]int{1, 2}}
+    fmt.println(q[0].pop())
+    hs[0].items = []int{15, 16}
+    fmt.println(hs[0].items.pop())
+}
+"#;
+    assert_eq!(
+        go_run("d", src),
+        "4\n1 1\n3 1\n5\n6\n7\n8\n9\n10\n11\n2\n12\n13\n14\n2\n16\n"
+    );
+}
