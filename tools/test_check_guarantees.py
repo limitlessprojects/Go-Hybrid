@@ -15,6 +15,8 @@ build throwaway trees and pin every failure mode the guard claims to catch:
   - an evidence link that does not resolve
   - the doc's table drifting from the table it is rendered from
   - a doc without the generated-table markers
+  - a row that is not an object, or omits a key the renderer indexes (guard
+    misuse, exit 2 — not a traceback)
 and the clean case, where the table, the registry, the corpus and the doc agree.
 """
 import importlib.util
@@ -316,6 +318,36 @@ class Misuse(unittest.TestCase):
         table_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
         with self.assertRaises(MOD.Misuse):
             MOD.check(root, table_path)
+
+    def test_row_missing_rendered_key_is_misuse(self):
+        tmp, root = build()
+        self.addCleanup(tmp.cleanup)
+        table_path = root / "guarantees.json"
+        data = json.loads(table_path.read_text(encoding="utf-8"))
+        del data["rows"][0]["surface"]
+        table_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        with self.assertRaises(MOD.Misuse) as cm:
+            MOD.check(root, table_path)
+        self.assertIn("surface", str(cm.exception))
+
+    def test_null_row_is_misuse(self):
+        tmp, root = build()
+        self.addCleanup(tmp.cleanup)
+        table_path = root / "guarantees.json"
+        data = json.loads(table_path.read_text(encoding="utf-8"))
+        data["rows"][0] = None
+        table_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        with self.assertRaises(MOD.Misuse):
+            MOD.check(root, table_path)
+
+    def test_main_reports_missing_rendered_key_with_exit_2(self):
+        tmp, root = build()
+        self.addCleanup(tmp.cleanup)
+        table_path = root / "guarantees.json"
+        data = json.loads(table_path.read_text(encoding="utf-8"))
+        del data["rows"][0]["id"]
+        table_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        self.assertEqual(MOD.main(["--root", str(root)]), 2)
 
     def test_main_reports_misuse_with_exit_2(self):
         tmp, root = make_tree({"guarantees.json": "{not json"})

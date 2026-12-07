@@ -79,6 +79,13 @@ class Misuse(Exception):
     """Guard misuse (exit 2), not a repository violation."""
 
 
+# Keys `render_table` indexes directly, so a row without one is guard misuse
+# (a traceback) rather than a table violation. `strength`/`rules`/`fixtures`
+# stay optional: the checker reports their absence as a problem where it
+# matters instead of aborting the whole run.
+ROW_KEYS = ("id", "surface", "does", "claim", "evidence_md")
+
+
 def load_table(path: Path) -> dict:
     try:
         raw = path.read_text(encoding="utf-8")
@@ -90,6 +97,15 @@ def load_table(path: Path) -> dict:
         raise Misuse(f"{path} is not valid JSON: {exc}") from exc
     if not isinstance(table, dict) or not isinstance(table.get("rows"), list):
         raise Misuse(f"{path} must be an object with a `rows` list")
+    for index, row in enumerate(table["rows"]):
+        if not isinstance(row, dict):
+            raise Misuse(
+                f"{path}: rows[{index}] is {type(row).__name__}, want an object"
+            )
+        for field in ROW_KEYS:
+            if field not in row:
+                ident = row.get("id", f"index {index}")
+                raise Misuse(f"{path}: row {ident} is missing `{field}`")
     return table
 
 
