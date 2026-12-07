@@ -8163,15 +8163,9 @@ impl<'a> Collector<'a> {
                     let target_elem = self.kind_of_ty(elem_ty, 0);
                     // #1838: `OpKind::Int` merges every integer width, so
                     // `[]byte([]int)` needs the declared spellings compared.
-                    let width_mismatch = matches!(
-                        (
-                            canonical_numeric_name(&elem_str),
-                            self.slice_element_type_name(arg)
-                                .as_deref()
-                                .and_then(canonical_numeric_name),
-                        ),
-                        (Some(t), Some(s)) if t != s
-                    );
+                    let width_mismatch = self
+                        .slice_element_type_name(arg)
+                        .is_some_and(|src| elem_types_conflict(&elem_str, &src));
                     if width_mismatch || copy_element_kinds_conflict(&target_elem, arg_elem) {
                         self.emit_e1002(
                             arg.span(),

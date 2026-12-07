@@ -59,6 +59,30 @@ fn slice_conversions_with_mismatched_element_kinds_reject_e1002() {
             "[]int([]int64) (#1838)",
             "fn main() {\n    s := []int64{1}\n    _ = []int(s)\n}\n",
         ),
+        (
+            "[]uint8([]int8) (#1838)",
+            "fn main() {\n    s := []int8{1}\n    _ = []uint8(s)\n}\n",
+        ),
+        (
+            "[]float64([]float32) (#1838)",
+            "fn main() {\n    s := []float32{1.0}\n    _ = []float64(s)\n}\n",
+        ),
+        (
+            "[][]int([][]int64) (#1838)",
+            "fn main() {\n    var s [][]int64 = [][]int64{}\n    _ = [][]int(s)\n}\n",
+        ),
+        (
+            "[][2]int([][2]int64) (#1838)",
+            "fn main() {\n    var s [][2]int64 = [][2]int64{}\n    _ = [][2]int(s)\n}\n",
+        ),
+        (
+            "[][3]int([][2]int) (#1838)",
+            "fn main() {\n    var s [][2]int = [][2]int{}\n    _ = [][3]int(s)\n}\n",
+        ),
+        (
+            "zero-value []int([]string) (#1838)",
+            "fn main() {\n    var s []string\n    _ = []int(s)\n}\n",
+        ),
     ] {
         let r = check(src);
         assert_eq!(r.verdict, Verdict::Reject, "{name}");
@@ -96,6 +120,22 @@ fn matching_and_unknown_element_kinds_stay_accepted() {
         (
             "[]rune([]int32)",
             "fn main() {\n    s := []int32{1}\n    _ = []rune(s)\n}\n",
+        ),
+        (
+            "[]int64([]i64)",
+            "fn main() {\n    s := []i64{1}\n    _ = []int64(s)\n}\n",
+        ),
+        (
+            "[]float32([]f32)",
+            "fn main() {\n    s := []f32{1.0}\n    _ = []float32(s)\n}\n",
+        ),
+        (
+            "[][]int64([][]i64)",
+            "fn main() {\n    var s [][]i64 = [][]i64{}\n    _ = [][]int64(s)\n}\n",
+        ),
+        (
+            "zero-value []int([]int)",
+            "fn main() {\n    var s []int\n    _ = []int(s)\n}\n",
         ),
     ] {
         let r = check(src);

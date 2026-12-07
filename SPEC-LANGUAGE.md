@@ -2091,6 +2091,13 @@ n  := int(pi)               // expect: 3  (truncation toward zero)
 b  := u8(300)               // expect: 44 (0x12C truncated to 0x2C)
 ```
 
+A slice-to-slice conversion `[]T(s)` requires identical element types
+(Go §Conversions): width, signedness and nesting must match, and fixed-size
+arrays also need equal lengths. `[]int(strs)`, `[]byte(ints)`, `[]uint8(int8s)`
+and `[][]int(int64_rows)` are rejected (HYB-E1002). The aliases `u8`/`byte`/`uint8`,
+`i32`/`rune`/`int32`, `i64`/`int64` and `f32`/`float32` are interchangeable;
+`string` → `[]byte` and `string` → `[]rune` remain valid.
+
 **X5 — Division/modulo by zero panics** (Go, both int and float: float
 division by zero yields Inf/NaN per IEEE — X8).
 
