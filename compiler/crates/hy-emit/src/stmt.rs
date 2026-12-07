@@ -527,6 +527,13 @@ impl Emitter {
                             }
                         }
                     }
+                    if let Some(opt_kind) = self.option_payload_kind_of_ty(t) {
+                        for n in &l.names {
+                            if n != "_" {
+                                self.option_payload_kinds.insert(n.clone(), opt_kind);
+                            }
+                        }
+                    }
                     if l.names.len() == 1 && l.names[0] != "_" {
                         self.register_var_ty(&l.names[0], t);
                     }
@@ -1290,6 +1297,11 @@ impl Emitter {
         } else {
             None
         };
+        let single_opt_kind = if names.len() == 1 && values.len() == 1 && names[0] != "_" {
+            self.option_payload_kind_of(&values[0])
+        } else {
+            None
+        };
         let ptr_flags: Vec<bool> = if names.len() == values.len() {
             values.iter().map(|v| self.expr_is_pointer(v)).collect()
         } else {
@@ -1306,11 +1318,85 @@ impl Emitter {
                 self.var_struct.insert(names[0].clone(), sn);
             }
         }
+        if let Some(opt_kind) = single_opt_kind {
+            self.option_payload_kinds.insert(names[0].clone(), opt_kind);
+        }
         for (name, is_ptr) in names.iter().zip(ptr_flags) {
             if name != "_" && is_ptr {
                 self.pointer_vars.insert(name.clone());
             }
         }
+    }
+
+    fn option_payload_kind_of(&self, e: &Expr) -> Option<BindingKind> {
+        let e = Self::peel_parens(e);
+        if let Expr::Move { operand, .. }
+        | Expr::AddrOf { operand, .. }
+        | Expr::Unary { op: UnOp::Addr, operand, .. }
+        | Expr::Try { operand, .. } = e
+        {
+            return self.option_payload_kind_of(operand);
+        }
+        if let Expr::Ident { name, .. } = e {
+            return self.option_payload_kinds.get(name).copied();
+        }
+        if let Expr::Field { base, name, .. } = e {
+            return self
+                .user_struct_name_of(base)
+                .and_then(|sn| self.n5_structs.get(sn))
+                .and_then(|fs| fs.iter().find(|f| &f.name == name))
+                .and_then(|f| self.option_payload_kind_of_ty(&f.ty));
+        }
+        if let Expr::Call { callee, args, .. } = e {
+            let callee = Self::peel_parens(callee);
+            if let Expr::Ident { name, span } = callee {
+                let head = name.split('[').next().unwrap_or(name);
+                if head == "some"
+                    && !self.local_vars.contains(name.as_str())
+                    && !self.fn_shapes.contains_key(name.as_str())
+                {
+                    if let Some(a0) = args.first() {
+                        let k = self.binding_kind_of(&a0.value);
+                        if k != BindingKind::Plain {
+                            return Some(k);
+                        }
+                    }
+                    if let Some(inner) = name.strip_prefix("some[").and_then(|s| s.strip_suffix(']')) {
+                        return self.binding_kind_of_ty(&TypeExpr::Named {
+                            name: inner.to_string(),
+                            span: *span,
+                        });
+                    }
+                    return None;
+                }
+            }
+            let callee_base = match callee {
+                Expr::Index { base, .. } => Self::peel_parens(base),
+                other => other,
+            };
+            let fn_name = match callee_base {
+                Expr::Ident { name, .. } => Some(name.split('[').next().unwrap_or(name).to_string()),
+                Expr::Field { base, name, .. } => {
+                    let head = name.split('[').next().unwrap_or(name);
+                    if let Some(recv_sn) = self.user_struct_name_of(base) {
+                        Some(format!("{recv_sn}.{head}"))
+                    } else if matches!(Self::peel_parens(base), Expr::Ident { .. })
+                        && !self.local_vars.contains(&Self::peel_parens(base).render())
+                    {
+                        Some(format!("{}.{head}", Self::peel_parens(base).render()))
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            };
+            if let Some(fn_head) = fn_name.as_deref().filter(|h| !self.local_vars.contains(*h)) {
+                if let Some(kind) = self.fn_option_payload_kinds.get(fn_head) {
+                    return Some(*kind);
+                }
+            }
+        }
+        None
     }
 
     fn binding_kind_of(&self, e: &Expr) -> BindingKind {
@@ -1343,6 +1429,22 @@ impl Emitter {
             Expr::Call { callee, args, .. } => (callee.as_ref(), args.as_slice()),
             _ => return BindingKind::Plain,
         };
+        if let Expr::Field { base, name, .. } = Self::peel_parens(call) {
+            if name == "unwrap" && args.is_empty() {
+                if let Some(kind) = self.option_payload_kind_of(base) {
+                    return kind;
+                }
+            }
+            if name == "or" && args.len() == 1 {
+                if let Some(kind) = self.option_payload_kind_of(base) {
+                    return kind;
+                }
+                let fallback = self.binding_kind_of(&args[0].value);
+                if fallback != BindingKind::Plain {
+                    return fallback;
+                }
+            }
+        }
         if let Expr::Field { base, name, .. } = call {
             if let Expr::Ident { name: pkg, .. } = base.as_ref() {
                 if self.is_unshadowed_pkg_root(pkg) {
@@ -1954,6 +2056,13 @@ impl Emitter {
                             }
                         }
                     }
+                    if let Some(opt_kind) = self.option_payload_kind_of_ty(t) {
+                        for n in &l.names {
+                            if n != "_" {
+                                self.option_payload_kinds.insert(n.clone(), opt_kind);
+                            }
+                        }
+                    }
                     if l.names.len() == 1 && l.names[0] != "_" {
                         self.register_var_ty(&l.names[0], t);
                     }
@@ -2545,6 +2654,7 @@ impl Emitter {
             ));
         }
 
+        let some_payload_kind = self.option_payload_kind_of(subject);
         self.hoist_tries_expr(subject)?;
         let temp = self.next_temp("hyMatch");
         let s = self.emit_expr(subject, 0)?;
@@ -2622,7 +2732,14 @@ impl Emitter {
                 self.push(&format!("if {} {{", cond));
                 self.indent += 1;
                 let saved = self.save_scope();
-                if let Some(b) = bind { self.shadow_local_name(b); }
+                if let Some(b) = bind {
+                    self.shadow_local_name(b);
+                    if b != "_" {
+                        if let Some(k) = some_payload_kind {
+                            self.bindings.insert(b.to_string(), k);
+                        }
+                    }
+                }
                 let res = (|| -> Result<(), EmitError> {
                     if let Some(g) = &arm.guard {
                         let greads = bind.is_some_and(|b| b != "_" && crate::rangebind::expr_reads(g, b));
@@ -2729,6 +2846,11 @@ impl Emitter {
             for (binding, arm) in reachable_some_arms.iter() {
                 let saved_scope = self.save_scope();
                 self.shadow_local_name(binding);
+                if *binding != "_" {
+                    if let Some(k) = some_payload_kind {
+                        self.bindings.insert((*binding).to_string(), k);
+                    }
+                }
                 let arm_res = (|| -> Result<bool, EmitError> {
                     match &arm.guard {
                         Some(g) => {
@@ -2843,6 +2965,11 @@ impl Emitter {
                 self.indent += 1;
                 let saved_scope = self.save_scope();
                 self.shadow_local_name(binding);
+                if *binding != "_" {
+                    if let Some(k) = some_payload_kind {
+                        self.bindings.insert((*binding).to_string(), k);
+                    }
+                }
                 let arm_res = (|| -> Result<(), EmitError> {
                     match &arm.guard {
                         Some(g) => {
@@ -2956,6 +3083,11 @@ impl Emitter {
                 }
                 let saved_scope = self.save_scope();
                 self.shadow_local_name(binding);
+                if *binding != "_" {
+                    if let Some(k) = some_payload_kind {
+                        self.bindings.insert((*binding).to_string(), k);
+                    }
+                }
                 let arm_res = (|| -> Result<(), EmitError> {
                     let g = arm.guard.as_ref().unwrap();
                     let guard_reads =

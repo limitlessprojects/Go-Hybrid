@@ -3119,3 +3119,97 @@ fn utf8_byte_escapes_emit_exact_utf8_strings_issue_1199() {
         go
     );
 }
+
+#[test]
+fn option_match_unwrap_and_or_preserve_map_set_chan_binding_kinds() {
+    let src = "\
+struct box {
+    m_opt option[map[string]int]
+    s_opt option[set[int]]
+}
+fn make_map_opt() option[map[string]int] {
+    return some(map[string]int{\"fnkey\": 1})
+}
+fn make_chan_opt() option[chan int] {
+    ch := make(chan int, 1)
+    ch <- 7
+    close(ch)
+    return some(ch)
+}
+fn inspect(om option[map[string]int], os option[set[int]]) {
+    match om {
+        some(m) => {
+            for k in m {
+                fmt.println(k)
+            }
+        }
+        none => {}
+    }
+    match os {
+        some(s) => {
+            s.insert(1)
+            fmt.println(len(s))
+        }
+        none => {}
+    }
+}
+fn main() {
+    o := some(map[string]int{\"k\": 99})
+    match o {
+        some(m) => {
+            for k in m {
+                fmt.println(k)
+            }
+        }
+        none => {}
+    }
+    inspect(make_map_opt(), some(set[int]{}))
+    b := box{m_opt: some(map[string]int{\"fld\": 2}), s_opt: some(set[int]{})}
+    for k in b.m_opt.unwrap() {
+        fmt.println(k)
+    }
+    su := b.s_opt.unwrap()
+    su.insert(3)
+    fmt.println(len(su))
+    mo := make_map_opt().or(map[string]int{\"fb\": 4})
+    for k in mo {
+        fmt.println(k)
+    }
+    match make_chan_opt() {
+        some(c) => {
+            for v in c {
+                fmt.println(v)
+            }
+        }
+        none => {}
+    }
+}
+";
+    let go = emit(src);
+    assert!(
+        go.contains("for k := range m {"),
+        "expected map single-var key range `for k := range m`, got:\n{}",
+        go
+    );
+    assert!(
+        go.contains("for k := range b.m_opt.unwrap() {"),
+        "expected map single-var key range on b.m_opt.unwrap(), got:\n{}",
+        go
+    );
+    assert!(
+        go.contains("for k := range mo {"),
+        "expected map single-var key range on .or() binding, got:\n{}",
+        go
+    );
+    assert!(
+        go.contains("for v := range c {"),
+        "expected chan single-var range `for v := range c`, got:\n{}",
+        go
+    );
+    assert!(
+        go.contains("s.len()") && go.contains("su.len()"),
+        "expected set length lowering `s.len()` and `su.len()`, got:\n{}",
+        go
+    );
+}
+

@@ -431,6 +431,9 @@ impl Emitter {
                             if let Some(kind) = self.binding_kind_of_ty(&r.ty) {
                                 self.bindings.insert(n.clone(), kind);
                             }
+                            if let Some(opt_kind) = self.option_payload_kind_of_ty(&r.ty) {
+                                self.option_payload_kinds.insert(n.clone(), opt_kind);
+                            }
                             self.register_var_ty(n, &r.ty);
                         }
                     }
@@ -452,6 +455,11 @@ impl Emitter {
                         self.bindings.insert(p.name.clone(), kind);
                     } else if self.type_is_foreign(&p.ty) {
                         self.bindings.insert(p.name.clone(), BindingKind::Foreign);
+                    }
+                    if p.name != "_" {
+                        if let Some(opt_kind) = self.option_payload_kind_of_ty(&p.ty) {
+                            self.option_payload_kinds.insert(p.name.clone(), opt_kind);
+                        }
                     }
                 }
                 // E11: inside a propagation-carrying conversion the `?`
