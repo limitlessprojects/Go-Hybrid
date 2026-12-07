@@ -55,6 +55,7 @@ impl Emitter {
     /// type-elided struct literal inherits the context's type — a map
     /// literal's VALUE type, a slice literal's ELEM type. The elision is
     /// Go's own composite-literal sugar; the emitter fills in the head.
+    /// Builtin option constructors also use a declared option payload type.
     /// Everything else emits exactly like emit_expr.
     pub fn emit_expr_exp(
         &mut self,
@@ -63,6 +64,9 @@ impl Emitter {
         expected: Option<&TypeExpr>,
     ) -> Result<String, EmitError> {
         if let Some(exp) = expected {
+            if let Some(call) = self.emit_contextual_some(e, exp)? {
+                return Ok(call);
+            }
             // `Paren` is semantically transparent: `({replicas: 2})` in a
             // map-value or slice-elem slot still has to inherit the expected
             // type's head, or the elided literal falls through to the
@@ -137,6 +141,54 @@ impl Emitter {
             }
         }
         self.emit_expr(e, min_prec)
+    }
+
+    /// Go infers a generic call's type from its arguments, not the slot it
+    /// initializes. Hybrid's option constructor can instead take its payload
+    /// type from the declared slot. Uncontextualized and shadowed calls are
+    /// left to normal inference.
+    pub(crate) fn emit_contextual_some(
+        &mut self,
+        e: &Expr,
+        expected: &TypeExpr,
+    ) -> Result<Option<String>, EmitError> {
+        let call = Self::unwrap_parens(e);
+        if self.expr_temps.contains_key(&Self::expr_key(e))
+            || self.expr_temps.contains_key(&Self::expr_key(call))
+        {
+            return Ok(None);
+        }
+        let Expr::Call { callee, args, .. } = call else {
+            return Ok(None);
+        };
+        let [arg] = args.as_slice() else {
+            return Ok(None);
+        };
+        if arg.name.is_some() || arg.spread
+            || !matches!(Self::unwrap_parens(callee), Expr::Ident { name, .. } if name == "some")
+            || !self.is_unshadowed_builtin("some")
+        {
+            return Ok(None);
+        }
+        let TypeExpr::Option { elem, .. } = self.n5_resolve_alias(expected) else {
+            return Ok(None);
+        };
+        let ty = self.type_text(&elem);
+        if let Expr::Lit { kind, .. } = Self::unwrap_parens(&arg.value) {
+            let default = match kind {
+                LitKind::Int(_) => "int",
+                LitKind::Float(_) => "float64",
+                LitKind::Bool(_) => "bool",
+                LitKind::Str(_) | LitKind::RawStr(_) => "string",
+                LitKind::Char(_) => "rune",
+                LitKind::Nil => "",
+            };
+            if ty == default {
+                return Ok(None);
+            }
+        }
+        let val = self.emit_expr_exp(&arg.value, 0, Some(&elem))?;
+        Ok(Some(format!("some[{ty}]({val})")))
     }
 
     fn top_prec(&self, e: &Expr) -> u8 {
@@ -497,6 +549,10 @@ impl Emitter {
                     closure_conv = self.result_conv_key(&results[0].ty);
                 }
                 let saved_opt = std::mem::replace(&mut self.cur_option_result, closure_opt);
+                let saved_result_types = std::mem::replace(
+                    &mut self.cur_fn_result_types,
+                    results.iter().map(|r| r.ty.clone()).collect(),
+                );
                 let saved_conv = std::mem::replace(&mut self.cur_fn_conv_result, closure_conv);
                 // Labels do not cross func boundaries: a labeled break/continue
                 // must find its loop INSIDE the literal — reset the depth so
@@ -529,6 +585,7 @@ impl Emitter {
                 self.in_main_closure = saved_main_closure;
                 self.cur_fn_error_returns = saved_err_returns;
                 self.cur_option_result = saved_opt;
+                self.cur_fn_result_types = saved_result_types;
                 self.cur_fn_conv_result = saved_conv;
                 self.for_depth = saved_for_depth;
                 self.handler_writer = saved_writer;
