@@ -1514,6 +1514,24 @@ impl<'a> Collector<'a> {
                 .find_map(|a| self.typed_value_scalar(&a.value));
             return Some(vec![res_scalar]);
         }
+        if (name == "real" || name == "imag") && args.len() == 1 {
+            let res = match self.typed_value_scalar(&args[0].value) {
+                Some("complex64") => Some("float32"),
+                Some("complex128") => Some("float64"),
+                _ => None,
+            };
+            return Some(vec![res]);
+        }
+        if name == "complex" && args.len() == 2 {
+            let s0 = self.typed_value_scalar(&args[0].value);
+            let s1 = self.typed_value_scalar(&args[1].value);
+            let res = match s0.or(s1) {
+                Some("float32") => Some("complex64"),
+                Some("float64") => Some("complex128"),
+                _ => None,
+            };
+            return Some(vec![res]);
+        }
         if args.len() == 1
             && !self.ck.structs.contains_key(name.as_str())
             && !self.ck.enums.contains_key(name.as_str())
@@ -9692,13 +9710,26 @@ impl<'a> Collector<'a> {
                         ),
                         "argument to `real` or `imag` must be a complex number (`complex64` or `complex128`)",
                     );
+                } else if let Some(scalar) = self.typed_value_scalar(op) {
+                    if !matches!(scalar, "complex64" | "complex128") {
+                        self.emit_e1002(
+                            op.span(),
+                            format!(
+                                "invalid argument `{}` (type `{scalar}`) for built-in `{name}` — Go refuses `invalid argument: {} (must be complex)` (HYB-E1002)",
+                                op.render(),
+                                op.render()
+                            ),
+                            "argument to `real` or `imag` must be a complex number (`complex64` or `complex128`)",
+                        );
+                    }
                 }
             }
             "complex" => {
                 if args.len() != 2 {
                     return; // arity handled by builtins.rs
                 }
-                for arg in args {
+                let mut typed_floats: [Option<&'static str>; 2] = [None, None];
+                for (idx, arg) in args.iter().enumerate() {
                     let ak = self.kind_of_expr(&arg.value);
                     if matches!(
                         ak,
@@ -9722,6 +9753,31 @@ impl<'a> Collector<'a> {
                                 arg.value.render()
                             ),
                             "arguments to `complex` must be floating-point numbers (`float32` or `float64`)",
+                        );
+                    } else if let Some(scalar) = self.typed_value_scalar(&arg.value) {
+                        if matches!(scalar, "float32" | "float64") {
+                            typed_floats[idx] = Some(scalar);
+                        } else {
+                            self.emit_e1002(
+                                arg.value.span(),
+                                format!(
+                                    "invalid argument `{}` (type `{scalar}`) in `complex` — Go refuses `invalid argument: {} (must be float)` (HYB-E1002)",
+                                    arg.value.render(),
+                                    arg.value.render()
+                                ),
+                                "arguments to `complex` must be floating-point numbers (`float32` or `float64`)",
+                            );
+                        }
+                    }
+                }
+                if let (Some(s0), Some(s1)) = (typed_floats[0], typed_floats[1]) {
+                    if s0 != s1 {
+                        self.emit_e1002(
+                            span,
+                            format!(
+                                "mismatched types `{s0}` and `{s1}` in `complex` — Go refuses `mismatched types {s0} and {s1}` (HYB-E1002)"
+                            ),
+                            "both arguments to `complex` must have the same floating-point type (`float32` or `float64`)",
                         );
                     }
                 }
