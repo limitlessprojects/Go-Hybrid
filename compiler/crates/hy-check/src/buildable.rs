@@ -5000,6 +5000,16 @@ impl<'a> Collector<'a> {
             );
             return;
         }
+        if args[0].spread {
+            self.emit_e1002(
+                span,
+                format!(
+                    "invalid use of `...` in conversion to `{name}` — Go refuses `cannot use ... in conversion to {name}` (HYB-E1002)"
+                ),
+                "a type conversion has the form `T(x)`: variadic spread `...` is not allowed",
+            );
+            return;
+        }
         let arg = &args[0].value;
         self.check_single_value_position(arg, "a type conversion", /*binding_position=*/ false);
 
