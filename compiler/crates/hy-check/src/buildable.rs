@@ -3646,7 +3646,8 @@ impl<'a> Collector<'a> {
                 );
             }
             (n, Some(inner)) if n > 0 => {
-                let got = split_top_level_type_args(inner).len();
+                let args = split_top_level_type_args(inner);
+                let got = args.len();
                 if got != n {
                     self.emit_e1002(
                         span,
@@ -3656,9 +3657,103 @@ impl<'a> Collector<'a> {
                         ),
                         "supply one type argument per declared type parameter on the struct",
                     );
+                } else {
+                    for (tp, arg_ty) in tparams.iter().zip(args.iter()) {
+                        if self.struct_type_param_requires_comparable(head, &tp.name, 0) {
+                            if let Some(noun) = self.incomparable_type_noun(arg_ty) {
+                                self.emit_e1002(
+                                    span,
+                                    format!(
+                                        "invalid type argument `{arg_ty}` for `{}` in `{name}`: {noun} does not satisfy `comparable` (HYB-E1002)",
+                                        tp.name
+                                    ),
+                                    "type parameters constrained by `comparable` (or used as `map` keys / `set` elements) require a comparable type",
+                                );
+                            }
+                        }
+                    }
                 }
             }
             _ => {}
+        }
+    }
+
+    fn struct_type_param_requires_comparable(
+        &self,
+        struct_name: &str,
+        param_name: &str,
+        depth: usize,
+    ) -> bool {
+        if depth > 4 {
+            return false;
+        }
+        if let Some(tparams) = self.ck.struct_type_params.get(struct_name) {
+            if tparams
+                .iter()
+                .any(|tp| tp.name == param_name && tp.constraint.as_deref() == Some("comparable"))
+            {
+                return true;
+            }
+        }
+        let Some(fields) = self.ck.structs.get(struct_name) else {
+            return false;
+        };
+        fields
+            .iter()
+            .any(|(_, fty)| self.ty_uses_param_as_comparable(fty, param_name, depth + 1))
+    }
+
+    fn ty_uses_param_as_comparable(
+        &self,
+        ty: &TypeExpr,
+        param_name: &str,
+        depth: usize,
+    ) -> bool {
+        if depth > 6 {
+            return false;
+        }
+        match ty {
+            TypeExpr::Map { key, value, .. } => {
+                matches!(&**key, TypeExpr::Named { name, .. } if name == param_name)
+                    || self.ty_uses_param_as_comparable(key, param_name, depth + 1)
+                    || self.ty_uses_param_as_comparable(value, param_name, depth + 1)
+            }
+            TypeExpr::Named { name, .. } => {
+                let Some(start) = name.find('[') else {
+                    return false;
+                };
+                if !name.ends_with(']') {
+                    return false;
+                }
+                let head = &name[..start];
+                let inner = &name[start + 1..name.len() - 1];
+                let args = split_top_level_type_args(inner);
+                if head == "set" && !self.ck.structs.contains_key("set") {
+                    return args.first().is_some_and(|a| a.trim() == param_name);
+                }
+                if let Some(sub_params) = self.ck.struct_type_params.get(head) {
+                    for (sub_tp, arg) in sub_params.iter().zip(args.iter()) {
+                        if arg.trim() == param_name
+                            && self.struct_type_param_requires_comparable(
+                                head,
+                                &sub_tp.name,
+                                depth + 1,
+                            )
+                        {
+                            return true;
+                        }
+                    }
+                }
+                false
+            }
+            TypeExpr::Slice { elem, .. }
+            | TypeExpr::Array { elem, .. }
+            | TypeExpr::Pointer { to: elem, .. }
+            | TypeExpr::Chan { elem, .. }
+            | TypeExpr::Option { elem, .. } => {
+                self.ty_uses_param_as_comparable(elem, param_name, depth + 1)
+            }
+            TypeExpr::Fn { .. } => false,
         }
     }
 
