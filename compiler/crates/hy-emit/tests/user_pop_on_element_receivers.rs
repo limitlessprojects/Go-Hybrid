@@ -416,3 +416,159 @@ fn main() {
 "#;
     assert_eq!(go_run("j", src), "1\n");
 }
+
+/// A method expression `box.get(b)` types as the method's result: `r.pop()`
+/// is a method call and `g.mu.lock()` keeps `Lock` casing.
+#[test]
+fn method_expression_results_type_through_the_method() {
+    let src = r#"package main
+
+struct result {
+    n int
+    mu sync.mutex
+}
+
+fn (r result) pop() int {
+    return r.n
+}
+
+struct box {
+    v int
+}
+
+fn (b box) get() result {
+    return result{n: b.v}
+}
+
+fn main() {
+    b := box{v: 7}
+    r := box.get(b)
+    fmt.println(r.pop())
+    g := box.get(b)
+    g.mu.lock()
+    g.mu.unlock()
+}
+"#;
+    assert_eq!(go_run("k", src), "7\n");
+}
+
+/// A generic call whose type args are not inferred (through `box[t]`, a
+/// fn-typed arg, `*t` addressing, a receive or a const) still types as
+/// its declared struct result, as before instantiation.
+#[test]
+fn uninferred_generic_results_keep_their_declared_struct() {
+    let src = r#"package main
+
+struct t {
+    n int
+}
+
+fn (x t) pop() int {
+    return x.n
+}
+
+struct box[u any] {
+    v u
+}
+
+fn get[t any](b box[t]) t {
+    return b.v
+}
+
+fn call[t any](f fn() t) t {
+    return f()
+}
+
+fn main() {
+    x := get(box[t]{v: t{n: 7}})
+    fmt.println(x.pop())
+    y := call(fn() t {
+        return t{n: 8}
+    })
+    fmt.println(y.pop())
+}
+"#;
+    assert_eq!(go_run("l", src), "7\n8\n");
+}
+
+#[test]
+fn array_reslices_infer_as_slices() {
+    let src = r#"package main
+
+struct t {
+    n int
+}
+
+fn (x t) pop() int {
+    return x.n
+}
+
+fn get[t any](x []t) t {
+    return x[0]
+}
+
+fn main() {
+    var arr [1]t
+    arr[0].n = 7
+    x := get(arr[:])
+    fmt.println(x.pop())
+}
+"#;
+    assert_eq!(go_run("m", src), "7\n");
+}
+
+#[test]
+fn implicitly_addressed_args_keep_the_declared_result() {
+    let src = r#"package main
+
+struct t {
+    n int
+}
+
+fn (x t) pop() int {
+    return x.n
+}
+
+fn get[t any](x *t) t {
+    var z t
+    return z
+}
+
+fn main() {
+    var v t
+    x := get(v)
+    fmt.println(x.pop())
+}
+"#;
+    assert_eq!(go_run("n", src), "0\n");
+}
+
+#[test]
+fn receives_and_consts_keep_the_declared_result() {
+    let src = r#"package main
+
+struct t {
+    n int
+}
+
+fn (x t) pop() int {
+    return x.n
+}
+
+fn id[t any](x t) t {
+    return x
+}
+
+const v = t{n: 8}
+
+fn main() {
+    ch := make(chan t, 1)
+    ch <- t{n: 7}
+    x := id(<-ch)
+    fmt.println(x.pop())
+    y := id(v)
+    fmt.println(y.pop())
+}
+"#;
+    assert_eq!(go_run("o", src), "7\n8\n");
+}

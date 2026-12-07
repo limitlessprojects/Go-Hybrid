@@ -1338,7 +1338,7 @@ impl Emitter {
         }
         if let Expr::Field { .. } = e {
             return self
-                .type_of(e)
+                .type_of_in(e, true)
                 .and_then(|t| self.binding_kind_of_ty(&t))
                 .unwrap_or(BindingKind::Plain);
         }

@@ -712,60 +712,80 @@ impl Emitter {
     /// verbatim, and died in `go build` with
     /// `has no field or method lock, but does have method Lock` (#1553).
     pub(crate) fn user_struct_name_of(&self, e: &Expr) -> Option<&str> {
-        self.ty_struct_name(&self.type_of(e)?)
+        self.ty_struct_name(&self.type_of_in(e, true)?)
     }
 
     /// Result type of a call to a user fn, associated fn or method
-    /// (`make_stats()`, `box.make_stats()`, `b.get_stats()`), generic
-    /// params instantiated from explicit type args, the call's args, or
-    /// the receiver's type; None when a param it needs stays unknown.
-    fn call_ret_ty(&self, callee: &Expr, args: &[CallArg]) -> Option<TypeExpr> {
+    /// (`make_stats()`, `box.make_stats()`, `b.get_stats()`, method
+    /// expression `box.get_stats(b)`), generic params instantiated from
+    /// explicit type args, the call's args, or the receiver's type. A param
+    /// that stays unknown gives None, or under `loose` the declared result
+    /// as written (the pre-instantiation typing of struct results).
+    fn call_ret_ty(&self, callee: &Expr, args: &[CallArg], loose: bool) -> Option<TypeExpr> {
         let callee_head = match Self::unwrap_parens(callee) {
             Expr::Index { base, .. } => Self::unwrap_parens(base),
             other => other,
         };
-        match callee_head {
+        let (sig, inst) = match callee_head {
             Expr::Ident { name, .. } => {
                 let (fn_head, targs) = split_type_args(name);
                 if self.local_vars.contains(fn_head) {
                     return None;
                 }
-                self.instantiate_fn(self.fn_rets.get(fn_head)?, targs, args)
+                let sig = self.fn_rets.get(fn_head)?;
+                (sig, self.fn_inst(sig, targs, args))
             }
             Expr::Field { base, name, .. } => {
                 let (head, targs) = split_type_args(name);
-                if let Some((recv_sn, inst)) = self.type_of(base).and_then(|t| self.struct_inst(&t))
-                {
-                    if let Some(sig) = self.method_rets.get(&format!("{recv_sn}.{head}")) {
-                        let n = sig.type_params.len();
-                        let inst = if inst.len() == n { inst } else { vec![None; n] };
-                        return Self::n5_substitute_type_params(&sig.ret, &sig.type_params, &inst);
+                let recv = self
+                    .type_of_in(base, loose)
+                    .and_then(|t| self.struct_inst(&t));
+                let method = recv.and_then(|(sn, inst)| {
+                    Some((self.method_rets.get(&format!("{sn}.{head}"))?, inst))
+                });
+                match (method, Self::unwrap_parens(base)) {
+                    (Some(m), _) => m,
+                    (None, Expr::Ident { name: pkg, .. })
+                        if !self.local_vars.contains(pkg) && !self.bindings.contains_key(pkg) =>
+                    {
+                        let key = format!("{pkg}.{head}");
+                        match self.method_rets.get(&key) {
+                            // Method expression: the receiver is the first arg.
+                            Some(sig) => {
+                                let recv =
+                                    args.first().and_then(|a| self.type_of_in(&a.value, loose));
+                                (
+                                    sig,
+                                    recv.and_then(|t| self.struct_inst(&t))
+                                        .map_or_else(Vec::new, |r| r.1),
+                                )
+                            }
+                            None => {
+                                let sig = self.fn_rets.get(&key)?;
+                                (sig, self.fn_inst(sig, targs, args))
+                            }
+                        }
                     }
+                    _ => return None,
                 }
-                if let Expr::Ident { name: pkg, .. } = Self::unwrap_parens(base) {
-                    if !self.local_vars.contains(pkg) && !self.bindings.contains_key(pkg) {
-                        let sig = self.fn_rets.get(&format!("{pkg}.{head}"))?;
-                        return self.instantiate_fn(sig, targs, args);
-                    }
-                }
-                None
             }
-            _ => None,
-        }
+            _ => return None,
+        };
+        let n = sig.type_params.len();
+        let inst = if inst.len() == n { inst } else { vec![None; n] };
+        Self::n5_substitute_type_params(&sig.ret, &sig.type_params, &inst)
+            .or_else(|| loose.then(|| sig.ret.clone()))
     }
 
-    /// `sig`'s result with its type params taken from the explicit type
-    /// args (`wrap[[]int]`), else inferred from the positional args.
-    fn instantiate_fn(
+    /// `sig`'s type args: explicit (`wrap[[]int]`), else inferred from the
+    /// positional args; unknown ones None.
+    fn fn_inst(
         &self,
         sig: &RetSig,
         targs: Option<&str>,
         args: &[CallArg],
-    ) -> Option<TypeExpr> {
+    ) -> Vec<Option<TypeExpr>> {
         let n = sig.type_params.len();
-        if n == 0 {
-            return Some(sig.ret.clone());
-        }
         let explicit = targs
             .and_then(|t| Self::parse_type_args(t.strip_prefix('[')?.strip_suffix(']')?))
             .filter(|a| a.len() == n);
@@ -780,7 +800,7 @@ impl Emitter {
                 }
             }
         }
-        Self::n5_substitute_type_params(&sig.ret, &sig.type_params, &inst)
+        inst
     }
 
     /// Bind the type params in param type `p` from arg type `a`
@@ -866,9 +886,16 @@ impl Emitter {
     }
 
     /// The type of `e` when the emitter can see it: a typed local, a struct
-    /// field (generic args substituted), an element, a literal,
+    /// field (generic args substituted), an element, a literal, a receive,
     /// `new`/`make`/`append`, a reslice, or a user fn/method result.
     pub(crate) fn type_of(&self, e: &Expr) -> Option<TypeExpr> {
+        self.type_of_in(e, false)
+    }
+
+    /// `type_of`; under `loose`, a call whose type args stay unknown types
+    /// as its declared result (struct receivers, fields and casing resolve
+    /// as they did before instantiation). Elements stay strict.
+    pub(crate) fn type_of_in(&self, e: &Expr, loose: bool) -> Option<TypeExpr> {
         match Self::unwrap_parens(e) {
             Expr::Ident { name, span } => self.var_type_expr.get(name).cloned().or_else(|| {
                 Some(TypeExpr::Named {
@@ -876,16 +903,22 @@ impl Emitter {
                     span: *span,
                 })
             }),
-            Expr::Try { operand, .. } | Expr::Move { operand, .. } => self.type_of(operand),
+            Expr::Try { operand, .. } | Expr::Move { operand, .. } => {
+                self.type_of_in(operand, loose)
+            }
             Expr::AddrOf { operand, span }
             | Expr::Unary {
                 op: UnOp::Addr,
                 operand,
                 span,
             } => Some(TypeExpr::Pointer {
-                to: Box::new(self.type_of(operand)?),
+                to: Box::new(self.type_of_in(operand, loose)?),
                 span: *span,
             }),
+            Expr::Receive { chan, .. } => match self.n5_resolve_alias(&self.type_of(chan)?) {
+                TypeExpr::Chan { elem, .. } => Some(*elem),
+                _ => None,
+            },
             Expr::StructLit { ty: Some(t), .. } => Some(t.clone()),
             v @ Expr::SliceLit {
                 elem: Some(t),
@@ -914,8 +947,14 @@ impl Emitter {
                 span: *span,
             }),
             Expr::Index { base, .. } => self.elem_ty_of(base),
-            Expr::Slice { base, .. } => self.type_of(base),
-            Expr::Field { base, name, .. } => self.field_ty(&self.type_of(base)?, name),
+            Expr::Slice { base, .. } => {
+                let t = self.type_of(base)?;
+                match self.n5_resolve_alias(&t) {
+                    TypeExpr::Array { elem, span, .. } => Some(TypeExpr::Slice { elem, span }),
+                    _ => Some(t),
+                }
+            }
+            Expr::Field { base, name, .. } => self.field_ty(&self.type_of_in(base, loose)?, name),
             Expr::Call { callee, args, .. } => match Self::unwrap_parens(callee) {
                 Expr::Ident { name: b, span } if b == "new" && self.is_unshadowed_builtin(b) => {
                     let to = TypeExpr::Named {
@@ -943,7 +982,7 @@ impl Emitter {
                         _ => self.type_of(a),
                     }
                 }
-                _ => self.call_ret_ty(callee, args),
+                _ => self.call_ret_ty(callee, args, loose),
             },
             _ => None,
         }
@@ -1023,7 +1062,11 @@ impl Emitter {
                 // typing — `stats.mu` and `o.sub.mu` resolve through the
                 // instantiated field type when it is shape-known (18:
                 // sync.mutex).
-                if let Some(mut cur) = self.type_of(e).as_ref().and_then(super::base_ty_name) {
+                if let Some(mut cur) = self
+                    .type_of_in(e, true)
+                    .as_ref()
+                    .and_then(super::base_ty_name)
+                {
                     for _ in 0..16 {
                         if let Some((k, _)) = super::shapes::SHAPES.iter().find(|(k, _)| *k == cur)
                         {
