@@ -116,8 +116,9 @@ fn main() {
     assert_eq!(go_run("b", src), "1\n2\n3\n4\n1\n5\n6 1\n7\n");
 }
 
-/// `arr []t` in `holder[t any]` names the type param, not the declared
-/// struct `t`: `x.arr[0]` is a `[]int` and `.pop()` is the slice helper.
+/// `arr []t` in `holder[t any]` and the result `[]t` of `wrap[t any]` name
+/// the type param, not the declared struct `t`: `x.arr[0]` and
+/// `wrap(…)[0]` are `[]int`, and `.pop()` is the slice helper.
 #[test]
 fn type_param_shadowing_a_struct_is_not_its_element() {
     let src = r#"package main
@@ -125,13 +126,18 @@ fn type_param_shadowing_a_struct_is_not_its_element() {
 struct t { n int }
 struct holder[t any] { arr []t }
 
+fn wrap[t any](x t) []t {
+    return []t{x}
+}
+
 fn main() {
     x := holder[[]int]{arr: [][]int{[]int{1, 2}}}
     fmt.println(x.arr[0].pop())
+    fmt.println(wrap([]int{3, 4})[0].pop())
     _ = t{n: 1}
 }
 "#;
-    assert_eq!(go_run("c", src), "2\n");
+    assert_eq!(go_run("c", src), "2\n4\n");
 }
 
 /// Element types flow through fn/method results (single and multi-value),

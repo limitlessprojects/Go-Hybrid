@@ -914,15 +914,36 @@ impl Emitter {
                 if result_shape(&f.results).0 == 0 {
                     return None;
                 }
+                let mut params = f.type_params.clone();
                 let key = match &f.receiver {
                     None => f.name.clone(),
                     Some(recv) => {
-                        let recv_sn = base_ty_name(&recv.ty)
-                            .and_then(|n| self.resolve_to_struct_name(&n))?;
+                        let recv_ty = base_ty_name(&recv.ty)?;
+                        let recv_sn = self.resolve_to_struct_name(&recv_ty)?;
+                        if let Some((_, args)) = recv_ty.split_once('[') {
+                            params.extend(args.trim_end_matches(']').split(',').map(|a| {
+                                TypeParam {
+                                    name: a.trim().to_string(),
+                                    constraint: None,
+                                }
+                            }));
+                        }
                         format!("{recv_sn}.{}", f.name)
                     }
                 };
-                Some((key, f.results.first()?.ty.clone()))
+                // A type param names no declared type: `fn mk[t any]() []t`
+                // must not type `mk[[]int]()[0]` as a struct `t`.
+                let ty = &f.results.first()?.ty;
+                let ret = if params.is_empty() {
+                    ty.clone()
+                } else {
+                    let blank = TypeExpr::Named {
+                        name: String::new(),
+                        span: f.span,
+                    };
+                    Self::n5_substitute_type_params(ty, &params, &vec![blank; params.len()])
+                };
+                Some((key, ret))
             })
             .collect();
         self.fn_shapes = file
