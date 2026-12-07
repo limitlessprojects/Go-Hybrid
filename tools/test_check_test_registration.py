@@ -510,5 +510,65 @@ class GuardMisuseTests(unittest.TestCase):
     def test_start_directory_escaping_repo_root_is_rejected(self):
         self.assertEqual(self.run_main("python3 -m unittest discover -s .. -p 'test_*.py'\n", ["tools/test_x.py"]), 1)
 
+
+class StepExecutionGuaranteeTests(unittest.TestCase):
+    def registered(self, workflow_text):
+        return guard.registered_discoveries(workflow_text)
+
+    def test_step_continue_on_error_true_does_not_register_tests(self):
+        workflow = (
+            "jobs:\n"
+            "  ci:\n"
+            "    steps:\n"
+            "      - continue-on-error: true\n"
+            "        run: python3 -m unittest discover -s tools -p test_soft.py -v\n"
+            "      - continue-on-error: false\n"
+            "        run: python3 -m unittest discover -s tools -p test_real.py -v\n"
+        )
+        self.assertEqual(self.registered(workflow), [("tools", "test_real.py")])
+
+    def test_job_continue_on_error_true_or_expr_does_not_register_tests(self):
+        for expr in ("true", "'true'", "${{ inputs.soft }}"):
+            with self.subTest(expr=expr):
+                workflow = (
+                    "jobs:\n"
+                    "  soft:\n"
+                    f"    continue-on-error: {expr}\n"
+                    "    steps:\n"
+                    "      - run: python3 -m unittest discover -s tools -p test_soft.py -v\n"
+                )
+                self.assertEqual(self.registered(workflow), [])
+
+        blocking = (
+            "jobs:\n"
+            "  hard:\n"
+            "    continue-on-error: false\n"
+            "    steps:\n"
+            "      - run: python3 -m unittest discover -s tools -p test_hard.py -v\n"
+        )
+        self.assertEqual(self.registered(blocking), [("tools", "test_hard.py")])
+
+    def test_disabled_if_false_step_or_job_does_not_register_tests(self):
+        for cond in ("false", "'false'", "${{ false }}", "${{  FALSE  }}"):
+            with self.subTest(cond=cond):
+                step_wf = (
+                    "jobs:\n"
+                    "  ci:\n"
+                    "    steps:\n"
+                    f"      - if: {cond}\n"
+                    "        run: python3 -m unittest discover -s tools -p test_off.py -v\n"
+                )
+                self.assertEqual(self.registered(step_wf), [])
+
+                job_wf = (
+                    "jobs:\n"
+                    "  ci:\n"
+                    f"    if: {cond}\n"
+                    "    steps:\n"
+                    "      - run: python3 -m unittest discover -s tools -p test_off.py -v\n"
+                )
+                self.assertEqual(self.registered(job_wf), [])
+
+
 if __name__ == "__main__":
     unittest.main()
