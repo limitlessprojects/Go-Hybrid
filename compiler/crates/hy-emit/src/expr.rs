@@ -557,7 +557,7 @@ impl Emitter {
             LitKind::Int(s) | LitKind::Float(s) => s.clone(),
             LitKind::Bool(b) => b.to_string(),
             LitKind::Str(s) => go_quote(s),
-            LitKind::RawStr(s) => format!("`{}`", s),
+            LitKind::RawStr(s) => go_raw_str(s),
             LitKind::Char(c) => format!("'\\U{:08x}'", *c as u32),
             LitKind::Nil => "nil".to_string(),
         }
@@ -1657,5 +1657,35 @@ impl Emitter {
             Ok(t) => t,
             Err(err) => format!("{} /* unsupported: {} */", e.render(), err.message),
         }
+    }
+}
+
+/// Emit a Go raw string literal, splitting out any U+FEFF (BOM) characters into
+/// `\\ufeff` double-quoted escapes joined with `+` so Go never sees a literal
+/// BOM mid-file (`invalid BOM in the middle of the file`, #4670).
+fn go_raw_str(s: &str) -> String {
+    if !s.contains('\u{feff}') {
+        return format!("`{}`", s);
+    }
+    let mut parts: Vec<String> = Vec::new();
+    let mut i = 0usize;
+    while i < s.len() {
+        if s[i..].starts_with('\u{feff}') {
+            let mut count = 0usize;
+            while i < s.len() && s[i..].starts_with('\u{feff}') {
+                count += 1;
+                i += '\u{feff}'.len_utf8();
+            }
+            parts.push(format!("\"{}\"", "\\ufeff".repeat(count)));
+        } else {
+            let next = s[i..].find('\u{feff}').map(|o| i + o).unwrap_or(s.len());
+            parts.push(format!("`{}`", &s[i..next]));
+            i = next;
+        }
+    }
+    if parts.len() == 1 {
+        parts.pop().unwrap()
+    } else {
+        format!("({})", parts.join(" + "))
     }
 }
