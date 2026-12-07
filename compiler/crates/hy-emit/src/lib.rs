@@ -315,8 +315,10 @@ pub enum BindingKind {
     /// `os.Stdout.Write(b)`.
     Bytes,
     /// Bound to a channel (param type or `make(chan …)`) — single-var
-    /// `for v in ch` ranges the VALUE directly; slices/maps need `_, v`.
+    /// `for v in ch` ranges the received value directly.
     Chan,
+    /// A channel whose received value is a map, including map aliases.
+    ChanMap,
     /// Bound to a set (`set[T]`) — `len(s)` / `delete(s, v)` / `for v in s`.
     Set,
     /// Bound to a map (`map[K]V` param/local/result or `make(map…)`) —
@@ -1757,8 +1759,6 @@ impl Emitter {
             self.shadow_local_name(&p.name);
             if let Some(kind) = self.binding_kind_of_ty(&p.ty) {
                 self.bindings.insert(p.name.clone(), kind);
-            } else if matches!(self.resolve_type_alias(&p.ty), TypeExpr::Chan { .. }) {
-                self.bindings.insert(p.name.clone(), BindingKind::Chan);
             }
             if self.is_pointer_ty(&p.ty) {
                 self.pointer_vars.insert(p.name.clone());
@@ -1814,8 +1814,12 @@ impl Emitter {
             TypeExpr::Pointer { to, .. } => self.resolve_type_alias(to),
             other => other,
         };
-        if matches!(t, TypeExpr::Chan { .. }) {
-            return Some(BindingKind::Chan);
+        if let TypeExpr::Chan { elem, .. } = t {
+            return Some(if matches!(self.resolve_type_alias(elem), TypeExpr::Map { .. }) {
+                BindingKind::ChanMap
+            } else {
+                BindingKind::Chan
+            });
         }
         if matches!(t, TypeExpr::Map { .. }) {
             return Some(BindingKind::Map);
