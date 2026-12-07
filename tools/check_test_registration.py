@@ -49,7 +49,31 @@ PYTHON_FLAGS_RE = re.compile(r"-[bBdEIOPqRsSuvx]+\Z")
 
 
 def shell_words(line):
-    lexer = shlex.shlex(line, posix=True, punctuation_chars=";&|<>()")
+    # shlex treats every unquoted '#' as a comment. Shells only start a
+    # comment at a token boundary, including after a control operator.
+    operators = ";&|<>()"
+    boundary = True
+    quote = None
+    escaped = False
+    for index, char in enumerate(line):
+        if escaped:
+            escaped = False
+        elif char == "\\" and quote != "'":
+            escaped = True
+        elif quote:
+            if char == quote:
+                quote = None
+        elif char in ("'", '"'):
+            quote = char
+        elif char == "#" and boundary:
+            line = line[:index]
+            break
+        elif char in " \t" or char in operators:
+            boundary = True
+            continue
+        boundary = False
+    lexer = shlex.shlex(line, posix=True, punctuation_chars=operators)
+    lexer.commenters = ""
     lexer.whitespace_split = True
     return list(lexer)
 
