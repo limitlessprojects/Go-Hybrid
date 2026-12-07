@@ -9187,6 +9187,7 @@ impl<'a> Collector<'a> {
             name,
             "len" | "cap" | "close" | "delete" | "min" | "max" | "clear" | "copy"
                 | "real" | "imag" | "complex"
+                | "panic" | "print" | "println" | "make" | "new" | "recover"
         ) && args.iter().any(|a| a.spread)
         {
             self.emit_e1002(
