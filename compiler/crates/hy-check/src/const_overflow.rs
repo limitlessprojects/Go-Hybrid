@@ -428,6 +428,68 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Default-type overflow audit for one string-interpolation argument
+    /// (issue #5117). `"{expr}"` lowers to `fmt.Sprintf("%v", expr)`, so the
+    /// argument is an `interface{}` operand and Go assigns an untyped constant
+    /// its default type — but the variable-declaration wording of
+    /// `check_default_int_overflow` would misdescribe the position, so this
+    /// emits the same HYB-E6002 finding with interpolation-accurate notes.
+    fn check_interp_arg_overflow(&mut self, value: &Expr) {
+        let value = self.unwrap_some_call_arg(value, None).unwrap_or(value);
+        if !self.has_explicit_fixed_int_ty(None, value) {
+            let (lo, hi) = target_int_range();
+            match self.const_int_fold_expr(value, None) {
+                ConstFold::NotConst => {}
+                ConstFold::Val(v) if v >= lo && v <= hi => {}
+                ConstFold::Val(_) | ConstFold::TooBig => {
+                    let span = value.span();
+                    if !self.diags.iter().any(|d| d.code == "HYB-E6002" && d.span == span) {
+                        let msg = format!(
+                            "constant expression `{}` overflows default type `int` of a string interpolation argument (HYB-E6002)",
+                            value.render()
+                        );
+                        let notes = vec![
+                            "why: an interpolation argument lowers to `fmt.Sprintf(\"%v\", …)`, an `interface{}` operand; Go assigns the untyped constant its default type `int` and rejects values outside the target int range, so an accepted Hybrid program would emit unbuildable Go (issue #228)"
+                                .to_string(),
+                            format!(
+                                "fix: use a value in [{}, {}], format an explicitly typed value (e.g. `int64(…)`), or keep the value out of the interpolation",
+                                lo, hi
+                            ),
+                        ];
+                        self.diags.push(
+                            Diagnostic::error("HYB-E6002", self.path.clone(), span, msg)
+                                .with_notes(notes),
+                        );
+                    }
+                }
+            }
+        }
+        if !self.expr_has_local_or_binder(value) && self.is_float_const_expr_at(value, None, 0) {
+            if let Some(f) = self.const_float_fold(value, None) {
+                if f.is_infinite() {
+                    let span = value.span();
+                    if !self.diags.iter().any(|d| d.code == "HYB-E6002" && d.span == span) {
+                        let msg = format!(
+                            "constant expression `{}` overflows default type `float64` of a string interpolation argument (HYB-E6002)",
+                            value.render()
+                        );
+                        let notes = vec![
+                            format!(
+                                "why: an interpolation argument lowers to `fmt.Sprintf(\"%v\", …)`, an `interface{{}}` operand; Go gives the untyped constant its default type `float64` and rejects `{}` (overflows), so an accepted Hybrid program would emit unbuildable Go (issue #683)",
+                                value.render()
+                            ),
+                            "fix: use a finite `float64` value in range, or format an explicitly typed value".to_string(),
+                        ];
+                        self.diags.push(
+                            Diagnostic::error("HYB-E6002", self.path.clone(), span, msg)
+                                .with_notes(notes),
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     /// Default `int` (or fixed-width) type that Go assigns to a non-`const`
     /// local variable declaration (`x := 1`, `var x = 1`, `let x = 1`) when no
     /// explicit type annotation is written (#3678).
@@ -831,6 +893,11 @@ impl<'a> Checker<'a> {
                 for p in parts {
                     if let InterpPart::Expr(e) = p {
                         self.check_expr_type_conversions(e);
+                        // `"{{1 << 63}}"` lowers to `fmt.Sprintf("%v", 1 << 63)`:
+                        // the interpolation argument is an `interface{}` position,
+                        // so Go assigns the untyped constant its default type and
+                        // rejects values outside it (issue #5117).
+                        self.check_interp_arg_overflow(e);
                     }
                 }
             }
