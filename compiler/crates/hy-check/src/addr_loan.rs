@@ -449,7 +449,7 @@ impl<'a> Checker<'a> {
             }
             PlaceKind::AddrOf { base } => {
                 if self.place_is_map_element_or_value_projection(st, base) {
-                    self.emit_map_slot_borrow_diag(place.span);
+                    self.emit_map_slot_borrow_diag(place.span, false);
                 } else {
                     let root = base.root();
                     if self.lookup_binding(st, root).is_some_and(|b| b.slot_loan) {
@@ -492,7 +492,8 @@ impl<'a> Checker<'a> {
         // shape test is on the map, not on the index.
         if !allow_slot_loan_root {
             if let Some(span) = self.map_slot_borrow_span(st, expr) {
-                self.emit_map_slot_borrow_diag(span);
+                let over_temporary = self.map_borrow_over_temporary(st, expr);
+                self.emit_map_slot_borrow_diag(span, over_temporary);
             }
         }
         if let Expr::AddrOf { operand, span }
@@ -695,6 +696,46 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Whether the map-slot borrow `e` (`&mk()["a"]`, `&map[..]{..}["a"]`,
+    /// `&(<-ch)["a"]`) is rooted at a temporary rather than a named map. The
+    /// verdict is the same either way; the message and fix-it are not (#5100).
+    fn map_borrow_over_temporary(&self, st: &FnState, e: &Expr) -> bool {
+        let operand = match unwrap_parens(e) {
+            Expr::AddrOf { operand, .. } => operand.as_ref(),
+            Expr::Unary {
+                op: hy_syntax::UnOp::Addr,
+                operand,
+                ..
+            } => operand.as_ref(),
+            _ => return false,
+        };
+        let mut cur: &Expr = unwrap_parens_and_move(operand);
+        loop {
+            match cur {
+                Expr::Index { base, .. } => match self.shape_of_expr(st, base) {
+                    TypeShape::Map(..) => {
+                        return matches!(
+                            unwrap_parens_and_move(base),
+                            Expr::Call { .. }
+                                | Expr::MapLit { .. }
+                                | Expr::StructLit { .. }
+                                | Expr::SliceLit { .. }
+                                | Expr::Receive { .. }
+                                | Expr::Lit { .. }
+                        )
+                    }
+                    TypeShape::Array(_) => cur = base.as_ref(),
+                    _ => return false,
+                },
+                Expr::Field { base, .. } => match self.shape_of_expr(st, base) {
+                    TypeShape::Struct(_) => cur = base.as_ref(),
+                    _ => return false,
+                },
+                _ => return false,
+            }
+        }
+    }
+
     fn is_map_element_or_value_projection(&self, st: &FnState, e: &Expr) -> bool {
         match unwrap_parens_and_move(e) {
             Expr::Index { base, .. } => match self.shape_of_expr(st, base) {
@@ -848,12 +889,35 @@ impl<'a> Checker<'a> {
     /// diagnostic per site: skip when another guard already reported this
     /// span (LOAN-ESCAPE O2 on `return &m[k]`, A6 borrow-in-field on
     /// `holder{p: &m[k]}`).
-    fn emit_map_slot_borrow_diag(&mut self, span: Span) {
+    fn emit_map_slot_borrow_diag(&mut self, span: Span, over_temporary: bool) {
         if self
             .diags
             .iter()
             .any(|d| d.severity == hy_diag::Severity::Error && d.span == span)
         {
+            return;
+        }
+        // #5100: same verdict, but the reason differs when the map itself is a
+        // temporary (`&mk()["a"]`, `&map[..]{..}["a"]`, `&(<-ch)["a"]`): the
+        // slot loan stores back through a *named* map, and a temporary has no
+        // name to store back through. Telling the author to "bind the loan to
+        // its own name" describes the code they already wrote.
+        if over_temporary {
+            let mut d = Diagnostic::error(
+                "HYB-E3104",
+                self.path.clone(),
+                span,
+                "`&m[k]` here has no lowering: the map is a temporary (a call result, a literal or a receive), and a map-slot loan stores back through a named map — Go cannot take the address of a map element".to_string(),
+            )
+            .with_notes(vec![
+                "the emitter lowers a slot loan to a copy of the slot plus a store-back at the binding's last use, so the map must be a name that outlives the loan".to_string(),
+                "the emitted program does not build: `invalid operation: cannot take address of m[k] (map index expression)`".to_string(),
+            ]);
+            d.fixits = vec![FixIt {
+                description: "bind the map to a variable first (`m := mk(); q := &m[\"a\"]`) and take the loan through that name".to_string(),
+                replacement: None,
+            }];
+            self.diags.push(d);
             return;
         }
         let mut d = Diagnostic::error(
@@ -1075,5 +1139,60 @@ fn main() {
             "got {:?}",
             loop_codes
         );
+    }
+
+    #[test]
+    fn temporary_map_root_names_the_temporary_5100() {
+        // #5100: `q := &mk()["a"]` is rejected (the verdict is right), but the
+        // message must say the map is a temporary and the fix-it must bind the
+        // map to a name first — the author's code already has the loan binding.
+        let ast = parse_file(
+            "inline.hy",
+            r#"struct pt { x int }
+fn mk() map[string]pt {
+    return map[string]pt{"a": pt{x: 1}}
+}
+fn main() {
+    q := &mk()["a"]
+    q.x = 6
+}
+"#,
+        )
+        .expect("must parse");
+        let res = check_file(&ast);
+        assert_eq!(res.verdict, Verdict::Reject);
+        let d = res
+            .diagnostics
+            .iter()
+            .find(|d| d.code == "HYB-E3104" && d.severity == Severity::Error)
+            .expect("E3104 for a temporary map root");
+        assert!(
+            d.message.contains("temporary"),
+            "message must name the temporary: {}",
+            d.message
+        );
+        assert_eq!(d.fixits.len(), 1);
+        assert!(
+            d.fixits[0]
+                .description
+                .contains("bind the map to a variable first"),
+            "fix-it was {:?}",
+            d.fixits[0].description
+        );
+
+        // The named-map case (`p := &m["a"]`) keeps the original lowering.
+        let named_ast = parse_file(
+            "inline.hy",
+            r#"struct pt { x int }
+fn main() {
+    m := map[string]pt{"a": pt{x: 1}}
+    p := &m["a"]
+    fmt.println(p.x)
+}
+"#,
+        )
+        .expect("must parse");
+        let named = check_file(&named_ast);
+        assert_eq!(named.verdict, Verdict::Accept);
     }
 }
