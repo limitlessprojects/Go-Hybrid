@@ -768,6 +768,9 @@ impl<'a> Checker<'a> {
             PlaceKind::Index { base, index } => {
                 self.check_place_type_conversions(base);
                 self.check_expr_type_conversions(index);
+                // Assign-target index: `a[1 << 63] = 9` is the same default-`int`
+                // position as a read index (issue #5120).
+                self.check_default_int_overflow("assignment index", index, None);
             }
             PlaceKind::Field { base, .. } | PlaceKind::AddrOf { base } => {
                 self.check_place_type_conversions(base)
@@ -793,14 +796,20 @@ impl<'a> Checker<'a> {
             Expr::Index { base, index, .. } => {
                 self.check_expr_type_conversions(base);
                 self.check_expr_type_conversions(index);
+                // Go gives an untyped constant index its default `int` type and
+                // rejects out-of-range values (`1 << 63 ... overflows int`), so
+                // an accepted program would emit unbuildable Go (issue #5120).
+                self.check_default_int_overflow("slice or string index", index, None);
             }
             Expr::Slice { base, lo, hi, .. } => {
                 self.check_expr_type_conversions(base);
                 if let Some(lo) = lo {
                     self.check_expr_type_conversions(lo);
+                    self.check_default_int_overflow("slice bound", lo, None);
                 }
                 if let Some(hi) = hi {
                     self.check_expr_type_conversions(hi);
+                    self.check_default_int_overflow("slice bound", hi, None);
                 }
             }
             Expr::Call { callee, args, span } => {
