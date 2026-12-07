@@ -1969,10 +1969,7 @@ impl<'a> Collector<'a> {
             .map(|r| self.kind_of_ty(&r.ty, 0))
             .collect();
         let all_named = !f.results.is_empty() && f.results.iter().all(|r| r.name.is_some());
-        let error_tail = matches!(
-            f.results.last().map(|r| &r.ty),
-            Some(TypeExpr::Named { name, .. }) if name == "error"
-        );
+        let error_tail = f.results.last().is_some_and(|r| matches!(self.ck.resolve_type_alias(&r.ty), TypeExpr::Named { name, .. } if name == "error"));
         let Some(body) = &f.body else { return };
         self.push_scope();
         if let Some(r) = &f.receiver {
@@ -3258,10 +3255,7 @@ impl<'a> Collector<'a> {
                     .collect();
                 let all_named =
                     !results.is_empty() && results.iter().all(|r| r.name.is_some());
-                let error_tail = matches!(
-                    results.last().map(|r| &r.ty),
-                    Some(TypeExpr::Named { name, .. }) if name == "error"
-                );
+                let error_tail = results.last().is_some_and(|r| matches!(self.ck.resolve_type_alias(&r.ty), TypeExpr::Named { name, .. } if name == "error"));
                 let result_scalars: Vec<Option<&'static str>> =
                     results.iter().map(|r| self.scalar_of_ty(&r.ty)).collect();
                 let result_type_names: Vec<String> =
@@ -5095,10 +5089,7 @@ impl<'a> Collector<'a> {
                 };
                 // A `?` on a non-error result is an accepted Hybrid no-op; do
                 // not reinterpret it as a void unwrap.
-                if !matches!(
-                    results.last().map(|r| &r.ty),
-                    Some(TypeExpr::Named { name, .. }) if name == "error"
-                ) {
+                if !results.last().is_some_and(|r| matches!(self.ck.resolve_type_alias(&r.ty), TypeExpr::Named { name, .. } if name == "error")) {
                     return None;
                 }
                 let res = self.call_result_kinds(callee, args)?;
