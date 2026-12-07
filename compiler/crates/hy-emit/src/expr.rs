@@ -736,6 +736,9 @@ impl Emitter {
                 (sig, self.fn_inst(sig, targs, args))
             }
             Expr::Field { base, name, .. } => {
+                if self.is_slice_pop(base, name, args) {
+                    return self.elem_ty_of(base);
+                }
                 let (head, targs) = split_type_args(name);
                 if let Some(root) = self.assoc_fn_root(base, head) {
                     let sig = self.fn_rets.get(&format!("{root}.{head}"))?;
@@ -774,8 +777,9 @@ impl Emitter {
             }
             // Pre-instantiation typing: a bare param result (`t`, `*t`)
             // keeps its declared head; one nested in a generic result
-            // (`holder[t]`) blanks, keeping the struct but leaving the
-            // fields that need it unknown.
+            // (`holder[map[int]t]`) becomes `_`, which names no type: the
+            // struct and the map shape stay, the fields and elements that
+            // need it are unknown. Typing-only; never emitted.
             let mut head = &sig.ret;
             while let TypeExpr::Pointer { to, .. } = head {
                 head = to;
@@ -785,7 +789,7 @@ impl Emitter {
                 return Some(sig.ret.clone());
             }
             let blank = TypeExpr::Named {
-                name: String::new(),
+                name: "_".to_string(),
                 span: sig.ret.span(),
             };
             let inst: Vec<_> = inst
@@ -1268,6 +1272,12 @@ impl Emitter {
         }
     }
 
+    /// `base.pop()` is the builtin slice pop (`hy_pop(&base)`), not a user
+    /// method or associated fn.
+    fn is_slice_pop(&self, base: &Expr, name: &str, args: &[CallArg]) -> bool {
+        name == "pop" && args.is_empty() && !self.is_user_struct_expr(base)
+    }
+
     fn is_user_struct_expr(&self, e: &Expr) -> bool {
         match Self::unwrap_parens(e) {
             Expr::Ident { name, .. } => self.var_struct.contains_key(name),
@@ -1366,7 +1376,7 @@ impl Emitter {
 
         // --- slice `.pop()` → prelude helper (example 08's stack shape) ---
         if let Expr::Field { base, name, .. } = callee {
-            if name == "pop" && args.is_empty() && !self.is_user_struct_expr(base) {
+            if self.is_slice_pop(base, name, args) {
                 let peeled = Self::unwrap_parens(base);
                 if matches!(
                     peeled,

@@ -710,3 +710,61 @@ fn main() {
 "#;
     assert_eq!(go_run("s", src), "7 7\n");
 }
+
+/// `s.pop()` on a local `[][]int` is the builtin slice pop (as emitted),
+/// not the associated fn `s.pop() t`: `x` is `[]int`.
+#[test]
+fn slice_pop_types_ahead_of_a_same_named_assoc_fn() {
+    let src = r#"package main
+
+struct t {
+    n int
+}
+
+fn (x t) pop() int {
+    return x.n
+}
+
+fn s.pop() t {
+    return t{n: 1}
+}
+
+fn main() {
+    s := [][]int{[]int{1, 2}}
+    x := s.pop()
+    fmt.println(x.pop())
+}
+"#;
+    assert_eq!(go_run("t", src), "2\n");
+}
+
+/// An uninferred `holder[map[int]t]` result keeps `v`'s map shape (only
+/// `t` is unknown): `for k in ….v` ranges keys.
+#[test]
+fn unknown_params_keep_the_composite_around_them() {
+    let src = r#"package main
+
+type a = map[int]int
+
+struct holder[a any] {
+    v a
+}
+
+struct box[u any] {
+    v u
+}
+
+fn wrap[t any](b box[t]) holder[map[int]t] {
+    var h holder[map[int]t]
+    h.v = map[int]t{3: b.v}
+    return h
+}
+
+fn main() {
+    for k in wrap(box[int]{v: 9}).v {
+        fmt.println(k)
+    }
+}
+"#;
+    assert_eq!(go_run("u", src), "3\n");
+}
