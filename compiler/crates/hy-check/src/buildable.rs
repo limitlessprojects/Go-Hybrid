@@ -7540,6 +7540,34 @@ impl<'a> Collector<'a> {
         }
     }
 
+    fn is_integral_untyped_float_const(&self, expr: &Expr) -> bool {
+        if self.expr_has_non_const_local(expr) {
+            return false;
+        }
+        match unwrap_parens(expr) {
+            Expr::Lit {
+                kind: LitKind::Float(s),
+                ..
+            } => s
+                .replace('_', "")
+                .parse::<f64>()
+                .is_ok_and(|v| v.is_finite() && v.fract() == 0.0),
+            Expr::Unary { op, operand, .. } => {
+                matches!(op, UnOp::Neg)
+                    && (self.is_integral_untyped_float_const(operand)
+                        || self.is_untyped_int_const(operand))
+            }
+            Expr::Binary { op, lhs, rhs, .. } => {
+                matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul)
+                    && (self.is_integral_untyped_float_const(lhs)
+                        || self.is_untyped_int_const(lhs))
+                    && (self.is_integral_untyped_float_const(rhs)
+                        || self.is_untyped_int_const(rhs))
+            }
+            _ => false,
+        }
+    }
+
     fn is_non_const_local(&self, name: &str) -> bool {
         for layer in self.scopes.iter().rev() {
             if let Some(entry) = layer.get(name) {
@@ -8338,6 +8366,17 @@ impl<'a> Collector<'a> {
                                         name
                                     ),
                                     &format!("pass an integer or numeric expression to `time.{}`", name),
+                                );
+                            } else if self.kind_of_expr(&args[0].value) == OpKind::Float
+                                && !self.is_integral_untyped_float_const(&args[0].value)
+                            {
+                                self.emit_e1002(
+                                    span,
+                                    format!(
+                                        "`time.{}` requires an integer count (or integral untyped constant), found float (HYB-E1002)",
+                                        name
+                                    ),
+                                    "pass a whole count in a smaller unit, e.g. `time.milliseconds(int(secs * 1000))`",
                                 );
                             }
                         }
