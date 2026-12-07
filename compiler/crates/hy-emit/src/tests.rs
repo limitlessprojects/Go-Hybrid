@@ -1300,7 +1300,11 @@ fn set_insert_uses_prelude() {
         "set prelude:\n{}",
         go
     );
-    assert!(go.contains("seen := set[node_id]{}"), ":\n{}", go);
+    assert!(
+        go.contains("seen := set[node_id]{m: map[node_id]struct{}{}}"),
+        ":\n{}",
+        go
+    );
     assert!(go.contains("return seen.insert(3)"), ":\n{}", go);
 }
 
@@ -3119,3 +3123,73 @@ fn utf8_byte_escapes_emit_exact_utf8_strings_issue_1199() {
         go
     );
 }
+
+#[test]
+fn set_n5_zero_init_issue_5176() {
+    let src = "\
+type my_set = set[int]
+
+struct bag {
+    seen set[int]
+}
+
+fn add(s set[int], v int) {
+    _ = s.insert(v)
+}
+
+fn main() {
+    a := set[int]{}
+    var b set[int]
+    c := bag{}
+    d := new(set[int])
+    e := make([]set[int], 2)
+    f := [2]set[int]{}
+    var g my_set
+    add(a, 1)
+    add(b, 2)
+    add(c.seen, 3)
+    _ = d.insert(4)
+    add(e[0], 5)
+    add(f[0], 6)
+    add(g, 7)
+}
+";
+    let go = emit(src);
+    assert!(
+        go.contains("a := set[int]{m: map[int]struct{}{}}"),
+        "expected allocated set literal:\n{}",
+        go
+    );
+    assert!(
+        go.contains("b := set[int]{m: map[int]struct{}{}}")
+            || go.contains("var b set[int] = set[int]{m: map[int]struct{}{}}"),
+        "expected allocated var set:\n{}",
+        go
+    );
+    assert!(
+        go.contains("bag{seen: set[int]{m: map[int]struct{}{}}}"),
+        "expected allocated struct field set:\n{}",
+        go
+    );
+    assert!(
+        go.contains("d := &set[int]{m: map[int]struct{}{}}"),
+        "expected allocated new(set[int]):\n{}",
+        go
+    );
+    assert!(
+        go.contains("hy_n5_make(func() set[int] { return set[int]{m: map[int]struct{}{}} }, 2)"),
+        "expected allocated make([]set[int], 2):\n{}",
+        go
+    );
+    assert!(
+        go.contains("[2]set[int]") && go.contains("hyArr[hyIdx] = set[int]{m: map[int]struct{}{}}"),
+        "expected allocated [2]set[int]{{}}:\n{}",
+        go
+    );
+    assert!(
+        go.contains("my_set{m: map[int]struct{}{}}"),
+        "expected allocated type-aliased set:\n{}",
+        go
+    );
+}
+

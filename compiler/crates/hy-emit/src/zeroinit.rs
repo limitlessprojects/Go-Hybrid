@@ -65,7 +65,29 @@ impl Emitter {
                 let (init, arr) = (self.n5_zero_init_at(&elem, depth + 1)?, self.type_text(ty));
                 Some(format!("func() (hyArr {arr}) {{ for hyIdx := range hyArr {{ hyArr[hyIdx] = {init} }}; return hyArr }}()"))
             }
-            TypeExpr::Named { name, .. } => {
+            TypeExpr::Named { name, span } => {
+                // T9 / N5 (#5176): prelude `set[T]` wraps `map[T]struct{}`.
+                // Allocate its map at every N5 zero-value site so an empty set
+                // passed by value or copied shares inserts with its caller
+                // just like `map[K]V` does.
+                if !self.n5_structs.contains_key("set")
+                    && !self.n5_generic_structs.contains_key("set")
+                    && name.starts_with("set[")
+                    && name.ends_with(']')
+                {
+                    let resolved_text = self.type_text(&TypeExpr::Named { name, span });
+                    if let Some(go_elem) = resolved_text
+                        .strip_prefix("set[")
+                        .and_then(|s| s.strip_suffix(']'))
+                    {
+                        return Some(format!(
+                            "{}{{m: map[{}]struct{{}}{{}}}}",
+                            self.type_text(ty),
+                            go_elem
+                        ));
+                    }
+                    return None;
+                }
                 let fields = self.n5_structs.get(&name)?.clone();
                 let extra = self.n5_missing_fields_at(&fields, &BTreeSet::new(), depth + 1);
                 if extra.is_empty() {
