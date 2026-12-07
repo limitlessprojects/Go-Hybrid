@@ -127,7 +127,10 @@ impl ChannelLivenessChecker {
     }
 
     fn check_fn(&mut self, f: &FnDecl) {
-        self.push_scope();
+        self.scope_stack.clear();
+        self.scope_stack.push(ScopeState::default());
+        self.cap_to_pipe.clear();
+        self.pipes_all.clear();
         if let Some(body) = &f.body {
             for stmt in &body.stmts {
                 self.check_stmt(stmt);
