@@ -58,9 +58,7 @@ def is_checkable(target):
     if not target or target.startswith(("#", "http://", "https://", "mailto:")):
         return False
     path = target.split("#", 1)[0]
-    if not path:
-        return False
-    return "/" in path or Path(path).suffix.lower() in CHECKED_SUFFIXES
+    return bool(path)
 
 
 def verdict_of(path):
