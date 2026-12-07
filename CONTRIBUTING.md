@@ -37,8 +37,9 @@ the repo runs.
 ## Pull requests
 
 1. Small and focused beats large and sweeping.
-2. `cargo test --workspace`, the corpus, and the differential loop must be
-   green locally, then green on our GitHub Actions before final review.
+2. From the repository root, run `make test-quick` for the compiler workspace
+   tests, the corpus, and the differential loop. All three must pass locally and
+   on GitHub Actions before final review.
 3. Grammar or checker changes need a SPEC-LANGUAGE note and a corpus or
    test pin. Verdict changes go through a logged amendment.
 4. Every PR gets a written reply, merged or not. No silent closes.
