@@ -15,6 +15,8 @@ build throwaway trees and pin every failure mode the guard claims to catch:
   - an evidence link that does not resolve
   - the doc's table drifting from the table it is rendered from
   - a doc without the generated-table markers
+  - a row that is not an object, or omits a key the renderer indexes (guard
+    misuse, exit 2 — not a traceback)
 and the clean case, where the table, the registry, the corpus and the doc agree.
 """
 import importlib.util
@@ -277,6 +279,20 @@ class Doc(unittest.TestCase):
         )
         self.assertIn("differs from the table rendered", joined(problems_of(root)))
 
+    def test_hand_edited_row_is_named_with_its_rendered_replacement(self):
+        tmp, root = build()
+        self.addCleanup(tmp.cleanup)
+        doc_path = root / "GUARANTEES.md"
+        doc_path.write_text(
+            doc_path.read_text(encoding="utf-8").replace("**Guaranteed**: something", "**Guaranteed**: something else"),
+            encoding="utf-8",
+        )
+        text = joined(problems_of(root))
+        self.assertIn("row 1 drifted", text)
+        self.assertIn("document: | 1 |", text)
+        self.assertIn("rendered: | 1 |", text)
+        self.assertIn("**Guaranteed**: something else", text)
+
     def test_markers_removed_from_the_doc(self):
         tmp, root = build()
         self.addCleanup(tmp.cleanup)
@@ -316,6 +332,36 @@ class Misuse(unittest.TestCase):
         table_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
         with self.assertRaises(MOD.Misuse):
             MOD.check(root, table_path)
+
+    def test_row_missing_rendered_key_is_misuse(self):
+        tmp, root = build()
+        self.addCleanup(tmp.cleanup)
+        table_path = root / "guarantees.json"
+        data = json.loads(table_path.read_text(encoding="utf-8"))
+        del data["rows"][0]["surface"]
+        table_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        with self.assertRaises(MOD.Misuse) as cm:
+            MOD.check(root, table_path)
+        self.assertIn("surface", str(cm.exception))
+
+    def test_null_row_is_misuse(self):
+        tmp, root = build()
+        self.addCleanup(tmp.cleanup)
+        table_path = root / "guarantees.json"
+        data = json.loads(table_path.read_text(encoding="utf-8"))
+        data["rows"][0] = None
+        table_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        with self.assertRaises(MOD.Misuse):
+            MOD.check(root, table_path)
+
+    def test_main_reports_missing_rendered_key_with_exit_2(self):
+        tmp, root = build()
+        self.addCleanup(tmp.cleanup)
+        table_path = root / "guarantees.json"
+        data = json.loads(table_path.read_text(encoding="utf-8"))
+        del data["rows"][0]["id"]
+        table_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        self.assertEqual(MOD.main(["--root", str(root)]), 2)
 
     def test_main_reports_misuse_with_exit_2(self):
         tmp, root = make_tree({"guarantees.json": "{not json"})

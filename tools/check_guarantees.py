@@ -33,7 +33,8 @@ below runs against the repository as it is on disk:
   unclaimed   every `unclaimed` key must still exist in the registry
   links       relative markdown links in an evidence cell must resolve
   doc         the rendered table must equal the table in GUARANTEES.md, so the
-              document cannot be edited by hand out of step with the table
+              document cannot be edited by hand out of step with the table; a
+              drift names the stale row and shows its rendered replacement
 
 Usage:
     python3 tools/check_guarantees.py                  # verify table + doc
@@ -67,6 +68,7 @@ VERDICT_RE = re.compile(
 DIAGNOSTIC_RE = re.compile(r"^//[ \t]*EXPECTED-DIAGNOSTIC:[ \t]*(HYB-E\d+)", re.M)
 LINK_RE = re.compile(r"\]\(([^)\s]+)\)")
 CORPUS_PATH_RE = re.compile(r"tests/checker-corpus/[A-Za-z0-9._-]+\.hy")
+ROW_LINE_RE = re.compile(r"^\|\s*(\d+)\s*\|")
 
 EXPECT_DIRECTION = {
     "accept": "ACCEPT",
@@ -77,6 +79,13 @@ EXPECT_DIRECTION = {
 
 class Misuse(Exception):
     """Guard misuse (exit 2), not a repository violation."""
+
+
+# Keys `render_table` indexes directly, so a row without one is guard misuse
+# (a traceback) rather than a table violation. `strength`/`rules`/`fixtures`
+# stay optional: the checker reports their absence as a problem where it
+# matters instead of aborting the whole run.
+ROW_KEYS = ("id", "surface", "does", "claim", "evidence_md")
 
 
 def load_table(path: Path) -> dict:
@@ -90,6 +99,15 @@ def load_table(path: Path) -> dict:
         raise Misuse(f"{path} is not valid JSON: {exc}") from exc
     if not isinstance(table, dict) or not isinstance(table.get("rows"), list):
         raise Misuse(f"{path} must be an object with a `rows` list")
+    for index, row in enumerate(table["rows"]):
+        if not isinstance(row, dict):
+            raise Misuse(
+                f"{path}: rows[{index}] is {type(row).__name__}, want an object"
+            )
+        for field in ROW_KEYS:
+            if field not in row:
+                ident = row.get("id", f"index {index}")
+                raise Misuse(f"{path}: row {ident} is missing `{field}`")
     return table
 
 
@@ -130,6 +148,35 @@ def render_table(table: dict) -> str:
         )
     lines.append(END)
     return "\n".join(lines) + "\n"
+
+
+def table_rows(block: str) -> dict[str, str]:
+    """The rendered row lines of a generated table block, keyed by claim id."""
+    rows: dict[str, str] = {}
+    for line in block.splitlines():
+        match = ROW_LINE_RE.match(line)
+        if match:
+            rows[match.group(1)] = line
+    return rows
+
+
+def describe_drift(current: str, rendered: str) -> list[str]:
+    """Name the stale row(s) and their rendered replacement (issue #4988)."""
+    have = table_rows(current)
+    want = table_rows(rendered)
+    details: list[str] = []
+    for key in sorted(set(have) | set(want), key=int):
+        old = have.get(key)
+        new = want.get(key)
+        if old == new:
+            continue
+        if old is None:
+            details.append(f"doc: row {key} is missing from the document; rendered row:\n  {new}")
+        elif new is None:
+            details.append(f"doc: row {key} is no longer generated; delete it from the document:\n  {old}")
+        else:
+            details.append(f"doc: row {key} drifted:\n  document: {old}\n  rendered: {new}")
+    return details
 
 
 def check(root: Path, table_path: Path, doc_override: str | None = None) -> list[str]:
@@ -246,6 +293,7 @@ def check(root: Path, table_path: Path, doc_override: str | None = None) -> list
                     f"doc: the table in {doc_rel} differs from the table rendered from "
                     f"{table_path.name} — run `python3 tools/check_guarantees.py --render`"
                 )
+                problems.extend(describe_drift(current, rendered))
         else:
             problems.append(
                 f"doc: {doc_rel} carries no generated-table markers — run --render once to adopt them"
