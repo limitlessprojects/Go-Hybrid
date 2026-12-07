@@ -448,6 +448,87 @@ fn pointer_receiver_stays_accepted() {
     accepts_without(RECEIVER_PTR_OK, "HYB-E2007");
 }
 
+#[test]
+fn alias_of_local_struct_receiver_is_accepted() {
+    let src = "\
+struct pt {
+    x int
+}
+
+type point = pt
+
+fn (p point) show() string {
+    return \"pt {p.x}\"
+}
+
+fn main() {
+    a := pt{x: 1}
+    var b point = a
+    fmt.println(b.show(), a.show(), a == b)
+}
+";
+    accepts_without(src, "HYB-E2007");
+}
+
+#[test]
+fn alias_declared_after_method_receiver_is_accepted() {
+    let src = "\
+struct pt {
+    x int
+}
+
+fn (p point) show() string {
+    return \"pt {p.x}\"
+}
+
+type point = pt
+
+fn main() {
+    a := pt{x: 1}
+    fmt.println(a.show())
+}
+";
+    accepts_without(src, "HYB-E2007");
+}
+
+#[test]
+fn duplicate_method_across_struct_and_alias_is_rejected() {
+    let src = "\
+struct pt {
+    x int
+}
+
+type point = pt
+
+fn (p pt) show() string {
+    return \"a\"
+}
+
+fn (p point) show() string {
+    return \"b\"
+}
+
+fn main() {
+}
+";
+    rejects_with(src, "HYB-E1003");
+}
+
+#[test]
+fn alias_of_primitive_receiver_stays_rejected() {
+    let src = "\
+type myint = int
+
+fn (x myint) bad() int {
+    return 0
+}
+
+fn main() {
+}
+";
+    rejects_with(src, "HYB-E2007");
+}
+
 // ---------------------------------------------------------------------------
 // E — array lengths (HYB-E6004)
 // ---------------------------------------------------------------------------
