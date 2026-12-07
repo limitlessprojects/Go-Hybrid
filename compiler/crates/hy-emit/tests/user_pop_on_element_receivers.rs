@@ -572,3 +572,141 @@ fn main() {
 "#;
     assert_eq!(go_run("o", src), "7\n8\n");
 }
+
+/// An uninferred `wrap(box[…]{…})` keeps its `*holder[t]` struct, but a
+/// field typed by the unknown `t` stays unknown, not the global `t`: no
+/// `.pop()` on a slice, no `Lock` casing on a user method, no map range.
+#[test]
+fn uninferred_generic_struct_results_leave_param_fields_unknown() {
+    let src = r#"package main
+
+struct t {
+    n int
+}
+
+fn (x t) pop() int {
+    return x.n
+}
+
+struct holder[a any] {
+    v a
+}
+
+struct box[u any] {
+    v u
+}
+
+fn wrap[t any](b box[t]) *holder[t] {
+    h := new(holder[t])
+    h.v = b.v
+    return h
+}
+
+fn main() {
+    fmt.println(wrap(box[[]int]{v: []int{9}}).v.pop())
+}
+"#;
+    assert_eq!(go_run("p", src), "9\n");
+}
+
+#[test]
+fn uninferred_param_fields_keep_user_method_casing() {
+    let src = r#"package main
+
+type t = sync.mutex
+
+struct lk {
+    n int
+}
+
+fn (l *lk) lock() {
+    l.n += 1
+}
+
+struct holder[a any] {
+    v a
+}
+
+struct box[u any] {
+    v u
+}
+
+fn wrap[t any](b box[t]) *holder[t] {
+    h := new(holder[t])
+    h.v = b.v
+    return h
+}
+
+fn main() {
+    h := wrap(box[lk]{v: lk{n: 1}})
+    wrap(box[lk]{v: lk{n: 1}}).v.lock()
+    h.v.lock()
+    fmt.println(h.v.n)
+}
+"#;
+    assert_eq!(go_run("q", src), "2\n");
+}
+
+#[test]
+fn uninferred_param_fields_range_as_their_value() {
+    let src = r#"package main
+
+type t = map[string]int
+
+struct holder[a any] {
+    v a
+}
+
+struct box[u any] {
+    v u
+}
+
+fn wrap[t any](b box[t]) *holder[t] {
+    h := new(holder[t])
+    h.v = b.v
+    return h
+}
+
+fn main() {
+    for x in wrap(box[[]int]{v: []int{9}}).v {
+        fmt.println(x)
+    }
+}
+"#;
+    assert_eq!(go_run("r", src), "9\n");
+}
+
+/// `box.get(b)` calls the associated fn `box.get` (as emitted), not the
+/// method `(b box) get()`: `r` is its `result`.
+#[test]
+fn assoc_fn_beats_same_named_method_in_typing() {
+    let src = r#"package main
+
+struct result {
+    n int
+}
+
+fn (r result) pop() int {
+    return r.n
+}
+
+struct box {
+    v int
+}
+
+fn (b box) get() int {
+    return b.v
+}
+
+fn box.get(b box) result {
+    return result{n: b.v}
+}
+
+fn main() {
+    b := box{v: 7}
+    r := box.get(b)
+    fmt.println(r.pop(), b.get())
+}
+"#;
+    assert_eq!(go_run("s", src), "7 7\n");
+}

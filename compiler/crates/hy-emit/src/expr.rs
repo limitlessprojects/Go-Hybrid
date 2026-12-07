@@ -737,44 +737,75 @@ impl Emitter {
             }
             Expr::Field { base, name, .. } => {
                 let (head, targs) = split_type_args(name);
-                let recv = self
+                if let Some(root) = self.assoc_fn_root(base, head) {
+                    let sig = self.fn_rets.get(&format!("{root}.{head}"))?;
+                    (sig, self.fn_inst(sig, targs, args))
+                } else if let Some(m) = self
                     .type_of_in(base, loose)
-                    .and_then(|t| self.struct_inst(&t));
-                let method = recv.and_then(|(sn, inst)| {
-                    Some((self.method_rets.get(&format!("{sn}.{head}"))?, inst))
-                });
-                match (method, Self::unwrap_parens(base)) {
-                    (Some(m), _) => m,
-                    (None, Expr::Ident { name: pkg, .. })
-                        if !self.local_vars.contains(pkg) && !self.bindings.contains_key(pkg) =>
-                    {
-                        let key = format!("{pkg}.{head}");
-                        match self.method_rets.get(&key) {
-                            // Method expression: the receiver is the first arg.
-                            Some(sig) => {
-                                let recv =
-                                    args.first().and_then(|a| self.type_of_in(&a.value, loose));
-                                (
-                                    sig,
-                                    recv.and_then(|t| self.struct_inst(&t))
-                                        .map_or_else(Vec::new, |r| r.1),
-                                )
-                            }
-                            None => {
-                                let sig = self.fn_rets.get(&key)?;
-                                (sig, self.fn_inst(sig, targs, args))
-                            }
-                        }
+                    .and_then(|t| self.struct_inst(&t))
+                    .and_then(|(sn, inst)| {
+                        Some((self.method_rets.get(&format!("{sn}.{head}"))?, inst))
+                    })
+                {
+                    m
+                } else {
+                    // Method expression `box.get(b)`: the receiver is the first arg.
+                    let Expr::Ident { name: pkg, .. } = Self::unwrap_parens(base) else {
+                        return None;
+                    };
+                    if self.local_vars.contains(pkg) || self.bindings.contains_key(pkg) {
+                        return None;
                     }
-                    _ => return None,
+                    let sig = self.method_rets.get(&format!("{pkg}.{head}"))?;
+                    let recv = args.first().and_then(|a| self.type_of_in(&a.value, loose));
+                    let inst = recv
+                        .and_then(|t| self.struct_inst(&t))
+                        .map_or_else(Vec::new, |r| r.1);
+                    (sig, inst)
                 }
             }
             _ => return None,
         };
         let n = sig.type_params.len();
         let inst = if inst.len() == n { inst } else { vec![None; n] };
-        Self::n5_substitute_type_params(&sig.ret, &sig.type_params, &inst)
-            .or_else(|| loose.then(|| sig.ret.clone()))
+        Self::n5_substitute_type_params(&sig.ret, &sig.type_params, &inst).or_else(|| {
+            if !loose {
+                return None;
+            }
+            // Pre-instantiation typing: a bare param result (`t`, `*t`)
+            // keeps its declared head; one nested in a generic result
+            // (`holder[t]`) blanks, keeping the struct but leaving the
+            // fields that need it unknown.
+            let mut head = &sig.ret;
+            while let TypeExpr::Pointer { to, .. } = head {
+                head = to;
+            }
+            let is_param = |n: &str| sig.type_params.iter().any(|p| p.name == n);
+            if matches!(head, TypeExpr::Named { name, .. } if is_param(name)) {
+                return Some(sig.ret.clone());
+            }
+            let blank = TypeExpr::Named {
+                name: String::new(),
+                span: sig.ret.span(),
+            };
+            let inst: Vec<_> = inst
+                .into_iter()
+                .map(|a| Some(a.unwrap_or_else(|| blank.clone())))
+                .collect();
+            Self::n5_substitute_type_params(&sig.ret, &sig.type_params, &inst)
+        })
+    }
+
+    /// `root` when `root.head(…)` calls the associated fn `root.head`
+    /// (mangled `root_head`); this wins over a method of the same name.
+    fn assoc_fn_root<'e>(&self, base: &'e Expr, head: &str) -> Option<&'e str> {
+        let Expr::Ident { name: root, .. } = Self::unwrap_parens(base) else {
+            return None;
+        };
+        (!self.is_unshadowed_pkg_root(root)
+            && !self.bindings.contains_key(root)
+            && self.assoc_fns.contains(&format!("{root}.{head}")))
+        .then_some(root.as_str())
     }
 
     /// `sig`'s type args: explicit (`wrap[[]int]`), else inferred from the
@@ -1372,27 +1403,22 @@ impl Emitter {
             _ => None,
         };
         if let Some((base, head, type_args)) = assoc_field_and_ta {
-            if let Expr::Ident { name: root, .. } = Self::unwrap_parens(base) {
-                if !self.is_unshadowed_pkg_root(root) && !self.bindings.contains_key(root) {
-                    let full = format!("{}.{}", root, head);
-                    if self.assoc_fns.contains(&full) {
-                        let translated_ta = type_args
-                            .as_deref()
-                            .map(|ta| self.translate_type_args_suffix(ta))
-                            .unwrap_or_default();
-                        let mut parts = Vec::new();
-                        for a in args {
-                            parts.push(self.emit_call_arg(a)?);
-                        }
-                        return Ok(format!(
-                            "{}_{}{}({})",
-                            root,
-                            head,
-                            translated_ta,
-                            parts.join(", ")
-                        ));
-                    }
+            if let Some(root) = self.assoc_fn_root(base, head) {
+                let translated_ta = type_args
+                    .as_deref()
+                    .map(|ta| self.translate_type_args_suffix(ta))
+                    .unwrap_or_default();
+                let mut parts = Vec::new();
+                for a in args {
+                    parts.push(self.emit_call_arg(a)?);
                 }
+                return Ok(format!(
+                    "{}_{}{}({})",
+                    root,
+                    head,
+                    translated_ta,
+                    parts.join(", ")
+                ));
             }
         }
 
