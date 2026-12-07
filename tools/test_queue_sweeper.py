@@ -6,10 +6,14 @@ dry mode it hard-fails on any non-GET request, which is the sweeper's
 "safe to run locally" promise."""
 import contextlib
 from datetime import datetime, timedelta, timezone
+import email.utils
 import importlib.util
 import io
+import json
+import os
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -17,6 +21,11 @@ SPEC = importlib.util.spec_from_file_location(
     "queue_sweeper", Path(__file__).with_name("queue_sweeper.py"))
 SWEEPER = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(SWEEPER)
+
+SNAPSHOT_SPEC = importlib.util.spec_from_file_location(
+    "queue_snapshot", Path(__file__).with_name("queue_snapshot.py"))
+SNAPSHOT = importlib.util.module_from_spec(SNAPSHOT_SPEC)
+SNAPSHOT_SPEC.loader.exec_module(SNAPSHOT)
 
 NOW = datetime(2026, 10, 24, 15, tzinfo=timezone.utc)
 CUTOFF = NOW - timedelta(days=SWEEPER.MIN_AGE)
@@ -177,6 +186,95 @@ class ReviewWindowPolicyTests(unittest.TestCase):
                 comment = self.writes[1][2]["body"]
                 self.assertIn(f"review window ({window} days)", comment)
                 self.assertNotIn("20 days", comment)
+
+
+class QueueSnapshotTests(unittest.TestCase):
+    def test_bare_filename_survey_out_saves_in_cwd(self):
+        pr_node = {
+            "number": 77,
+            "title": "Sample PR",
+            "createdAt": stamp(NOW - timedelta(hours=4)),
+            "updatedAt": stamp(NOW - timedelta(hours=1)),
+            "isDraft": False,
+            "author": {"login": "tester"},
+            "mergeable": "UNKNOWN",
+            "mergeStateStatus": "UNKNOWN",
+            "labels": {"nodes": []},
+            "comments": {"totalCount": 0},
+            "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": "SUCCESS"}}}]},
+        }
+        gql_page = {
+            "data": {
+                "repository": {
+                    "pullRequests": {
+                        "pageInfo": {"hasNextPage": False, "endCursor": None},
+                        "nodes": [pr_node],
+                    }
+                }
+            }
+        }
+
+        class FakeResp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return json.dumps({"mergeable": None, "mergeable_state": "unknown"}).encode("utf-8")
+
+        orig_cwd = os.getcwd()
+        with tempfile.TemporaryDirectory(prefix="snapshot-cwd-") as tmpdir:
+            os.chdir(tmpdir)
+            try:
+                with patch.dict(os.environ, {"GH_TOKEN": "offline-fixture", "SURVEY_OUT": "snapshot.json"}, clear=False), \
+                     patch.object(SNAPSHOT, "gql", return_value=gql_page), \
+                     patch.object(SNAPSHOT.urllib.request, "urlopen", return_value=FakeResp()), \
+                     patch.object(SNAPSHOT.time, "sleep"), \
+                     contextlib.redirect_stdout(io.StringIO()):
+                    SNAPSHOT.main()
+                out_file = Path(tmpdir) / "snapshot.json"
+                self.assertTrue(out_file.is_file())
+                data = json.loads(out_file.read_text(encoding="utf-8"))
+                self.assertEqual(len(data), 1)
+                self.assertEqual(data[0]["mergeable"], "UNKNOWN")
+            finally:
+                os.chdir(orig_cwd)
+
+    def test_classify_rest_mergeable_tri_state(self):
+        self.assertEqual(SNAPSHOT.classify_rest_mergeable(True), "MERGEABLE")
+        self.assertEqual(SNAPSHOT.classify_rest_mergeable(False), "CONFLICTING")
+        self.assertEqual(SNAPSHOT.classify_rest_mergeable(None), "UNKNOWN")
+
+    def test_graphql_errors_fail_without_overwriting_existing_snapshot(self):
+        with tempfile.TemporaryDirectory(prefix="snapshot-err-") as tmpdir:
+            out_file = Path(tmpdir) / "snapshot.json"
+            out_file.write_text('[{"number": 1}]', encoding="utf-8")
+            with patch.dict(os.environ, {"GH_TOKEN": "offline-fixture", "SURVEY_OUT": str(out_file)}, clear=False), \
+                 patch.object(SNAPSHOT, "gql", return_value={"errors": [{"message": "rate limit"}]}), \
+                 contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit):
+                    SNAPSHOT.main()
+            self.assertEqual(json.loads(out_file.read_text(encoding="utf-8")), [{"number": 1}])
+
+    def test_parse_retry_wait_numeric_http_date_and_malformed(self):
+        fixed_now = 1_700_000_000
+        self.assertEqual(SNAPSHOT.parse_retry_wait({"Retry-After": "30"}, now=fixed_now), 32)
+        future_date = email.utils.formatdate(fixed_now + 45, usegmt=True)
+        self.assertEqual(SNAPSHOT.parse_retry_wait({"Retry-After": future_date}, now=fixed_now), 47)
+        self.assertEqual(SNAPSHOT.parse_retry_wait({"X-RateLimit-Reset": str(fixed_now + 90)}, now=fixed_now), 92)
+        self.assertEqual(SNAPSHOT.parse_retry_wait({"Retry-After": "not-a-number"}, now=fixed_now), 120)
+        self.assertEqual(SNAPSHOT.parse_retry_wait({"Retry-After": "1200"}, now=fixed_now), 600)
+
+    def test_missing_tokens_exits_cleanly(self):
+        clean_env = {k: v for k, v in os.environ.items() if k not in ("GH_TOKEN", "GITHUB_TOKEN")}
+        with patch.dict(os.environ, clean_env, clear=True), \
+             patch.object(SNAPSHOT, "gql") as mock_gql:
+            with self.assertRaises(SystemExit) as cm:
+                SNAPSHOT.main()
+        self.assertIn("GH_TOKEN", str(cm.exception))
+        mock_gql.assert_not_called()
 
 
 if __name__ == "__main__":
