@@ -24,21 +24,21 @@ fn error_codes(r: &CheckResult) -> Vec<String> {
 fn const_set_insert_and_remove_nested_and_aliased_rejected_e3006() {
     let cases = [
         r#"fn main() {
-    const s = set[string]{"a"}
+    const s = set[string]{}
     if true {
-        s.insert("b")
+        _ = s.insert("b")
     }
 }"#,
         r#"fn main() {
-    const s = set[int]{1, 2}
+    const s = set[int]{}
     for i in 0..1 {
-        s.remove(i)
+        _ = s.remove(i)
     }
 }"#,
         r#"type tags = set[string]
+const s = tags{}
 fn main() {
-    const s = tags{"x"}
-    s.insert("y")
+    _ = s.insert("y")
 }"#,
     ];
     for src in cases {
@@ -55,9 +55,9 @@ fn main() {
 #[test]
 fn mutable_set_insert_and_remove_accepted() {
     let src = r#"fn main() {
-    mut s := set[string]{"a"}
-    s.insert("b")
-    s.remove("a")
+    s := set[string]{}
+    _ = s.insert("b")
+    _ = s.remove("a")
 }"#;
     let r = check(src);
     assert_eq!(r.verdict, Verdict::Accept, "unexpected diagnostics: {:?}", r.diagnostics);
