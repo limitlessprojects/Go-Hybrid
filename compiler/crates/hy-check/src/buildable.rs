@@ -1232,6 +1232,14 @@ impl<'a> Collector<'a> {
                 self.struct_field_type_name(&bk, name)
             }
             Expr::SliceLit { elem: Some(t), .. } => Some(format!("[]{}", t.render())),
+            // A map literal carries its explicit key/value spellings; Go types
+            // the literal `map[K]V` and refuses it for a field of a different
+            // concrete map type (see the caller's map arm, which only compares
+            // two literal `map[…]` spellings so named map types stay
+            // fail-open: an unnamed map type is assignable to a named one).
+            Expr::MapLit { key, value, .. } => {
+                Some(format!("map[{}]{}", key.render(), value.render()))
+            }
             _ => None,
         }
     }
@@ -4859,7 +4867,17 @@ impl<'a> Collector<'a> {
                         | (Some(gname), OpKind::Slice(_), OpKind::Slice(_))
                         | (Some(gname), OpKind::Pointer(_), OpKind::Pointer(_))
                         | (Some(gname), OpKind::Array(_), OpKind::Array(_)) => {
-                            if field_type_name == gname.as_str() || is_generic_ty(field_type_name) || is_generic_ty(gname) {
+                            // A map literal types itself `map[K]V`; a field
+                            // spelled with a *named* map type accepts it
+                            // (unnamed→named assignability), so only two
+                            // concrete `map[…]` spellings are compared.
+                            let both_literal_maps =
+                                field_type_name.starts_with("map[") && gname.starts_with("map[");
+                            if field_type_name == gname.as_str()
+                                || is_generic_ty(field_type_name)
+                                || is_generic_ty(gname)
+                                || (matches!(&want, OpKind::Map(_, _)) && !both_literal_maps)
+                            {
                                 false
                             } else {
                                 true
@@ -4884,15 +4902,19 @@ impl<'a> Collector<'a> {
                         .chain(self.diags.iter())
                         .any(|d| d.code == "HYB-E3012" && d.span == f.value.span());
                     if conflict && !already_diagnosed_e3012 {
+                        let got_spelling = got_type_name
+                            .clone()
+                            .unwrap_or_else(|| got.label().to_string());
+                        let want_spelling = field_type_name.to_string();
                         self.emit_e1002(
                             f.value.span(),
                             format!(
                                 "cannot use a value of type `{}` for field `{}` of `{}` (declared `{}`) — Go refuses `cannot use ... as {} value in struct literal` (HYB-E1002)",
-                                got.label(),
+                                got_spelling,
                                 f.name,
                                 full_name,
-                                want.label(),
-                                want.label()
+                                want_spelling,
+                                want_spelling
                             ),
                             "the field's declared type is fixed; write an explicit conversion when a conversion is intended",
                         );
