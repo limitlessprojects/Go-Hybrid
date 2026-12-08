@@ -333,6 +333,11 @@ impl<'a> Checker<'a> {
                 // (`sort.ints(cells)`, `sort.slice(...)`, etc.) is a write to
                 // that argument's `const` root (`HYB-E3006`).
                 self.check_call_const_writes(st, cr, &HashSet::new());
+                // #5056: curated stdlib writers (`json.unmarshal(data, &v)`,
+                // `hex.decode(dst, src)`, …) whose mutated arg is `&const`:
+                // emit E3006 here and exempt the `&` from the later buildable
+                // pass's E1002 ("cannot take the address of …").
+                self.check_pkg_write_addr_const(st, cr);
                 match foreign::package_mode(&pkg, &method) {
                     CallMode::Borrow => {
                         // a borrow-mode package call lends its handle-typed args
@@ -10111,6 +10116,53 @@ impl<'a> Checker<'a> {
         for (const_name, span) in hits {
             self.emit_const_write_error(&const_name, span);
         }
+    }
+
+    /// Issue #5056: a curated package-level call whose descriptor records an
+    /// in-place write (`json.unmarshal(data, &v)`, `hex.decode(dst, src)`, …)
+    /// whose mutated argument is an `&const` operand. The buildable pass
+    /// rejects `&` of a const binding as `HYB-E1002` ("cannot take the
+    /// address of …"), but the write diagnostic is the more precise one: the
+    /// `&` exists only to feed the destination the callee stores through.
+    /// Emit `HYB-E3006` here and drop the E1002 for the same `&`.
+    pub(crate) fn check_pkg_write_addr_const(&mut self, st: &FnState, cr: &CallRef) {
+        let Expr::Field { base, name: method_name, .. } = crate::model::unwrap_parens(cr.callee)
+        else {
+            return;
+        };
+        let pkg = match crate::model::unwrap_parens(base) {
+            Expr::Ident { name: pkg, .. } => pkg,
+            _ => return,
+        };
+        if self.lookup_binding(st, pkg.as_str()).is_some() || !self.known_package(pkg) {
+            return;
+        }
+        let Some(idx) = foreign::package_mutated_arg(pkg, method_name) else {
+            return;
+        };
+        let Some(arg) = cr.args.get(idx) else {
+            return;
+        };
+        let inner = crate::model::unwrap_parens(&arg.value);
+        let Some(addr_op) = as_addr_of(inner) else {
+            return;
+        };
+        let addr_op = crate::model::unwrap_parens(addr_op);
+        let root = match addr_op.root_ident() {
+            Some(r) if r != "_" => r.to_string(),
+            _ => return,
+        };
+        let Some(hit) = self.const_write_root(
+            st,
+            &Place {
+                kind: PlaceKind::Ident(root),
+                span: arg.value.span(),
+            },
+        ) else {
+            return;
+        };
+        self.emit_const_write_error(&hit, arg.value.span());
+        self.write_addr_exempt.insert(arg.value.span());
     }
 
     fn fn_mutates_const_param(&self, decl: &FnDecl, param: &str, depth: usize) -> bool {

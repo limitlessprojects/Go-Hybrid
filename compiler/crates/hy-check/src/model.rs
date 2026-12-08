@@ -736,6 +736,12 @@ pub(crate) struct Checker<'a> {
     /// An A5 escape site (`HYB-E3013`) inside `managed` is the declared escape
     /// hatch and is permitted, so the check reads this counter.
     pub managed_depth: usize,
+    /// Issue #5056: `&`-operand spans already diagnosed as in-place package
+    /// writes into a const root (`HYB-E3006` from `check_pkg_write_addr_const`).
+    /// The later buildable pass must NOT re-report them as `HYB-E1002`
+    /// ("cannot take the address of …") — the address is fine; the write is
+    /// the precise diagnostic.
+    pub write_addr_exempt: std::collections::HashSet<Span>,
 }
 
 /// Row 14 (discussion #4): the CLOSED category set — the invariant a
@@ -775,6 +781,7 @@ impl<'a> Checker<'a> {
             managed_audit: Vec::new(),
             closure_bound: Vec::new(),
             managed_depth: 0,
+            write_addr_exempt: std::collections::HashSet::new(),
         }
     }
 

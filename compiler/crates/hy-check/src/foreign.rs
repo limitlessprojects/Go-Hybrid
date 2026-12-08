@@ -163,6 +163,19 @@ pub(crate) fn package_mutated_arg(pkg: &str, method: &str) -> Option<usize> {
         ) => Some(0),
         ("io", "read_full" | "read_at_least" | "ReadFull" | "ReadAtLeast") => Some(1),
         ("io", "copy_buffer" | "CopyBuffer") => Some(2),
+        // Issue #5056: curated stdlib calls that write into a caller-supplied
+        // destination (data race / const-struct writes through &v, dst slices).
+        ("json" | "encoding/json", "unmarshal" | "Unmarshal") => Some(1),
+        // `hex.encode` lowers to `hex.EncodeToString(src)` — a pure read;
+        // `hex.decode(dst, src)` is the in-place writer (dst = arg 0).
+        ("hex" | "encoding/hex", "decode" | "Decode") => Some(0),
+        ("fmt", "append" | "Append" | "appendf" | "Appendf" | "appendln" | "Appendln") => Some(0),
+        (
+            "strconv",
+            "append_int" | "AppendInt" | "append_uint" | "AppendUint" | "append_float"
+            | "AppendFloat" | "append_bool" | "AppendBool" | "append_quoted" | "AppendQuoted",
+        ) => Some(0),
+        ("errors", "as" | "As" | "is" | "Is") => Some(1),
         _ => None,
     }
 }

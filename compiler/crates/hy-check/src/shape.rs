@@ -636,7 +636,9 @@ impl<'a> Checker<'a> {
     }
 
     pub(crate) fn known_package(&self, pkg: &str) -> bool {
-        self.packages.contains(pkg) || foreign::BUILTIN_PACKAGES.contains(&pkg)
+        self.packages.contains(pkg)
+            || foreign::BUILTIN_PACKAGES.contains(&pkg)
+            || foreign::is_curated_package_root(pkg)
     }
 
     // -----------------------------------------------------------------------
