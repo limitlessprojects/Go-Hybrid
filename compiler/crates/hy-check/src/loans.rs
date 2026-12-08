@@ -111,6 +111,38 @@ type SharedFnLit = (
     Block,
 );
 
+/// #5290 — provenance context threaded through both return-origin walkers so
+/// `break` / `continue` stop falling into `_ => false`. Every `break`
+/// snapshots its origin state into `break_states`; the enclosing `for` joins
+/// its snapshots into the post-loop state and the enclosing `select` joins
+/// its snapshots into the post-select state, so the paths that jumped out
+/// keep the provenance they carried instead of being overwritten by the
+/// statements that follow the jump. `continue` feeds the loop's fixed-point
+/// union at each enclosing `for` (the back edge); here it only stops the
+/// block's fall-through. All fields are `Clone` and merged by the state
+/// joins, so the analysis converges identically to the pre-#5290 fixed point.
+#[derive(Clone)]
+struct LoopExits<S> {
+    /// #5290: origin state snapshotted at each `break`. The enclosing `for`
+    /// clones these into its post-loop join; the enclosing `select` consumes
+    /// them (joins + clears) into its post-select join. A `break` inside a
+    /// `select` nested in a `for` flows on through the select's post-state
+    /// into the loop's fixed point, so both jumps keep the provenance.
+    break_states: Vec<S>,
+}
+
+impl<S: Clone> LoopExits<S> {
+    fn new() -> Self {
+        Self {
+            break_states: Vec::new(),
+        }
+    }
+
+    fn push_break_state(&mut self, st: S) {
+        self.break_states.push(st);
+    }
+}
+
 type SharedDeferEntry<'ast> = (&'ast Expr, Vec<HashSet<String>>, usize, Option<SharedFnLit>);
 
 #[derive(Clone)]
@@ -5344,11 +5376,13 @@ impl<'a> Checker<'a> {
                     local_fnlits: HashMap::new(),
                     defers: Vec::new(),
                 };
+                let mut exits = LoopExits::new();
                 self.walk_block_const_return_roots(
                     body,
                     &mut state,
                     None,
                     &typed_results,
+                    &mut exits,
                     out,
                     depth,
                     walked,
@@ -5545,6 +5579,7 @@ impl<'a> Checker<'a> {
         block: &'ast Block,
         state: &mut ConstRetState<'ast>,
         typed_results: &[(String, Option<hy_syntax::TypeExpr>)],
+        exits: &mut LoopExits<ConstRetState<'ast>>,
         out: &mut Vec<String>,
         depth: usize,
         walked: &mut HashMap<String, Option<Vec<String>>>,
@@ -5557,6 +5592,7 @@ impl<'a> Checker<'a> {
             state,
             Some(&mut locals),
             typed_results,
+            exits,
             out,
             depth,
             walked,
@@ -5572,6 +5608,7 @@ impl<'a> Checker<'a> {
         state: &mut ConstRetState<'ast>,
         mut locals: Option<&mut HashSet<String>>,
         typed_results: &[(String, Option<hy_syntax::TypeExpr>)],
+        exits: &mut LoopExits<ConstRetState<'ast>>,
         out: &mut Vec<String>,
         depth: usize,
         walked: &mut HashMap<String, Option<Vec<String>>>,
@@ -5582,11 +5619,17 @@ impl<'a> Checker<'a> {
                 state,
                 locals.as_deref_mut(),
                 typed_results,
+                exits,
                 out,
                 depth,
                 walked,
             ) {
                 return true;
+            }
+            // #5290: a bare `break`/`continue` ends the block's fall-through;
+            // statements after it in the same block are dead on this path.
+            if matches!(stmt, Stmt::Break { .. } | Stmt::Continue { .. }) {
+                return false;
             }
         }
         false
@@ -5599,6 +5642,7 @@ impl<'a> Checker<'a> {
         state: &mut ConstRetState<'ast>,
         mut locals: Option<&mut HashSet<String>>,
         typed_results: &[(String, Option<hy_syntax::TypeExpr>)],
+        exits: &mut LoopExits<ConstRetState<'ast>>,
         out: &mut Vec<String>,
         depth: usize,
         walked: &mut HashMap<String, Option<Vec<String>>>,
@@ -5980,6 +6024,7 @@ impl<'a> Checker<'a> {
                     block,
                     state,
                     typed_results,
+                    exits,
                     out,
                     depth,
                     walked,
@@ -6001,6 +6046,7 @@ impl<'a> Checker<'a> {
                         state,
                         Some(&mut if_locals),
                         typed_results,
+                        exits,
                         out,
                         depth,
                         walked,
@@ -6016,6 +6062,7 @@ impl<'a> Checker<'a> {
                     then,
                     &mut then_st,
                     typed_results,
+                    exits,
                     out,
                     depth,
                     walked,
@@ -6031,6 +6078,7 @@ impl<'a> Checker<'a> {
                         &mut else_st,
                         Some(&mut else_locals),
                         typed_results,
+                        exits,
                         out,
                         depth,
                         walked,
@@ -6147,6 +6195,7 @@ impl<'a> Checker<'a> {
                         &mut iter_st,
                         Some(&mut body_locals),
                         typed_results,
+                        exits,
                         out,
                         depth,
                         walked,
@@ -6161,7 +6210,12 @@ impl<'a> Checker<'a> {
                         break;
                     }
                 }
-                *state = loop_in;
+                // #5290: join the break snapshots into the post-loop state —
+                // the fixed point does NOT carry them (a trailing fresh
+                // rebind REPLACES the name's provenance before this join).
+                let mut post_loop = exits.break_states.clone();
+                post_loop.push(loop_in.clone());
+                *state = Self::join_const_ret_states(&post_loop);
                 false
             }
             Stmt::Match { subject, arms, .. } => {
@@ -6221,6 +6275,7 @@ impl<'a> Checker<'a> {
                         &mut arm_st,
                         Some(&mut arm_locals),
                         typed_results,
+                        exits,
                         out,
                         depth,
                         walked,
@@ -6298,6 +6353,7 @@ impl<'a> Checker<'a> {
                         &mut arm_st,
                         Some(&mut arm_locals),
                         typed_results,
+                        exits,
                         out,
                         depth,
                         walked,
@@ -6307,13 +6363,36 @@ impl<'a> Checker<'a> {
                         reachable.push(arm_st);
                     }
                 }
-                if reachable.is_empty() {
+                // #5290: an unlabeled `break` that targeted this select (no
+                // enclosing `for`) exits the select instead of returning; its
+                // snapshotted state joins the post-select state.
+                let mut join_states = reachable.clone();
+                if !exits.break_states.is_empty() {
+                    join_states.extend(exits.break_states.iter().cloned());
+                    exits.break_states.clear();
+                }
+                if join_states.is_empty() {
                     true
                 } else {
-                    *state = Self::join_const_ret_states(&reachable);
+                    *state = Self::join_const_ret_states(&join_states);
                     false
                 }
             }
+            // #5290: an unlabeled `break` snapshots its origin state for the
+            // enclosing `for`'s post-loop join (the loop's fixed-point union
+            // does NOT carry it: a trailing fresh rebind REPLACES the name's
+            // provenance before the post-loop join) and for the enclosing
+            // `select`'s post-select join, so both jump targets keep the
+            // break path's provenance. `continue` feeds the conservative
+            // loop-in union handled at each enclosing `Stmt::For`; here it
+            // only stops the block's fall-through.
+            Stmt::Break { label, .. } => {
+                if label.is_none() {
+                    exits.push_break_state(state.clone());
+                }
+                false
+            }
+            Stmt::Continue { .. } => false,
             _ => {
                 let mut calls = Vec::new();
                 walk::own_calls(stmt, &mut calls);
@@ -6608,7 +6687,15 @@ impl<'a> Checker<'a> {
             defers: Vec::new(),
         };
         let mut pairs: Vec<(usize, usize)> = Vec::new();
-        self.walk_block_shared_return_pairs(body, &mut state, None, &typed_results, &mut pairs);
+        let mut exits = LoopExits::new();
+        self.walk_block_shared_return_pairs(
+            body,
+            &mut state,
+            None,
+            &typed_results,
+            &mut exits,
+            &mut pairs,
+        );
         pairs.sort_unstable();
         pairs.dedup();
         pairs
@@ -6735,6 +6822,7 @@ impl<'a> Checker<'a> {
         block: &'ast Block,
         state: &mut SharedRetState<'ast>,
         typed_results: &[(String, Option<hy_syntax::TypeExpr>)],
+        exits: &mut LoopExits<SharedRetState<'ast>>,
         pairs: &mut Vec<(usize, usize)>,
     ) -> bool {
         let pre = state.clone();
@@ -6745,6 +6833,7 @@ impl<'a> Checker<'a> {
             state,
             Some(&mut locals),
             typed_results,
+            exits,
             pairs,
         );
         exit_scoped_origin_state(
@@ -6765,6 +6854,7 @@ impl<'a> Checker<'a> {
         state: &mut SharedRetState<'ast>,
         mut locals: Option<&mut HashSet<String>>,
         typed_results: &[(String, Option<hy_syntax::TypeExpr>)],
+        exits: &mut LoopExits<SharedRetState<'ast>>,
         pairs: &mut Vec<(usize, usize)>,
     ) -> bool {
         for stmt in &block.stmts {
@@ -6773,9 +6863,15 @@ impl<'a> Checker<'a> {
                 state,
                 locals.as_deref_mut(),
                 typed_results,
+                exits,
                 pairs,
             ) {
                 return true;
+            }
+            // #5290: a bare `break`/`continue` ends the block's fall-through;
+            // statements after it in the same block are dead on this path.
+            if matches!(stmt, Stmt::Break { .. } | Stmt::Continue { .. }) {
+                return false;
             }
         }
         false
@@ -6787,6 +6883,7 @@ impl<'a> Checker<'a> {
         state: &mut SharedRetState<'ast>,
         mut locals: Option<&mut HashSet<String>>,
         typed_results: &[(String, Option<hy_syntax::TypeExpr>)],
+        exits: &mut LoopExits<SharedRetState<'ast>>,
         pairs: &mut Vec<(usize, usize)>,
     ) -> bool {
         let tag = ast_stmt_tag(stmt);
@@ -7006,7 +7103,29 @@ impl<'a> Checker<'a> {
                                     if s.is_empty() {
                                         s.insert(format!("rebind:{tag}:{name}"));
                                     }
-                                    state.origins.insert(name.clone(), s);
+                                    // #5290: a fresh-literal RHS (`a =
+                                    // map{…}`, whose `s` is only the synthetic
+                                    // rebind tag) names NEW storage and
+                                    // REPLACES the name's provenance — a
+                                    // union would let a pre-region alias pair
+                                    // through an all-branch fresh rebind
+                                    // (`m2 := m; if f { m2 = fresh }
+                                    // else { m2 = fresh }; return m, m2`).
+                                    // A RHS-derived `s` (`a = src`) UNIONS
+                                    // instead: the rebind may carry the
+                                    // RHS's storage into a break path the
+                                    // enclosing join already carries.
+                                    if s.len() == 1
+                                        && s.iter().all(|o| o.starts_with("rebind:"))
+                                    {
+                                        state.origins.insert(name.clone(), s);
+                                    } else {
+                                        state
+                                            .origins
+                                            .entry(name.clone())
+                                            .or_default()
+                                            .extend(s);
+                                    }
                                     state.shadowed.remove(name);
                                 } else {
                                     state.origins.remove(name);
@@ -7062,7 +7181,19 @@ impl<'a> Checker<'a> {
                                     if s.is_empty() {
                                         s.insert(format!("rebind:{tag}:{name}"));
                                     }
-                                    state.origins.insert(name.clone(), s);
+                                    // #5290: same fresh-vs-carrying rule as
+                                    // the single-target assign above.
+                                    if s.len() == 1
+                                        && s.iter().all(|o| o.starts_with("rebind:"))
+                                    {
+                                        state.origins.insert(name.clone(), s);
+                                    } else {
+                                        state
+                                            .origins
+                                            .entry(name.clone())
+                                            .or_default()
+                                            .extend(s);
+                                    }
                                     state.shadowed.remove(name);
                                 } else {
                                     state.origins.remove(name);
@@ -7204,6 +7335,7 @@ impl<'a> Checker<'a> {
                     block,
                     state,
                     typed_results,
+                    exits,
                     pairs,
                 )
             }
@@ -7223,6 +7355,7 @@ impl<'a> Checker<'a> {
                         state,
                         Some(&mut if_locals),
                         typed_results,
+                        exits,
                         pairs,
                     );
                     (pre_if, if_locals)
@@ -7236,6 +7369,7 @@ impl<'a> Checker<'a> {
                     then,
                     &mut then_st,
                     typed_results,
+                    exits,
                     pairs,
                 );
                 let mut always_returned = false;
@@ -7249,6 +7383,7 @@ impl<'a> Checker<'a> {
                         &mut else_st,
                         Some(&mut else_locals),
                         typed_results,
+                        exits,
                         pairs,
                     );
                     exit_scoped_origin_state(
@@ -7390,6 +7525,7 @@ impl<'a> Checker<'a> {
                         &mut iter_st,
                         Some(&mut body_locals),
                         typed_results,
+                        exits,
                         pairs,
                     );
                     exit_scoped_origin_state(
@@ -7410,7 +7546,12 @@ impl<'a> Checker<'a> {
                         break;
                     }
                 }
-                *state = loop_in;
+                // #5290: join the break snapshots into the post-loop state —
+                // the fixed point does NOT carry them (a trailing fresh
+                // rebind REPLACES the name's provenance before this join).
+                let mut post_loop = exits.break_states.clone();
+                post_loop.push(loop_in.clone());
+                *state = Self::join_shared_ret_states(&post_loop);
                 false
             }
             Stmt::Match { subject, arms, .. } => {
@@ -7477,6 +7618,7 @@ impl<'a> Checker<'a> {
                         &mut arm_st,
                         Some(&mut arm_locals),
                         typed_results,
+                        exits,
                         pairs,
                     );
                     exit_scoped_origin_state(
@@ -7570,6 +7712,7 @@ impl<'a> Checker<'a> {
                         &mut arm_st,
                         Some(&mut arm_locals),
                         typed_results,
+                        exits,
                         pairs,
                     );
                     exit_scoped_origin_state(
@@ -7585,13 +7728,36 @@ impl<'a> Checker<'a> {
                         reachable.push(arm_st);
                     }
                 }
-                if reachable.is_empty() {
+                // #5290: an unlabeled `break` that targeted this select (no
+                // enclosing `for`) exits the select instead of returning; its
+                // snapshotted state joins the post-select state.
+                let mut join_states = reachable.clone();
+                if !exits.break_states.is_empty() {
+                    join_states.extend(exits.break_states.iter().cloned());
+                    exits.break_states.clear();
+                }
+                if join_states.is_empty() {
                     true
                 } else {
-                    *state = Self::join_shared_ret_states(&reachable);
+                    *state = Self::join_shared_ret_states(&join_states);
                     false
                 }
             }
+            // #5290: an unlabeled `break` snapshots its origin state for the
+            // enclosing `for`'s post-loop join (the loop's fixed-point union
+            // does NOT carry it: a trailing fresh rebind REPLACES the name's
+            // provenance before the post-loop join) and for the enclosing
+            // `select`'s post-select join, so both jump targets keep the
+            // break path's provenance. `continue` feeds the conservative
+            // loop-in union handled at each enclosing `Stmt::For`; here it
+            // only stops the block's fall-through.
+            Stmt::Break { label, .. } => {
+                if label.is_none() {
+                    exits.push_break_state(state.clone());
+                }
+                false
+            }
+            Stmt::Continue { .. } => false,
             _ => {
                 let mut calls = Vec::new();
                 walk::own_calls(stmt, &mut calls);
