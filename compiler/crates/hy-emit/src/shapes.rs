@@ -110,6 +110,8 @@ pub static SHAPES: &[(&str, TypeShape)] = &[
                 ("set", method("Set", None)),
                 ("has", method("Has", None)),
                 ("encode", method("Encode", None)),
+                ("add", method("Add", None)),
+                ("del", method("Del", None)),
             ],
         },
     ),
@@ -337,6 +339,12 @@ pub static METHOD_RESULTS: &[(&str, &str, (u8, bool))] = &[
     ("serde_json.value", "string", (1, true)),
     ("serde_json.value", "set", (0, true)),
     ("serde_json.value", "push_string", (0, true)),
+    ("url.values", "add", (0, false)),
+    ("url.values", "del", (0, false)),
+    ("url.values", "encode", (1, false)),
+    ("url.values", "get", (1, false)),
+    ("url.values", "has", (1, false)),
+    ("url.values", "set", (0, false)),
 ];
 
 pub fn lookup_method_results(ty: &str, name: &str) -> Option<(u8, bool)> {
@@ -579,6 +587,8 @@ pub fn import_path_of(root: &str) -> String {
         "url" => "net/url".to_string(),
         "filepath" => "path/filepath".to_string(),
         "hex" => "encoding/hex".to_string(),
+        "gzip" => "compress/gzip".to_string(),
+        "tar" => "archive/tar".to_string(),
         // 17: the code says `atomic.Int64` — Go's package name for the
         // path is `atomic`, but the PATH is sync/atomic (the naive last-
         // segment import `"atomic"` is not in std).
@@ -611,6 +621,24 @@ mod tests {
         let g_m = lookup_member("url.values", "get").unwrap();
         assert_eq!(g_m.go, "Get");
         assert_eq!(g_m.kind, MemberKind::Method);
+    }
+
+    #[test]
+    fn url_values_surface_and_result_arities_match_go() {
+        for (hy, go, count) in [
+            ("add", "Add", 0),
+            ("del", "Del", 0),
+            ("encode", "Encode", 1),
+            ("get", "Get", 1),
+            ("has", "Has", 1),
+            ("set", "Set", 0),
+        ] {
+            let member = lookup_member("url.values", hy).unwrap();
+            assert_eq!(member.go, go);
+            assert_eq!(member.kind, MemberKind::Method);
+            assert_eq!(lookup_method_results("url.values", hy), Some((count, false)));
+        }
+        assert!(lookup_member("url.values", "totally_fake").is_none());
     }
 
     #[test]
