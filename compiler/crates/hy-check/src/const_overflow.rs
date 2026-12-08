@@ -768,6 +768,10 @@ impl<'a> Checker<'a> {
             PlaceKind::Index { base, index } => {
                 self.check_place_type_conversions(base);
                 self.check_expr_type_conversions(index);
+                // Issue #5277: assign-target index positions also get the
+                // default-`int` audit.
+                self.check_default_int_overflow("slice index", index, None);
+                self.check_default_float_overflow("slice index", index, None);
             }
             PlaceKind::Field { base, .. } | PlaceKind::AddrOf { base } => {
                 self.check_place_type_conversions(base)

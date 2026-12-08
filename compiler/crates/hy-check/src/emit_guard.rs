@@ -480,6 +480,11 @@ impl<'a> Checker<'a> {
                         self.check_const_overflow_init("map index", &key_ty, index, Some(st));
                     }
                 }
+                // Issue #5277: slice/string index positions also get the
+                // default-`int` audit — Go rejects out-of-range untyped
+                // constants there exactly like in variable declarations.
+                self.check_default_int_overflow("slice index", index, Some(st));
+                self.check_default_float_overflow("slice index", index, Some(st));
             }
             Expr::Slice { base, lo, hi, .. } => {
                 self.check_expr_emit_guard(st, base);
@@ -488,6 +493,15 @@ impl<'a> Checker<'a> {
                 }
                 if let Some(hi) = hi {
                     self.check_expr_emit_guard(st, hi);
+                }
+                // Issue #5277: slice bounds get the same default-`int` audit.
+                if let Some(lo) = lo {
+                    self.check_default_int_overflow("slice bound", lo, Some(st));
+                    self.check_default_float_overflow("slice bound", lo, Some(st));
+                }
+                if let Some(hi) = hi {
+                    self.check_default_int_overflow("slice bound", hi, Some(st));
+                    self.check_default_float_overflow("slice bound", hi, Some(st));
                 }
             }
             Expr::Call { callee, args, .. } => {
