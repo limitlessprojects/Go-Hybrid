@@ -1,9 +1,10 @@
 """Regression tests for tools/check-versions.sh (the version-drift guard).
 
-Each case copies the files the script reads into a temporary tree, applies
-one edit, and runs the real script with --no-toolchain.
+Each case runs the real script in a temporary tree. Toolchain probe tests
+use local shell fixtures for Go and Rust.
 """
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -101,31 +102,35 @@ class CheckVersionsTests(unittest.TestCase):
         self.assertDrift("hyb build.rs DEFAULT_PIN != rust 1.99.0")
 
 
-    def toolchain_check(self, *, go_exit=0, rust_exit=0, silent=False, skip=False):
+    def toolchain_check(self, *, go_exit=0, rust_exit=0, silent=False, skip=False,
+                        rust_version="1.99.0"):
         # Use real subprocesses but only our two local shell fixtures: neither
         # the installed toolchains nor the host's private environment is read.
         bindir = self.root / "fixture-bin"
         bindir.mkdir(exist_ok=True)
+        rustup_home = str(self.root / "custom-rustup")
         for name, output, status in (
             ("go", "go version go1.26.9 test/fixture", go_exit),
-            ("rustc", "rustc 1.99.0 (fixture)", rust_exit),
+            ("rustc", f"rustc {rust_version} (fixture)", rust_exit),
         ):
             executable = bindir / name
+            setup = ""
+            if name == "rustc":
+                setup = f'[ "$RUSTUP_HOME" = {shlex.quote(rustup_home)} ] || exit 1\n'
             executable.write_text(
                 "#!/bin/sh\n"
+                + setup
                 + ("" if silent else "printf '%s\\n' '" + output + "'\n")
                 + "exit " + str(status) + "\n", encoding="utf-8"
             )
             executable.chmod(0o755)
-        shutil.copy2(ROOT / "tools/env.sh", self.root / "tools/env.sh")
-        with (self.root / "tools/env.sh").open("a", encoding="utf-8") as env:
-            env.write('\nexport PATH="' + str(bindir) + ':/usr/bin:/bin:/usr/sbin:/sbin"\n')
         command = ["/bin/bash", str(self.root / "tools/check-versions.sh")]
         if skip:
             command.append("--no-toolchain")
         return subprocess.run(command, cwd=self.root, capture_output=True,
                               text=True, timeout=30, check=False,
-                              env={"PATH": "/usr/bin:/bin", "HOME": str(self.root),
+                              env={"PATH": f"{bindir}:/usr/bin:/bin", "HOME": str(self.root),
+                                   "RUSTUP_HOME": rustup_home,
                                    "TMPDIR": str(self.root), "LC_ALL": "C"})
 
     def test_matching_toolchain_probes_succeed(self):
@@ -133,6 +138,11 @@ class CheckVersionsTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("installed go == go1.26.9", result.stdout)
         self.assertIn("installed rustc == 1.99.0", result.stdout)
+
+    def test_mismatched_rust_from_custom_rustup_home_fails(self):
+        result = self.toolchain_check(rust_version="1.98.0")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("FAIL: installed rustc (1.98.0) != 1.99.0", result.stdout)
 
     def test_nonzero_probes_cannot_pass_on_matching_stdout(self):
         for tool in ("go", "rustc"):
