@@ -1027,6 +1027,78 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Issue #1575: the base type of a method receiver must be a type THIS
+    /// file declares. `declare_method` runs in pass 1, where a struct declared
+    /// later in the file is not registered yet (Go allows any declaration
+    /// order), so the undeclared-name arm runs in pass 2 after collection.
+    /// Dotted receivers name a foreign package's type; Go refuses those
+    /// outright (`cannot define new methods on non-local type`).
+    ///
+    /// Pass-1 `HYB-E2007` already covers pointer-to-pointer, aliases,
+    /// primitives and anonymous receiver types, so those are skipped here to
+    /// avoid a second diagnostic for one receiver.
+    pub(crate) fn check_receiver_type_declared(&mut self, f: &FnDecl) {
+        let Some(r) = f.receiver.as_ref() else { return };
+        let Some(base) = Self::base_named_type(&r.ty) else { return };
+        if is_primitive_receiver(&base) || self.type_aliases.contains_key(&base) {
+            return;
+        }
+        let recv_full = if r.is_pointer {
+            format!("*{}", base)
+        } else {
+            base.clone()
+        };
+        let foreign = base.contains('.');
+        // `structs` skips zero-field structs (`struct marker {}`, #201 empty
+        // container handling), so the package-name table is the complete
+        // declaration record: a struct, enum, or type alias declared at file
+        // scope is a local defined type here; a fn or const is not.
+        if !foreign {
+            if let Some(kind) = self.pkg_names.get(&base) {
+                if matches!(*kind, "struct" | "enum" | "type") {
+                    return;
+                }
+            }
+        }
+        let (why, fix) = if foreign {
+            (
+                format!(
+                    "`{}` is a type from another package — Go refuses a method on a non-local type (`cannot define new methods on non-local type`)",
+                    recv_full
+                ),
+                format!(
+                    "wrap `{}` in a local struct (`struct wrapper {{ v {} }}`) and declare the method on the local struct",
+                    base, base
+                ),
+            )
+        } else {
+            (
+                format!(
+                    "`{}` names nothing this file declares — `go build` reports `undefined: {}`, so an accepted program would emit unbuildable Go (Row 13 BUILDABLE)",
+                    base, base
+                ),
+                format!(
+                    "declare `struct {} {{ … }}` (or a `type {} = <local type>` alias) before or after the method, whichever reads better — Go allows any order",
+                    base, base
+                ),
+            )
+        };
+        let msg = format!(
+            "invalid receiver type `{}` for method `{}.{}` (HYB-E2007)",
+            recv_full, recv_full, f.name
+        );
+        self.diags.push(
+            Diagnostic::error("HYB-E2007", self.path.clone(), r.ty.span(), msg).with_notes(vec![
+                format!("why: {}", why),
+                format!(
+                    "why: Go rejects this with `invalid receiver type {}`, so an accepted Hybrid program would not build (issue #1575)",
+                    recv_full
+                ),
+                format!("fix: {}", fix),
+            ]),
+        );
+    }
+
     // ------------------------------------------------------------------
     // E — array length validity (HYB-E6004)
     // ------------------------------------------------------------------
