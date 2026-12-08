@@ -117,10 +117,12 @@ it even when they do (the cost-to-ROI call is ours; your job is honesty
 about the cost).
 
 - **Budget: another $500 per cycle**, separate from the ladder. One
-  wildcard winner per cycle: **$250 when the proposal is accepted into the
-  ledger, $250 when its learning is published — success or failure alike.**
-  A fast, honest failure collects its second half; publishing the failure
-  *is* the deliverable.
+  wildcard winner per cycle. The winner earns **$250 when the maintainer
+  records the M1 winning verdict**, and **$250 when its learning is
+  published — success or failure alike.** A numbered intake entry only
+  queues a proposal for review; it is not acceptance into the ledger and
+  does not earn the first $250. A fast, honest failure collects its second
+  half; publishing the failure *is* the deliverable.
 - **No working prototype required.** This is purely a place for us to
   analyze people's crazy ideas and thoughts. A well-argued paragraph is a
   complete submission.
