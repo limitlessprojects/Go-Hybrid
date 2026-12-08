@@ -1,7 +1,10 @@
 """Regression tests for tools/check-versions.sh (the version-drift guard).
 
 Each case copies the files the script reads into a temporary tree, applies
-one edit, and runs the real script with --no-toolchain.
+one edit, and runs the real script with --no-toolchain. The toolchain cases
+also plant a sandbox env.sh (custom RUSTUP_HOME/CARGO_HOME/PATH) to prove the
+pins are read in an isolated shell and the probes keep the caller's PATH
+(issue #5295).
 """
 from pathlib import Path
 import shutil
@@ -106,6 +109,27 @@ class CheckVersionsTests(unittest.TestCase):
         # the installed toolchains nor the host's private environment is read.
         bindir = self.root / "fixture-bin"
         bindir.mkdir(exist_ok=True)
+        # A caller-side sandbox fixture: tools/env.sh exports these into the
+        # sourcing shell, so they must not leak over the caller's own PATH.
+        sandbox_bindir = self.root / "sandbox-bin"
+        sandbox_bindir.mkdir(exist_ok=True)
+        for name, output in (
+            ("go", "go version go1.26.9 sandbox/fixture"),
+            ("rustc", "rustc 1.98.0 (sandbox/fixture)"),
+        ):
+            executable = sandbox_bindir / name
+            lines = "#!/bin/sh\n" + "exit " + str(go_exit if name == "go" else rust_exit) + "\n"
+            if not silent:
+                lines = "#!/bin/sh\n" + "printf '%s\\n' '" + output + "'\n" + lines
+            executable.write_text(lines, encoding="utf-8")
+            executable.chmod(0o755)
+        (self.root / "tools/env.sh").write_text(
+            (ROOT / "tools/env.sh").read_text(encoding="utf-8")
+            + '\nexport RUSTUP_HOME="' + str(self.root / "sandbox-rustup") + '"\n'
+            + '\nexport CARGO_HOME="' + str(self.root / "sandbox-cargo") + '"\n'
+            + '\nexport PATH="' + str(bindir) + ':' + str(sandbox_bindir) + ':/usr/bin:/bin"\n',
+            encoding="utf-8",
+        )
         for name, output, status in (
             ("go", "go version go1.26.9 test/fixture", go_exit),
             ("rustc", "rustc 1.99.0 (fixture)", rust_exit),
@@ -117,15 +141,13 @@ class CheckVersionsTests(unittest.TestCase):
                 + "exit " + str(status) + "\n", encoding="utf-8"
             )
             executable.chmod(0o755)
-        shutil.copy2(ROOT / "tools/env.sh", self.root / "tools/env.sh")
-        with (self.root / "tools/env.sh").open("a", encoding="utf-8") as env:
-            env.write('\nexport PATH="' + str(bindir) + ':/usr/bin:/bin:/usr/sbin:/sbin"\n')
         command = ["/bin/bash", str(self.root / "tools/check-versions.sh")]
         if skip:
             command.append("--no-toolchain")
         return subprocess.run(command, cwd=self.root, capture_output=True,
                               text=True, timeout=30, check=False,
-                              env={"PATH": "/usr/bin:/bin", "HOME": str(self.root),
+                              env={"PATH": str(self.root / "fixture-bin") + ":/usr/bin:/bin",
+                                   "HOME": str(self.root),
                                    "TMPDIR": str(self.root), "LC_ALL": "C"})
 
     def test_matching_toolchain_probes_succeed(self):
