@@ -344,6 +344,10 @@ fn build_tables(ck: &mut Checker<'_>) {
                     // runs in pass 2 so a receiver on a LATER-declared struct
                     // stays accepted.
                     ck.check_receiver_type_declared(f);
+                    // Issue #3580: receiver type arguments are Go type-parameter
+                    // DECLARATIONS — `fn (b box[int]) m()` shadows `int` and
+                    // fails to build. Only fresh names (and `_`) are legal.
+                    ck.check_receiver_type_args(f);
                 }
                 for p in &f.params {
                     ck.check_type_expr(&p.ty);

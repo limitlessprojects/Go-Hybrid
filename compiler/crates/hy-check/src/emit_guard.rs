@@ -1099,6 +1099,85 @@ impl<'a> Checker<'a> {
         );
     }
 
+    /// Issue #3580: in Go, type arguments in a METHOD receiver are
+    /// *declarations*: `func (b box[int]) other() int` declares a receiver
+    /// type parameter named `int` that shadows the predeclared type, so the
+    /// emitted Go fails to build (`cannot use 1 ... as int`). A receiver may
+    /// only introduce fresh type-parameter names — `box[t]`, `*box[u]`,
+    /// `pair[_, b]` — never a predeclared name, a declared type name, or a
+    /// composite type in that slot (HYB-E1002, Row 13 BUILDABLE).
+    pub(crate) fn check_receiver_type_args(&mut self, f: &FnDecl) {
+        let Some(r) = f.receiver.as_ref() else { return };
+        let TypeExpr::Named { name, .. } = &r.ty else { return };
+        let Some((base, args)) = Self::parse_generic_type_args(name) else { return };
+        if args.is_empty() {
+            return;
+        }
+        let recv_full = if r.is_pointer {
+            format!("*{}", name)
+        } else {
+            name.clone()
+        };
+        for arg in &args {
+            let problem: Option<(&str, String)> = match arg {
+                TypeExpr::Named { name: arg_name, .. } => {
+                    let is_fresh_ident = !arg_name.is_empty()
+                        && arg_name
+                            .chars()
+                            .all(|c| c.is_alphanumeric() || c == '_')
+                        && !arg_name.chars().next().is_some_and(|c| c.is_ascii_digit());
+                    if !is_fresh_ident {
+                        Some((
+                            "is not a fresh type-parameter name",
+                            format!(
+                                "`{}` is not a plain identifier, so Go cannot declare it as a receiver type parameter",
+                                arg_name
+                            ),
+                        ))
+                    } else if arg_name != "_"
+                        && (is_primitive_receiver(arg_name)
+                            || self.pkg_names.contains_key(arg_name)
+                            || self.structs.contains_key(arg_name)
+                            || self.enums.contains_key(arg_name)
+                            || self.type_aliases.contains_key(arg_name))
+                    {
+                        Some((
+                            "names a declared type instead of a fresh type parameter",
+                            format!(
+                                "`{}` is already a type in scope; Go treats the receiver argument as a type-parameter DECLARATION and shadows it, so the body's `{}` no longer means the type (`cannot use ... as {} value`)",
+                                arg_name, arg_name, arg_name
+                            ),
+                        ))
+                    } else {
+                        None
+                    }
+                }
+                _ => Some((
+                    "is a composite type",
+                    format!(
+                        "`{}` is a composite type; Go's receiver syntax declares type parameters here, not instantiates them",
+                        arg.render()
+                    ),
+                )),
+            };
+            let Some((what, why)) = problem else { continue };
+            let msg = format!(
+                "invalid receiver type argument in `{}` for method `{}.{}`: argument {} (HYB-E1002)",
+                recv_full, recv_full, f.name, what
+            );
+            self.diags.push(
+                Diagnostic::error("HYB-E1002", self.path.clone(), arg.span(), msg).with_notes(vec![
+                    format!("why: {}", why),
+                    "why: Go has no methods on a concrete instantiation — a receiver type argument must be a fresh type-parameter name (or `_`) that the method body uses as a type, or the emitted Go does not compile".to_string(),
+                    format!(
+                        "fix: name the parameter `box[t]` (a fresh name such as `t`) and use it in the signature; declare the method on `box[int]` only by writing a plain fn that takes `box[int]`",
+                    ),
+                ]),
+            );
+        }
+        let _ = base;
+    }
+
     // ------------------------------------------------------------------
     // E — array length validity (HYB-E6004)
     // ------------------------------------------------------------------
