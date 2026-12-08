@@ -19,6 +19,8 @@ and the clean case, where the table, the registry, the corpus and the doc agree.
 """
 import importlib.util
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -321,6 +323,33 @@ class Misuse(unittest.TestCase):
         tmp, root = make_tree({"guarantees.json": "{not json"})
         self.addCleanup(tmp.cleanup)
         self.assertEqual(MOD.main(["--root", str(root)]), 2)
+
+    def test_malformed_rows_are_misuse_in_check_and_render(self):
+        cases = [(None, "JSON object")]
+        for field in ("id", "surface", "does", "claim", "evidence_md"):
+            malformed_row = row()
+            del malformed_row[field]
+            cases.append((malformed_row, field))
+
+        for malformed_row, diagnostic in cases:
+            tmp, root = build(rows=[row(), malformed_row], render=False)
+            with tmp:
+                doc = root / "GUARANTEES.md"
+                before = doc.read_bytes()
+
+                for mode in ([], ["--render"]):
+                    with self.subTest(diagnostic=diagnostic, mode=mode):
+                        result = subprocess.run(
+                            [sys.executable, str(SCRIPT), "--root", str(root), *mode],
+                            capture_output=True,
+                            text=True,
+                        )
+                        self.assertEqual(result.returncode, 2, result.stderr)
+                        self.assertIn("guard misuse:", result.stderr)
+                        self.assertIn("rows[1]", result.stderr)
+                        self.assertIn(diagnostic, result.stderr)
+                        self.assertNotIn("Traceback", result.stderr)
+                        self.assertEqual(doc.read_bytes(), before)
 
     def test_main_reports_violations_with_exit_1(self):
         tmp, root = build(rows=[row(rules=["HYB-E3999"])])
