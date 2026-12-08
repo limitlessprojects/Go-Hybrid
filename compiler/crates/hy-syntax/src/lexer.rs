@@ -259,7 +259,7 @@ impl<'a> Lexer<'a> {
         let mut i = self.i;
         loop {
             match self.chars.get(i).copied() {
-                Some(c) if c.is_whitespace() => i += 1,
+                Some(c) if is_trivia_whitespace(c) => i += 1,
                 Some('/') if self.chars.get(i + 1).copied() == Some('/') => {
                     i += 2;
                     while let Some(c) = self.chars.get(i).copied() {
@@ -317,7 +317,7 @@ impl<'a> Lexer<'a> {
     fn skip_trivia(&mut self) {
         loop {
             match self.at(0) {
-                Some(c) if c.is_whitespace() => {
+                Some(c) if is_trivia_whitespace(c) => {
                     self.bump();
                 }
                 Some('/') if self.at(1) == Some('/') => {
@@ -769,6 +769,13 @@ impl<'a> Lexer<'a> {
                             break;
                         }
                     }
+                    if self.at(0).is_none() {
+                        // `'\` or `'\x4` at end of input: the escape scanner returned
+                        // silently at EOF, so record the missing terminator here
+                        // instead of accepting the broken literal with no diagnostic
+                        // (issue #3004).
+                        self.diag(PARSE_ERR_CODE, start, "unterminated char literal");
+                    }
                     return self.tok(start, Tok::CharLit('\0'));
                 }
                 let _ = esc_start;
@@ -954,10 +961,11 @@ impl<'a> Lexer<'a> {
                         }
                         None => {
                             Self::flush_str_bytes(&mut pending_bytes, &mut cooked);
-                            // unknown escape: keep the char verbatim (diag recorded)
-                            if let Some(c2) = self.bump() {
-                                cooked.push(c2);
-                            }
+                            // Malformed escape: the diagnostic is already recorded and
+                            // `escape_raw` consumed at most the escape's own source. Do
+                            // not bump here — the next character may be the closing
+                            // quote, and eating it desynchronized every later string
+                            // (issue #3004).
                         }
                     }
                 }
@@ -1008,7 +1016,14 @@ impl<'a> Lexer<'a> {
             'x' => {
                 let mut v: u32 = 0;
                 for _ in 0..2 {
-                    let h = self.bump()?;
+                    let Some(h) = self.at(0) else {
+                        self.escape_diag(
+                            start,
+                            str_mode,
+                            "malformed \\x escape: unexpected end of input (\\x takes exactly two hex digits, e.g. \\x41)",
+                        );
+                        return None;
+                    };
                     let Some(d) = h.to_digit(16) else {
                         self.escape_diag(
                             start,
@@ -1019,6 +1034,7 @@ impl<'a> Lexer<'a> {
                         );
                         return None;
                     };
+                    self.bump();
                     v = v * 16 + d;
                 }
                 StrEscape::Byte(v as u8)
@@ -1027,7 +1043,14 @@ impl<'a> Lexer<'a> {
                 if str_mode {
                     let mut v: u32 = 0;
                     for _ in 0..4 {
-                        let h = self.bump()?;
+                        let Some(h) = self.at(0) else {
+                            self.escape_diag(
+                                start,
+                                str_mode,
+                                "malformed \\u escape: unexpected end of input (\\u takes exactly four hex digits, e.g. \\u00e9)",
+                            );
+                            return None;
+                        };
                         let Some(d) = h.to_digit(16) else {
                             self.escape_diag(
                                 start,
@@ -1038,19 +1061,13 @@ impl<'a> Lexer<'a> {
                             );
                             return None;
                         };
+                        self.bump();
                         v = v * 16 + d;
                     }
                     StrEscape::Char(self.scalar_or_diag(v, start, str_mode, "\\u")?)
-                } else {
+                } else if self.at(0) == Some('{') {
                     // rune style: \u{1F600}
-                    if self.bump() != Some('{') {
-                        self.escape_diag(
-                            start,
-                            str_mode,
-                            "malformed \\u{…} escape: expected `{` after \\u in the rune form",
-                        );
-                        return None;
-                    }
+                    self.bump();
                     let mut v: u32 = 0;
                     let mut digits: usize = 0;
                     loop {
@@ -1084,12 +1101,45 @@ impl<'a> Lexer<'a> {
                         }
                     }
                     StrEscape::Char(self.scalar_or_diag(v, start, str_mode, "\\u{…}")?)
+                } else {
+                    // rune style, Go-compatible form: \uNNNN (four hex digits)
+                    let mut v: u32 = 0;
+                    for _ in 0..4 {
+                        let Some(h) = self.at(0) else {
+                            self.escape_diag(
+                                start,
+                                str_mode,
+                                "malformed \\u escape: unexpected end of input (the rune form takes four hex digits or `{…}`)",
+                            );
+                            return None;
+                        };
+                        let Some(d) = h.to_digit(16) else {
+                            self.escape_diag(
+                                start,
+                                str_mode,
+                                format!(
+                                    "malformed \\u escape: `{h}` is not a hex digit (the rune form takes four hex digits, e.g. \\u0041, or `{{…}}`)"
+                                ),
+                            );
+                            return None;
+                        };
+                        self.bump();
+                        v = v * 16 + d;
+                    }
+                    StrEscape::Char(self.scalar_or_diag(v, start, str_mode, "\\u")?)
                 }
             }
             'U' => {
                 let mut v: u32 = 0;
                 for _ in 0..8 {
-                    let h = self.bump()?;
+                    let Some(h) = self.at(0) else {
+                        self.escape_diag(
+                            start,
+                            str_mode,
+                            "malformed \\U escape: unexpected end of input (\\U takes exactly eight hex digits, e.g. \\U0001F600)",
+                        );
+                        return None;
+                    };
                     let Some(d) = h.to_digit(16) else {
                         self.escape_diag(
                             start,
@@ -1100,6 +1150,7 @@ impl<'a> Lexer<'a> {
                         );
                         return None;
                     };
+                    self.bump();
                     v = v * 16 + d;
                 }
                 StrEscape::Char(self.scalar_or_diag(v, start, str_mode, "\\U")?)
@@ -1173,6 +1224,15 @@ impl<'a> Lexer<'a> {
                 .with_rule(rule),
         );
     }
+}
+
+/// Whitespace as the lexer skips it, including the UTF-8 BOM. Rust does not
+/// classify U+FEFF as whitespace (`General_Category = Cf`), but Go tooling
+/// accepts a leading or inline BOM as trivia, and rejecting it here turned a
+/// valid-looking source file into `HYB-E0002: unexpected character` (issue
+/// #3004) and broke contextual `map [K]V` lookahead.
+fn is_trivia_whitespace(c: char) -> bool {
+    c.is_whitespace() || c == '\u{feff}'
 }
 
 fn static_punct(c: char) -> &'static str {
@@ -1369,8 +1429,10 @@ mod tests {
 
     #[test]
     fn malformed_rune_u_without_brace_is_diagnosed() {
+        // The Go-compatible four-digit rune form is now accepted (`'\u0041'`), so a
+        // short `\u12` keeps failing closed but with the four-digit guidance.
         let errs = lex_errs(r#"fn main() { c := '\u12' }"#);
-        assert!(errs.iter().any(|d| d.message.contains("expected `{` after \\u")
+        assert!(errs.iter().any(|d| d.message.contains("the rune form takes four hex digits")
             && d.tier0_rule.as_deref() == Some("LX6")), "{errs:?}");
     }
 
