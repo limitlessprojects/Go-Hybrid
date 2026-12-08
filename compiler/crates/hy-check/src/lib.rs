@@ -5401,4 +5401,24 @@ mod tests {
             .count();
         assert_eq!(e3006_count, 2, "{:?}", r.diagnostics);
     }
+
+    // #4789: `pop` rewrites the slice header, so it rebinds the receiver
+    // binding and must be rejected for a `let` (T22 shallow-immutable).
+    #[test]
+    fn let_slice_pop_rewrites_header_rejects_e3006() {
+        let r = check("fn main() {\n  let s = []int{1, 2}\n  _ = s.pop()\n}");
+        assert_eq!(r.verdict, Verdict::Reject, "{:?}", r.diagnostics);
+        assert!(
+            r.diagnostics.iter().any(|d| d.code == "HYB-E3006"),
+            "{:?}",
+            r.diagnostics
+        );
+    }
+
+    // Control: `var` slices stay poppable.
+    #[test]
+    fn var_slice_pop_stays_accepted_4789() {
+        let r = check("fn main() {\n  var s = []int{1, 2}\n  _ = s.pop()\n  println(len(s))\n}");
+        assert_eq!(r.verdict, Verdict::Accept, "{:?}", r.diagnostics);
+    }
 }
