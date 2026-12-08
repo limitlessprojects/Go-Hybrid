@@ -132,12 +132,26 @@ def render_table(table: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _resolve_within(base_real: Path, raw_path: str) -> Path | None:
+    if not raw_path or Path(raw_path).is_absolute():
+        return None
+    try:
+        resolved = (base_real / raw_path).resolve()
+    except OSError:
+        return None
+    if resolved != base_real and not resolved.is_relative_to(base_real):
+        return None
+    return resolved
+
+
 def check(root: Path, table_path: Path, doc_override: str | None = None) -> list[str]:
     table = load_table(table_path)
     problems: list[str] = []
+    root_real = root.resolve()
 
     registry_path = root / table.get("registry", "compiler/crates/hy-diag/data/diagnostics.json")
     corpus_rel = table.get("corpus", "tests/checker-corpus")
+    corpus_dir = _resolve_within(root_real, corpus_rel)
     doc_rel = doc_override or table.get("doc", "GUARANTEES.md")
     codes = registry_codes(registry_path)
 
@@ -183,12 +197,15 @@ def check(root: Path, table_path: Path, doc_override: str | None = None) -> list
             if expect not in EXPECT_DIRECTION:
                 problems.append(f"{where}: fixture {path_rel} has unknown expect `{expect}`")
                 continue
-            fixture = root / path_rel
+            fixture = _resolve_within(root_real, path_rel)
+            if fixture is None or corpus_dir is None or (
+                fixture != corpus_dir and not fixture.is_relative_to(corpus_dir)
+            ):
+                problems.append(f"{where}: fixture {path_rel} is outside {corpus_rel}")
+                continue
             if not fixture.is_file():
                 problems.append(f"{where}: fixture {path_rel} does not exist")
                 continue
-            if not str(path_rel).startswith(corpus_rel):
-                problems.append(f"{where}: fixture {path_rel} is outside {corpus_rel}")
             verdict, pinned = fixture_verdict(fixture)
             if verdict is None:
                 problems.append(f"{where}: fixture {path_rel} carries no `// EXPECTED-VERDICT:` line")
@@ -213,7 +230,13 @@ def check(root: Path, table_path: Path, doc_override: str | None = None) -> list
         for target in LINK_RE.findall(evidence_md):
             if target.startswith(("http://", "https://", "#", "mailto:")):
                 continue
-            if not (root / target).exists():
+            target_path = target.split("#", 1)[0]
+            if not target_path:
+                continue
+            resolved_link = _resolve_within(root_real, target_path)
+            if resolved_link is None:
+                problems.append(f"{where}: evidence link `{target}` escapes repository root")
+            elif not resolved_link.exists():
                 problems.append(f"{where}: evidence link `{target}` does not exist")
 
     for code, entry in sorted(codes.items()):
@@ -234,8 +257,10 @@ def check(root: Path, table_path: Path, doc_override: str | None = None) -> list
             problems.append(f"coverage: `unclaimed` names {code}, which is not in the registry")
 
     rendered = render_table(table)
-    doc_path = root / doc_rel
-    if not doc_path.is_file():
+    doc_path = _resolve_within(root_real, doc_rel)
+    if doc_path is None:
+        problems.append(f"doc: {doc_rel} escapes repository root")
+    elif not doc_path.is_file():
         problems.append(f"doc: {doc_rel} does not exist")
     else:
         doc = doc_path.read_text(encoding="utf-8")
@@ -255,7 +280,10 @@ def check(root: Path, table_path: Path, doc_override: str | None = None) -> list
 
 def write_doc(root: Path, table_path: Path, doc_override: str | None = None) -> None:
     table = load_table(table_path)
-    doc_path = root / (doc_override or table.get("doc", "GUARANTEES.md"))
+    doc_rel = doc_override or table.get("doc", "GUARANTEES.md")
+    doc_path = _resolve_within(root.resolve(), doc_rel)
+    if doc_path is None:
+        raise Misuse(f"doc: {doc_rel} escapes repository root")
     rendered = render_table(table)
     if not doc_path.is_file():
         raise Misuse(f"doc: {doc_path} does not exist")
