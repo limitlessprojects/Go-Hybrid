@@ -120,3 +120,21 @@ fn deny_managed_fails_a_managed_program_before_building() {
     assert!(!inputs.0.join("bin").exists(), "no binary on a denied build");
     assert!(!inputs.0.join("bin.go").exists(), "no Go emitted on a denied build");
 }
+
+#[test]
+fn rejects_duplicate_and_conflicting_mode_options() {
+    let inputs = Inputs::new();
+    for args in [
+        vec!["good.hy", "-o", "a", "-o", "b"],
+        vec!["good.hy", "--package", "a", "--package", "b", "--out-dir", "d"],
+        vec!["good.hy", "--package", "a", "--out-dir", "d1", "--out-dir", "d2"],
+        vec!["good.hy", "--package", "a", "--out-dir", "d", "--binding-prefix", "x", "--binding-prefix", "y"],
+        vec!["good.hy", "--package", "a", "--out-dir", "d", "-o", "bin"],
+        vec!["good.hy", "--package", "a", "--out-dir", "d", "--emit-go"],
+        vec!["good.hy", "--package", "a", "--out-dir", "d", "--race"],
+        vec!["good.hy", "--emit-go", "--race"],
+        vec!["good.hy", "--binding-prefix", "example.com/rt"],
+    ] {
+        usage_error(inputs.build_with_drift(&args, true));
+    }
+}
