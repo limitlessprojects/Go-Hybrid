@@ -94,7 +94,7 @@ def audit(hyb, prog):
             [hyb, "check", prog, "--json", "--report-managed"],
             capture_output=True, text=True, timeout=120,
         )
-    except (OSError, subprocess.TimeoutExpired) as e:
+    except (OSError, subprocess.TimeoutExpired, UnicodeDecodeError) as e:
         print(f"GATE ERROR: {prog}: failed to invoke checker {hyb!r}: {e}")
         sys.exit(2)
     # Fail closed on a checker failure (issue #53): a rejected or malformed
