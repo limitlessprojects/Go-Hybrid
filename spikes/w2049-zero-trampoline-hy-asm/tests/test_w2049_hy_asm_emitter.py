@@ -47,6 +47,50 @@ class TestW2049ZeroTrampolineHyAsm(unittest.TestCase):
         self.assertEqual(res.tier, "REJECT_UNSAFE_PTR")
         self.assertTrue(any("HYB-E7001" in d for d in res.diagnostics))
 
+    def test_05_amd64_high_arity_moves_never_clobber_live_sources(self):
+        for arity in range(0, len(asm_emit.AMD64_SYSV_C_ABI) + 1):
+            leaf = asm_emit.RustLeafSpec(symbol=f"hyrt_fn_{arity}", arity=arity, dwarf_frame_bytes=32)
+            res = asm_emit.emit_hy_asm_stub(leaf, arch="amd64")
+            self.assertTrue(res.certified_nosplit, msg=f"arity={arity}")
+            regs = {asm_emit.AMD64_ABI_INTERNAL[i]: f"arg{i}" for i in range(arity)}
+            for line in res.plan9_asm:
+                stripped = line.strip()
+                if stripped.startswith("MOVQ "):
+                    src, dst = [tok.strip() for tok in stripped[5:].split(",")]
+                    regs[dst] = regs[src]
+            for i in range(arity):
+                self.assertEqual(
+                    regs.get(asm_emit.AMD64_SYSV_C_ABI[i]),
+                    f"arg{i}",
+                    msg=f"arity={arity} reg={asm_emit.AMD64_SYSV_C_ABI[i]} asm={res.plan9_asm}",
+                )
+
+    def test_06_arity_exceeding_abi_registers_downgrades_to_fallback(self):
+        amd_over = asm_emit.RustLeafSpec(symbol="hyrt_wide7", arity=7, dwarf_frame_bytes=32)
+        res_amd = asm_emit.emit_hy_asm_stub(amd_over, arch="amd64")
+        self.assertFalse(res_amd.certified_nosplit)
+        self.assertEqual(res_amd.tier, "DEEP_GUARDED_FALLBACK")
+        self.assertTrue(any("arity=7>6" in d for d in res_amd.diagnostics))
+
+        arm_over = asm_emit.RustLeafSpec(symbol="hyrt_wide9", arity=9, dwarf_frame_bytes=32)
+        res_arm = asm_emit.emit_hy_asm_stub(arm_over, arch="arm64")
+        self.assertFalse(res_arm.certified_nosplit)
+        self.assertEqual(res_arm.tier, "DEEP_GUARDED_FALLBACK")
+        self.assertTrue(any("arity=9>8" in d for d in res_arm.diagnostics))
+
+    def test_07_invalid_symbol_or_negative_dimensions_rejected(self):
+        for bad in (
+            asm_emit.RustLeafSpec(symbol="", arity=1, dwarf_frame_bytes=16),
+            asm_emit.RustLeafSpec(symbol="foo\nCALL evil(SB)", arity=1, dwarf_frame_bytes=16),
+            asm_emit.RustLeafSpec(symbol="hyrt_neg_arity", arity=-1, dwarf_frame_bytes=16),
+            asm_emit.RustLeafSpec(symbol="hyrt_neg_frame", arity=1, dwarf_frame_bytes=-8),
+            asm_emit.RustLeafSpec(symbol="hyrt_bool_arity", arity=True, dwarf_frame_bytes=16),
+        ):
+            res = asm_emit.emit_hy_asm_stub(bad, arch="amd64")
+            self.assertFalse(res.certified_nosplit)
+            self.assertEqual(res.tier, "REJECT_INVALID_SPEC")
+            self.assertEqual(res.plan9_asm, [])
+
 
 if __name__ == "__main__":
     unittest.main()
