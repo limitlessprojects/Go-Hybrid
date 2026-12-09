@@ -50,21 +50,42 @@ pub fn width_of(spec_name: &str) -> Option<(u32, bool)> {
 pub fn parse_int(text: &str) -> Option<i128> {
     let t = text.trim().replace('_', "");
     let (neg, t) = match t.strip_prefix('-') {
-        Some(rest) => (true, rest.to_string()),
-        None => (false, t.strip_prefix('+').unwrap_or(&t).to_string()),
+        Some(rest) => (true, rest),
+        None => (false, t.strip_prefix('+').unwrap_or(&t)),
     };
-    let v = if let Some(h) = t.strip_prefix("0x").or_else(|| t.strip_prefix("0X")) {
-        i128::from_str_radix(h, 16).ok()?
+    if t.is_empty() || t.starts_with('+') || t.starts_with('-') {
+        return None;
+    }
+    let (digits, radix) = if let Some(h) = t.strip_prefix("0x").or_else(|| t.strip_prefix("0X")) {
+        (h, 16)
     } else if let Some(o) = t.strip_prefix("0o").or_else(|| t.strip_prefix("0O")) {
-        i128::from_str_radix(o, 8).ok()?
+        (o, 8)
     } else if let Some(b) = t.strip_prefix("0b").or_else(|| t.strip_prefix("0B")) {
-        i128::from_str_radix(b, 2).ok()?
-    } else if t.len() > 1 && t.starts_with('0') && t.bytes().all(|c| (b'0'..=b'7').contains(&c)) {
-        i128::from_str_radix(&t, 8).ok()?
+        (b, 2)
+    } else if t.len() > 1 && t.starts_with('0') {
+        if !t.bytes().all(|c| (b'0'..=b'7').contains(&c)) {
+            return None;
+        }
+        (t, 8)
     } else {
-        t.parse::<i128>().ok()?
+        (t, 10)
     };
-    if neg { v.checked_neg() } else { Some(v) }
+    if digits.is_empty() || digits.starts_with('+') || digits.starts_with('-') {
+        return None;
+    }
+    let u = u128::from_str_radix(digits, radix).ok()?;
+    if neg {
+        const MIN_MAG: u128 = (i128::MAX as u128) + 1;
+        if u == MIN_MAG {
+            Some(i128::MIN)
+        } else if u <= i128::MAX as u128 {
+            Some(-(u as i128))
+        } else {
+            None
+        }
+    } else {
+        i128::try_from(u).ok()
+    }
 }
 
 /// 512-bit signed two's-complement integer (matching Go's 512-bit constant
@@ -448,5 +469,31 @@ mod tests {
         assert_eq!(fold_constant(&operand, "i8"), Some(-44));
         let operand = operand_of("fn main() { b := int8((300)) }");
         assert_eq!(fold_constant(&operand, "int8"), Some(44));
+    }
+}
+
+
+#[cfg(test)]
+mod parse_int_regression_tests {
+    use super::parse_int;
+
+    #[test]
+    fn parse_int_rejects_invalid_legacy_octal_and_embedded_signs() {
+        assert_eq!(parse_int("08"), None);
+        assert_eq!(parse_int("09"), None);
+        assert_eq!(parse_int("-08"), None);
+        assert_eq!(parse_int("0x-1"), None);
+        assert_eq!(parse_int("-0x-1"), None);
+        assert_eq!(parse_int("0b+1"), None);
+        assert_eq!(parse_int("+-5"), None);
+        assert_eq!(parse_int("--5"), None);
+    }
+
+    #[test]
+    fn parse_int_accepts_valid_radices_and_i128_min() {
+        assert_eq!(parse_int("0755"), Some(0o755));
+        assert_eq!(parse_int("0x1_2C"), Some(0x12C));
+        assert_eq!(parse_int("-0b1010"), Some(-10));
+        assert_eq!(parse_int("-170141183460469231731687303715884105728"), Some(i128::MIN));
     }
 }
