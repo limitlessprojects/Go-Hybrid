@@ -32,7 +32,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.error import HTTPError
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 from urllib.request import Request, urlopen
 
 CONFIG_PATH = Path(__file__).resolve().parent / "triage_config.json"
@@ -62,7 +62,14 @@ class Gh:
 
     def req(self, method, path, body=None):
         """Returns (status, parsed_json_or_None). Raises RateGuard on low quota."""
-        url = path if path.startswith("http") else API + path
+        if path.startswith("http"):
+            parsed = urlparse(path)
+            api_parsed = urlparse(API)
+            if parsed.scheme != "https" or parsed.netloc != api_parsed.netloc:
+                raise ValueError("refusing to send GitHub token to untrusted URL: %s" % path)
+            url = path
+        else:
+            url = API + path
         data = json.dumps(body).encode() if body is not None else None
         last_err = None
         for attempt in range(4):
@@ -81,7 +88,11 @@ class Gh:
                     if rem is not None and resource == "core":
                         # search/graphql have their own small buckets (30/min);
                         # only the core bucket is worth guarding.
-                        self.remaining = int(rem)
+                        try:
+                            self.remaining = int(rem)
+                        except ValueError:
+                            raise RuntimeError(
+                                "malformed x-ratelimit-remaining header: %r" % (rem,))
                         if self.remaining < self.min_remaining:
                             raise RateGuard(
                                 "rate limit low: %s remaining" % self.remaining)
@@ -124,7 +135,9 @@ class Gh:
         out, page = [], 1
         while page <= max_pages:
             sep = "&" if "?" in path else "?"
-            _, data = self.req("GET", "%s%spage=%d&per_page=100" % (path, sep, page))
+            status, data = self.req("GET", "%s%spage=%d&per_page=100" % (path, sep, page))
+            if status == 404 or data is None:
+                raise RuntimeError("GET %s (page %d) returned %s" % (path, page, status))
             if isinstance(data, dict):
                 if key and key in data:
                     data = data[key]
@@ -132,6 +145,8 @@ class Gh:
                     data = data["items"]
                 else:
                     data = [data]
+            if not isinstance(data, list):
+                raise RuntimeError("GET %s (page %d) returned non-list payload: %s" % (path, page, type(data).__name__))
             if not data:
                 break
             out.extend(data)
@@ -144,8 +159,11 @@ class Gh:
 # ---------------------------------------------------------------- helpers
 
 def load_cfg():
-    cfg = json.loads(CONFIG_PATH.read_text())
-    assert cfg["wildcard_holds"] == sorted(cfg["wildcard_holds"])
+    cfg = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+    if not isinstance(cfg, dict) or not isinstance(cfg.get("wildcard_holds"), list):
+        raise ValueError("triage_config.json missing wildcard_holds list")
+    if cfg["wildcard_holds"] != sorted(cfg["wildcard_holds"]):
+        raise ValueError("triage_config.json wildcard_holds must be sorted")
     return cfg
 
 
