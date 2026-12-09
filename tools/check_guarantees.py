@@ -108,12 +108,25 @@ def registry_codes(path: Path) -> dict[str, dict]:
     return codes
 
 
+def _is_within(base: Path, candidate: Path) -> bool:
+    try:
+        candidate.resolve().relative_to(base.resolve())
+        return True
+    except (OSError, ValueError):
+        return False
+
+
 def fixture_verdict(path: Path) -> tuple[str | None, str | None]:
     """(registered verdict, pinned diagnostic code) — case-sensitive, like corpus_harness."""
-    text = path.read_text(encoding="utf-8")
-    verdict = VERDICT_RE.search(text)
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise Misuse(f"cannot read fixture {path}: {exc}") from exc
+    verdicts = [m.group(1) for m in VERDICT_RE.finditer(text)]
+    if len(set(verdicts)) > 1:
+        return ("CONFLICT:" + ",".join(sorted(set(verdicts))), None)
     pinned = DIAGNOSTIC_RE.search(text)
-    return (verdict.group(1) if verdict else None, pinned.group(1) if pinned else None)
+    return (verdicts[0] if verdicts else None, pinned.group(1) if pinned else None)
 
 
 def render_table(table: dict) -> str:
@@ -183,15 +196,22 @@ def check(root: Path, table_path: Path, doc_override: str | None = None) -> list
             if expect not in EXPECT_DIRECTION:
                 problems.append(f"{where}: fixture {path_rel} has unknown expect `{expect}`")
                 continue
+            corpus_root = root / corpus_rel
+            if not isinstance(path_rel, str) or Path(path_rel).is_absolute() or not _is_within(corpus_root, root / path_rel):
+                problems.append(f"{where}: fixture {path_rel} is outside {corpus_rel}")
+                continue
             fixture = root / path_rel
             if not fixture.is_file():
                 problems.append(f"{where}: fixture {path_rel} does not exist")
                 continue
-            if not str(path_rel).startswith(corpus_rel):
-                problems.append(f"{where}: fixture {path_rel} is outside {corpus_rel}")
             verdict, pinned = fixture_verdict(fixture)
             if verdict is None:
                 problems.append(f"{where}: fixture {path_rel} carries no `// EXPECTED-VERDICT:` line")
+            elif verdict.startswith("CONFLICT:"):
+                problems.append(
+                    f"{where}: fixture {path_rel} carries conflicting `// EXPECTED-VERDICT:` lines "
+                    f"({verdict.split(':', 1)[1]})"
+                )
             elif verdict != EXPECT_DIRECTION[expect]:
                 problems.append(
                     f"{where}: fixture {path_rel} is registered {verdict}, but the row pins it as "
@@ -213,7 +233,13 @@ def check(root: Path, table_path: Path, doc_override: str | None = None) -> list
         for target in LINK_RE.findall(evidence_md):
             if target.startswith(("http://", "https://", "#", "mailto:")):
                 continue
-            if not (root / target).exists():
+            link_path = target.split("#", 1)[0]
+            if not link_path:
+                continue
+            if Path(link_path).is_absolute() or not _is_within(root, root / link_path):
+                problems.append(f"{where}: evidence link `{target}` escapes repository root")
+                continue
+            if not (root / link_path).exists():
                 problems.append(f"{where}: evidence link `{target}` does not exist")
 
     for code, entry in sorted(codes.items()):
@@ -240,12 +266,19 @@ def check(root: Path, table_path: Path, doc_override: str | None = None) -> list
     else:
         doc = doc_path.read_text(encoding="utf-8")
         if BEGIN in doc and END in doc:
-            current = doc[doc.index(BEGIN) : doc.index(END) + len(END)] + "\n"
-            if current != rendered:
+            begin_idx = doc.index(BEGIN)
+            end_idx = doc.index(END)
+            if doc.count(BEGIN) != 1 or doc.count(END) != 1 or begin_idx >= end_idx:
                 problems.append(
-                    f"doc: the table in {doc_rel} differs from the table rendered from "
-                    f"{table_path.name} — run `python3 tools/check_guarantees.py --render`"
+                    f"doc: {doc_rel} has malformed or inverted generated-table markers"
                 )
+            else:
+                current = doc[begin_idx : end_idx + len(END)] + "\n"
+                if current != rendered:
+                    problems.append(
+                        f"doc: the table in {doc_rel} differs from the table rendered from "
+                        f"{table_path.name} — run `python3 tools/check_guarantees.py --render`"
+                    )
         else:
             problems.append(
                 f"doc: {doc_rel} carries no generated-table markers — run --render once to adopt them"
@@ -261,7 +294,16 @@ def write_doc(root: Path, table_path: Path, doc_override: str | None = None) -> 
         raise Misuse(f"doc: {doc_path} does not exist")
     doc = doc_path.read_text(encoding="utf-8")
     if BEGIN in doc and END in doc:
-        updated = doc[: doc.index(BEGIN)] + rendered + doc[doc.index(END) + len(END) + 1 :]
+        begin_idx = doc.index(BEGIN)
+        end_idx = doc.index(END)
+        if doc.count(BEGIN) != 1 or doc.count(END) != 1 or begin_idx >= end_idx:
+            raise Misuse(f"doc: {doc_path} has malformed or inverted generated-table markers")
+        after_end = end_idx + len(END)
+        if after_end < len(doc) and doc[after_end : after_end + 2] == "\r\n":
+            after_end += 2
+        elif after_end < len(doc) and doc[after_end : after_end + 1] == "\n":
+            after_end += 1
+        updated = doc[:begin_idx] + rendered + doc[after_end:]
     else:
         # first adoption: replace the contiguous table block that follows the header row
         lines = doc.splitlines(keepends=True)

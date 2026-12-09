@@ -328,6 +328,52 @@ class Misuse(unittest.TestCase):
         self.assertEqual(MOD.main(["--root", str(root)]), 1)
 
 
+    def test_fixture_traversal_outside_corpus_fails(self):
+        tmp, root = build()
+        self.addCleanup(tmp.cleanup)
+        (root / "outside.hy").write_text("// EXPECTED-VERDICT: REJECT\n", encoding="utf-8")
+        tbl = json.loads((root / "guarantees.json").read_text(encoding="utf-8"))
+        tbl["rows"][0]["fixtures"] = [
+            {"path": "tests/checker-corpus/../../outside.hy", "expect": "reject"}
+        ]
+        (root / "guarantees.json").write_text(json.dumps(tbl), encoding="utf-8")
+        problems = problems_of(root)
+        self.assertTrue(any("outside" in p for p in problems), problems)
+
+    def test_evidence_link_escaping_root_fails(self):
+        tmp, root = build()
+        self.addCleanup(tmp.cleanup)
+        outside = root.parent / "secret_evidence_35e6.md"
+        outside.write_text("secret\n", encoding="utf-8")
+        self.addCleanup(lambda: outside.unlink(missing_ok=True))
+        tbl = json.loads((root / "guarantees.json").read_text(encoding="utf-8"))
+        tbl["rows"][0]["evidence_md"] += f" [escape](../{outside.name})"
+        (root / "guarantees.json").write_text(json.dumps(tbl), encoding="utf-8")
+        problems = problems_of(root)
+        self.assertTrue(any("escapes repository root" in p for p in problems), problems)
+
+    def test_conflicting_fixture_verdicts_fail(self):
+        tmp, root = build()
+        self.addCleanup(tmp.cleanup)
+        (root / FIXTURE_1).write_text(
+            "// EXPECTED-VERDICT: REJECT\n// EXPECTED-VERDICT: ACCEPT\n",
+            encoding="utf-8",
+        )
+        problems = problems_of(root)
+        self.assertTrue(any("conflicting" in p for p in problems), problems)
+
+    def test_inverted_doc_markers_fail_and_block_render(self):
+        tmp, root = build()
+        self.addCleanup(tmp.cleanup)
+        (root / "GUARANTEES.md").write_text(
+            f"# Title\n{MOD.END}\nmiddle\n{MOD.BEGIN}\n",
+            encoding="utf-8",
+        )
+        problems = problems_of(root)
+        self.assertTrue(any("malformed or inverted" in p for p in problems), problems)
+        with self.assertRaises(MOD.Misuse):
+            MOD.write_doc(root, root / "guarantees.json")
+
 if __name__ == "__main__":
     unittest.main()
 
