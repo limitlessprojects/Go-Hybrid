@@ -5,6 +5,8 @@ SPIKE_DIR = pathlib.Path(__file__).resolve().parent
 WORK_DIR, HY_DIR = SPIKE_DIR / "work", SPIKE_DIR / "hy"
 
 def combine_hist(acc, s):
+    if len(acc["buckets"]) != len(s["buckets"]):
+        raise ValueError(f"histogram bucket length mismatch: {len(acc['buckets'])} != {len(s['buckets'])}")
     return {
         "buckets": [a + b for a, b in zip(acc["buckets"], s["buckets"])],
         "tags": {k: acc["tags"].get(k, 0) + s["tags"].get(k, 0) for k in set(acc["tags"]) | set(s["tags"])},
@@ -21,7 +23,14 @@ def verify_p1_and_p2_pure_python():
         {"buckets": [1, 0, 2, 0, 0, 0, 0, 0], "tags": {"a": 1}},
         {"buckets": [0, 3, 1, 0, 0, 0, 0, 0], "tags": {"a": 2, "b": 5}},
     ]
+    zero = probes[0]
     p2_ok = all(
+        combine_hist(zero, a) == a and combine_hist(a, zero) == a
+        for a in probes
+    ) and all(
+        combine_hist(a, b) == combine_hist(b, a)
+        for a in probes for b in probes
+    ) and all(
         combine_hist(combine_hist(a, b), c) == combine_hist(combine_hist(a, c), b) == combine_hist(a, combine_hist(b, c))
         for a in probes for b in probes for c in probes
     )
