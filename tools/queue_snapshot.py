@@ -92,10 +92,14 @@ def fetch_all_prs(gql_fn=gql, sleep_fn=time.sleep):
         prs.extend(conn["nodes"])
         pages += 1
         print(f"page {pages}: +{len(conn['nodes'])} (total {len(prs)})", flush=True)
-        page_info = conn.get("pageInfo") or {}
+        page_info = conn.get("pageInfo")
+        if not isinstance(page_info, dict) or "hasNextPage" not in page_info:
+            raise RuntimeError("GraphQL response missing pullRequests.pageInfo")
         if not page_info.get("hasNextPage"):
             break
         cursor = page_info.get("endCursor")
+        if not cursor:
+            raise RuntimeError("GraphQL pageInfo hasNextPage without endCursor")
         sleep_fn(1)
     return prs
 
