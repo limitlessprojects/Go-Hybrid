@@ -219,7 +219,10 @@ def collect(cfg, gh, args):
         adds = sum(f.get("additions", 0) or 0 for f in files)
         dels = sum(f.get("deletions", 0) or 0 for f in files)
 
-        head_sha = (pr.get("head") or {}).get("sha", "")
+        _head = pr.get("head")
+        head_sha = _head.get("sha") if isinstance(_head, dict) else ""
+        if not isinstance(head_sha, str):
+            head_sha = ""
         behind_by, overlap_paths, merge_base = 0, set(), (main_sha if head_sha == main_sha else None)
         cmp1 = None if head_sha == main_sha else gh.get("/repos/%s/compare/%s...%s" % (gh.repo, main_sha, head_sha))
         if cmp1:
