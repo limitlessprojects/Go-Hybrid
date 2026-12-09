@@ -165,8 +165,12 @@ def run_checker(bin_path, hy_path, report_managed=False):
                     f"{field}={count!r}, diagnostics={actual}"
                 )
     verdict = summary.get("verdict")
-    expected_exit = {"accept": 0, "reject": 1}.get(verdict)
-    if expected_exit is not None and proc.returncode != expected_exit:
+    if verdict not in ("accept", "reject"):
+        raise RuntimeError(
+            f"checker JSON envelope invalid for {hy_path}: unknown verdict {verdict!r}"
+        )
+    expected_exit = 0 if verdict == "accept" else 1
+    if proc.returncode != expected_exit:
         raise RuntimeError(
             f"checker exit/verdict mismatch for {hy_path}: "
             f"exit {proc.returncode}, verdict {verdict}"
@@ -250,8 +254,17 @@ def main():
     # FileNotFoundError when PATH carries no such binary at all.
     args.bin = os.path.abspath(args.bin)
 
+    if not os.path.isdir(args.corpus):
+        print(f"error: corpus directory not found: {args.corpus}", file=sys.stderr)
+        return 2
+    try:
+        entries = os.listdir(args.corpus)
+    except OSError as e:
+        print(f"error: cannot read corpus directory {args.corpus}: {e}", file=sys.stderr)
+        return 2
     files = sorted(
-        f for f in os.listdir(args.corpus) if f.endswith(".hy")
+        f for f in entries
+        if f.endswith(".hy") and os.path.isfile(os.path.join(args.corpus, f))
     )
     if not files:
         print(f"error: no .hy files in {args.corpus}", file=sys.stderr)
@@ -272,8 +285,8 @@ def main():
         try:
             expected = read_expected(path)
             expected_code = read_expected_diagnostic(path, expected)
-        except ValueError as e:
-            print(str(e), file=sys.stderr)
+        except (ValueError, UnicodeDecodeError, OSError) as e:
+            print(f"corpus error: {path}: {e}", file=sys.stderr)
             return 2
         expected_diagnostics[fname] = expected_code
         if expected is None:

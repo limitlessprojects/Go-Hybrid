@@ -575,3 +575,45 @@ class CheckerProcessFailureCliTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CorpusHarnessHardeningTests(unittest.TestCase):
+    def test_missing_corpus_dir_exits_2_cleanly(self):
+        with tempfile.TemporaryDirectory() as td:
+            fake_bin = os.path.join(td, "hyb")
+            with open(fake_bin, "w", encoding="utf-8") as f:
+                f.write("#!/bin/sh\nexit 0\n")
+            os.chmod(fake_bin, 0o755)
+            r = subprocess.run(
+                [sys.executable, "tools/corpus_harness.py", "--bin", fake_bin, "--corpus", os.path.join(td, "missing")],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(r.returncode, 2)
+            self.assertIn("corpus directory not found", r.stderr)
+
+    def test_unknown_verdict_raises_runtime_error(self):
+        with tempfile.TemporaryDirectory() as td:
+            fake_bin = os.path.join(td, "hyb")
+            hy = os.path.join(td, "a.hy")
+            with open(hy, "w", encoding="utf-8") as f:
+                f.write("// EXPECTED-VERDICT: ACCEPT\nfn main() {}\n")
+            with open(fake_bin, "w", encoding="utf-8") as f:
+                f.write("#!/usr/bin/env python3\nimport json; print(json.dumps({\"summary\": {\"verdict\": \"maybe\"}, \"diagnostics\": []}))\n")
+            os.chmod(fake_bin, 0o755)
+            with self.assertRaises(RuntimeError) as cm:
+                corpus_harness.run_checker(fake_bin, hy)
+            self.assertIn("unknown verdict", str(cm.exception))
+
+    def test_hy_directory_entry_is_ignored_not_crashed(self):
+        with tempfile.TemporaryDirectory() as td:
+            fake_bin = os.path.join(td, "hyb")
+            os.makedirs(os.path.join(td, "subdir.hy"))
+            with open(fake_bin, "w", encoding="utf-8") as f:
+                f.write("#!/bin/sh\nexit 0\n")
+            os.chmod(fake_bin, 0o755)
+            r = subprocess.run(
+                [sys.executable, "tools/corpus_harness.py", "--bin", fake_bin, "--corpus", td],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(r.returncode, 2)
+            self.assertIn("no .hy files", r.stderr)
