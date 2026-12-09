@@ -23,7 +23,7 @@ import sys
 from pathlib import Path
 
 TABLE_HEADING = "## The claims table"
-ROW_RE = re.compile(r"^\|\s*(\d+)\s*\|")
+ROW_RE = re.compile(r"^\|?\s*(\d+)\s*\|")
 LINK_RE = re.compile(r"\[([^\]]*)\]\((<[^<>\r\n]*>|[^)\s]+)(?:\s+\"[^\"]*\")?\)")
 INLINE_CORPUS_RE = re.compile(r"`(\d{2}-[a-z0-9][a-z0-9-]*(?:\.hy)?)`")
 CORPUS_NUM_RE = re.compile(r"\bcorpus\s+(\d{1,3})\b")
@@ -47,11 +47,19 @@ def table_rows(text):
         match = ROW_RE.match(stripped)
         if not match:
             continue
-        cells = stripped.split("|")
-        # | # | surface | checker | claim | evidence |
-        if len(cells) < 6:
+        #  # | surface | checker | claim | evidence |
+        # The leading and closing pipes of a table row are optional, so the
+        # remainder is split into the four cells after the row number and only
+        # a trailing empty cell (from a closing pipe) is dropped again.
+        remainder = stripped[match.end():].strip()
+        cells = remainder.split("|")
+        # surface | checker | claim | evidence |
+        if len(cells) < 4:
             continue
-        yield int(match.group(1)), "|".join(cells[5:-1]).strip()
+        evidence = "|".join(cells[3:]).strip()
+        if evidence.endswith("|"):
+            evidence = evidence[:-1]
+        yield int(match.group(1)), evidence.strip()
 
 
 def is_checkable(target):
