@@ -102,6 +102,16 @@ def agree_diagnostic(expected_code, diags):
     return actual == expected_code, f"expected first diagnostic {expected_code}, got {actual}"
 
 
+def _reject_duplicate_json_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    """object_pairs_hook that rejects repeated keys within the same JSON object (#5490)."""
+    obj: dict[str, object] = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError(f"duplicate JSON key: {key!r}")
+        obj[key] = value
+    return obj
+
+
 def run_checker(bin_path, hy_path, report_managed=False):
     """Run `hyb check --json` over one file; return (summary, diagnostics)."""
     cmd = [bin_path, "check", hy_path, "--json"]
@@ -142,8 +152,8 @@ def run_checker(bin_path, hy_path, report_managed=False):
             f"checker produced no JSON for {hy_path} (exit {proc.returncode}): {stderr[:400]}"
         )
     try:
-        payload = json.loads(out)
-    except json.JSONDecodeError as e:
+        payload = json.loads(out, object_pairs_hook=_reject_duplicate_json_keys)
+    except (json.JSONDecodeError, ValueError) as e:
         raise RuntimeError(f"checker JSON invalid for {hy_path}: {e}: {out[:400]}")
     if not isinstance(payload, dict):
         raise RuntimeError(f"checker JSON envelope invalid for {hy_path}: expected an object")

@@ -95,6 +95,16 @@ def read_expected_output(path, expected):
     return match.group(1).strip()
 
 
+def _reject_duplicate_json_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    """object_pairs_hook that rejects repeated keys within the same JSON object (#5490)."""
+    obj: dict[str, object] = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError(f"duplicate JSON key: {key!r}")
+        obj[key] = value
+    return obj
+
+
 def checker_rejects(bin_path, hy_path, expected_rule):
     """Require the first error to match the pre-registered rejection rule.
 
@@ -129,8 +139,10 @@ def checker_rejects(bin_path, hy_path, expected_rule):
             detail += ": " + proc.stderr.decode("utf-8", "replace").strip()[-200:]
         return False, detail
     try:
-        payload = json.loads(out)
-    except json.JSONDecodeError:
+        payload = json.loads(out, object_pairs_hook=_reject_duplicate_json_keys)
+    except (json.JSONDecodeError, ValueError) as exc:
+        if isinstance(exc, ValueError):
+            return False, f"no/invalid checker JSON ({exc})"
         return False, "no/invalid checker JSON"
     # Envelope validation (PR #260): a well-formed JSON scalar/list, a
     # non-dict summary, non-list diagnostics, or non-dict diagnostic items

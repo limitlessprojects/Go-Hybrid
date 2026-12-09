@@ -371,6 +371,39 @@ class CheckerUtf8Tests(unittest.TestCase):
         self.assertNotIn("Traceback", result.stdout + result.stderr)
 
 
+
+
+class DuplicateJsonKeyDiffTests(unittest.TestCase):
+    """Regression tests for #5490: reject duplicate JSON keys in differential_loop."""
+
+    def test_duplicate_tier0_rule_returns_false_both_orders(self):
+        import differential_loop
+        from unittest.mock import patch
+        for payload in (
+            b'{"summary":{"verdict":"reject","errors":1},"diagnostics":[{"severity":"error","tier0_rule":"A2","tier0_rule":"A1"}]}',
+            b'{"summary":{"verdict":"reject","errors":1},"diagnostics":[{"severity":"error","tier0_rule":"A1","tier0_rule":"A2"}]}',
+            b'{"summary":{"verdict":"reject","errors":1},"diagnostics":[{"severity":"error","tier0_rule":"A2","tier0_\u0072ule":"A1"}]}',
+            b'{"summary":{"verdict":"reject","errors":2,"errors":1},"diagnostics":[{"severity":"error","tier0_rule":"A1"}]}',
+        ):
+            reply = subprocess.CompletedProcess(["hyb"], 1, payload, b"")
+            with patch.object(subprocess, "run", return_value=reply):
+                ok, detail = differential_loop.checker_rejects("hyb", "case.hy", "A1")
+            self.assertFalse(ok)
+            self.assertIn("duplicate JSON key", detail)
+
+    def test_valid_two_diagnostics_accepted(self):
+        import differential_loop
+        from unittest.mock import patch
+        payload = (
+            b'{"summary":{"verdict":"reject","errors":2},'
+            b'"diagnostics":[{"severity":"error","tier0_rule":"A1"},{"severity":"error","tier0_rule":"A2"}]}'
+        )
+        reply = subprocess.CompletedProcess(["hyb"], 1, payload, b"")
+        with patch.object(subprocess, "run", return_value=reply):
+            ok, _ = differential_loop.checker_rejects("hyb", "case.hy", "A1")
+        self.assertTrue(ok)
+
+
 if __name__ == "__main__":
     unittest.main()
 

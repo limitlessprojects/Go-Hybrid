@@ -573,5 +573,46 @@ class CheckerProcessFailureCliTests(unittest.TestCase):
             OSError(2, "No such file or directory"), "could not be executed")
 
 
+
+
+class DuplicateJsonKeyTests(unittest.TestCase):
+    """Regression tests for #5490: reject duplicate JSON keys in checker output."""
+
+    def test_duplicate_tier0_rule_rejected_both_orders(self):
+        from unittest.mock import patch
+        for payload in (
+            b'{"summary":{"verdict":"reject","errors":1},"diagnostics":[{"severity":"error","tier0_rule":"A2","tier0_rule":"A1"}]}',
+            b'{"summary":{"verdict":"reject","errors":1},"diagnostics":[{"severity":"error","tier0_rule":"A1","tier0_rule":"A2"}]}',
+        ):
+            reply = subprocess.CompletedProcess(["hyb"], 1, payload, b"")
+            with patch.object(subprocess, "run", return_value=reply):
+                with self.assertRaisesRegex(RuntimeError, "duplicate JSON key"):
+                    corpus_harness.run_checker("hyb", "case.hy")
+
+    def test_duplicate_verdict_and_escaped_key_and_counts_rejected(self):
+        from unittest.mock import patch
+        cases = [
+            (0, b'{"summary":{"verdict":"reject","verdict":"accept"},"diagnostics":[]}'),
+            (1, b'{"summary":{"verdict":"reject","errors":1},"diagnostics":[{"severity":"error","tier0_rule":"A2","tier0_\u0072ule":"A1"}]}'),
+            (1, b'{"summary":{"verdict":"reject","errors":2,"errors":1},"diagnostics":[{"severity":"error","tier0_rule":"A1"}]}'),
+        ]
+        for rc, payload in cases:
+            reply = subprocess.CompletedProcess(["hyb"], rc, payload, b"")
+            with patch.object(subprocess, "run", return_value=reply):
+                with self.assertRaisesRegex(RuntimeError, "duplicate JSON key"):
+                    corpus_harness.run_checker("hyb", "case.hy")
+
+    def test_valid_two_diagnostics_same_field_names_accepted(self):
+        from unittest.mock import patch
+        payload = (
+            b'{"summary":{"verdict":"reject","errors":2},'
+            b'"diagnostics":[{"severity":"error","tier0_rule":"A1"},{"severity":"error","tier0_rule":"A2"}]}'
+        )
+        reply = subprocess.CompletedProcess(["hyb"], 1, payload, b"")
+        with patch.object(subprocess, "run", return_value=reply):
+            result = corpus_harness.run_checker("hyb", "case.hy")
+        self.assertTrue(corpus_harness.agree(("REJECT", "A1"), corpus_harness.classify_got(*result)))
+
+
 if __name__ == "__main__":
     unittest.main()
