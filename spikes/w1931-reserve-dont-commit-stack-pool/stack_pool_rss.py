@@ -16,7 +16,7 @@ class StackPoolReport:
     demand_paged_rss_bytes: int
     rss_ratio: float
     guard_page_faulted: bool
-    status: str  # "OK" | "W1931_ERR_GUARD_PAGE_FAULT"
+    status: str  # "OK" | "W1931_ERR_GUARD_PAGE_FAULT" | "W1931_ERR_INVALID_PARAMS"
     stackless_future_state_bytes: int
 
 
@@ -24,6 +24,17 @@ def evaluate_deep_stack_pool(
     concurrent_slots: int, recursion_depth: int, bytes_per_frame: int = 384
 ) -> StackPoolReport:
     """Compare eager 1 MiB commit vs reserve-only PROT_NONE + 4 KiB demand paging."""
+    if concurrent_slots < 0 or recursion_depth < 0 or bytes_per_frame <= 0:
+        return StackPoolReport(
+            concurrent_slots=concurrent_slots,
+            eager_rss_bytes=0,
+            demand_paged_rss_bytes=0,
+            rss_ratio=0.0,
+            guard_page_faulted=False,
+            status="W1931_ERR_INVALID_PARAMS",
+            stackless_future_state_bytes=0,
+        )
+
     usable_virtual = SLOT_VIRTUAL_BYTES - GUARD_PAGE_BYTES
     touched_bytes_per_slot = max(PAGE_BYTES, recursion_depth * bytes_per_frame)
     eager_rss = concurrent_slots * SLOT_VIRTUAL_BYTES
@@ -38,7 +49,7 @@ def evaluate_deep_stack_pool(
             concurrent_slots=concurrent_slots,
             eager_rss_bytes=eager_rss,
             demand_paged_rss_bytes=demand_rss,
-            rss_ratio=round(demand_rss / eager_rss, 4),
+            rss_ratio=round(demand_rss / eager_rss, 4) if eager_rss else 0.0,
             guard_page_faulted=True,
             status="W1931_ERR_GUARD_PAGE_FAULT",
             stackless_future_state_bytes=future_state_bytes,
