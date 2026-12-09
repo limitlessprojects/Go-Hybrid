@@ -1,3 +1,5 @@
+import unittest.mock
+import os
 """Offline regressions for #1525: the review window is measured from the
 last reopen, not from created_at.
 
@@ -173,11 +175,62 @@ class ReviewWindowPolicyTests(unittest.TestCase):
                                            extra_args=("--min-age", window))
                 self.assert_due(output, 1)
                 self.assertIn("DONE: closed=1 fails=0", output)
-                self.assertEqual([m for _, m, _ in self.writes], ["PATCH", "POST"])
-                comment = self.writes[1][2]["body"]
+                self.assertEqual([m for _, m, _ in self.writes], ["POST", "PATCH"])
+                comment = self.writes[0][2]["body"]
                 self.assertIn(f"review window ({window} days)", comment)
                 self.assertNotIn("20 days", comment)
 
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class QueueSweeperHardeningTests(unittest.TestCase):
+    def test_unreadable_triage_config_fails_closed(self):
+        with self.assertRaises(RuntimeError):
+            SWEEPER.config_protected_numbers("/nonexistent/triage_config.json")
+
+    def test_malformed_triage_config_fails_closed(self):
+        import tempfile
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+            f.write('{"wildcard_holds": ["not-an-int"]}')
+            bad_path = f.name
+        try:
+            with self.assertRaises(RuntimeError):
+                SWEEPER.config_protected_numbers(bad_path)
+        finally:
+            os.unlink(bad_path)
+
+    def test_negative_max_and_nonpositive_min_age_exit_2(self):
+        for argv in (["queue_sweeper.py", "--max", "-1"], ["queue_sweeper.py", "--min-age", "0"]):
+            with unittest.mock.patch.object(sys, "argv", argv):
+                with self.assertRaises(SystemExit) as cm:
+                    SWEEPER.main()
+                self.assertEqual(cm.exception.code, 2)
+
+    def test_comment_failure_prevents_silent_close(self):
+        calls = []
+        def fake_api(path, method="GET", body=None):
+            calls.append((method, path))
+            if path.startswith("/repos/") and "/pulls?" in path:
+                return 200, [{
+                    "number": 999,
+                    "created_at": "2020-01-01T00:00:00Z",
+                    "updated_at": "2020-01-01T00:00:00Z",
+                    "labels": None,
+                    "user": None,
+                    "title": "old pr",
+                }]
+            if method == "POST" and path.endswith("/comments"):
+                return 500, None
+            if method == "PATCH":
+                raise AssertionError("PATCH close must not be called when comment POST fails")
+            return 200, {}
+
+        with unittest.mock.patch.object(SWEEPER, "TOK", "dummy"), \
+             unittest.mock.patch.object(SWEEPER, "api", side_effect=fake_api), \
+             unittest.mock.patch.object(SWEEPER, "config_protected_numbers", return_value=set()), \
+             unittest.mock.patch.object(sys, "argv", ["queue_sweeper.py", "--max", "5", "--min-age", "5"]):
+            SWEEPER.main()
+        self.assertTrue(any(m == "POST" and p.endswith("/999/comments") for m, p in calls))
+        self.assertFalse(any(m == "PATCH" for m, _ in calls))
