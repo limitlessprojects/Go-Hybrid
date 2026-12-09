@@ -57,5 +57,23 @@ class TestW2009DeferRecoverPanicSafety(unittest.TestCase):
         self.assertEqual(res.code, "W2009_ERR_UNBOUNDED_LOOP_DEFER")
 
 
+    def test_move_after_defer_capture_and_double_defer_close_rejected(self):
+        # Defer captures x, then task_move(x) moves it before function exit -> use-after-move at defer time
+        r1 = check_defer_panic_safety([
+            DeferStmt(kind="defer_literal", captures=("x",)),
+            DeferStmt(kind="task_move", target="x"),
+        ])
+        self.assertFalse(r1.ok)
+        self.assertEqual(r1.code, "W2009_ERR_DEFER_CAPTURES_MOVED_BINDING")
+
+        # Duplicate defer close(ch) panics at runtime
+        r2 = check_defer_panic_safety([
+            DeferStmt(kind="defer_close", target="ch"),
+            DeferStmt(kind="defer_close", target="ch"),
+        ])
+        self.assertFalse(r2.ok)
+        self.assertEqual(r2.code, "W2009_ERR_DOUBLE_DEFER_CLOSE")
+
+
 if __name__ == "__main__":
     unittest.main()

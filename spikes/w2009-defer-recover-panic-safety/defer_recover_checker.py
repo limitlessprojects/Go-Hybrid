@@ -27,11 +27,18 @@ class DeferCheckResult:
 def check_defer_panic_safety(stmts: List[DeferStmt], simulated_panic: str | None = None) -> DeferCheckResult:
     """Validate the 6 same-goroutine defer/recover rules from #2009."""
     moved_bindings: Set[str] = set()
+    deferred_captures: Set[str] = set()
     defer_closed_channels: Set[str] = set()
     has_direct_recover_defer = False
 
     for st in stmts:
         if st.kind == "task_move":
+            if st.target in deferred_captures:
+                return DeferCheckResult(
+                    False,
+                    "W2009_ERR_DEFER_CAPTURES_MOVED_BINDING",
+                    f"binding '{st.target}' captured by an earlier defer cannot be moved to a task before function exit",
+                )
             moved_bindings.add(st.target)
             continue
 
@@ -56,6 +63,7 @@ def check_defer_panic_safety(stmts: List[DeferStmt], simulated_panic: str | None
                         "W2009_ERR_DEFER_CAPTURES_MOVED_BINDING",
                         f"defer closure captures '{cap}' already moved to a task at defer site",
                     )
+                deferred_captures.add(cap)
 
         if st.kind == "defer_literal":
             if st.calls_helper_with_recover:
@@ -75,6 +83,12 @@ def check_defer_panic_safety(stmts: List[DeferStmt], simulated_panic: str | None
                 has_direct_recover_defer = True
 
         if st.kind == "defer_close":
+            if st.target in defer_closed_channels:
+                return DeferCheckResult(
+                    False,
+                    "W2009_ERR_DOUBLE_DEFER_CLOSE",
+                    f"duplicate defer close({st.target}) panics at runtime on second close",
+                )
             defer_closed_channels.add(st.target)
 
         if st.kind == "chan_send":
