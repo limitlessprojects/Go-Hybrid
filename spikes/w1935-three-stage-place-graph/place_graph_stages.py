@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 from dataclasses import dataclass
-from typing import List, Set, Tuple
+from typing import Iterable, List, Set, Tuple
+
+_VALID_PROJ_KINDS = frozenset({"Paren", "Field", "SliceIndex", "MapIndex"})
+_VALID_OPS = frozenset({"read", "addr_of", "move", "method_mut_recv", "closure_capture"})
 
 
 @dataclass(frozen=True)
@@ -16,6 +19,16 @@ class PlaceExpr:
     root: str
     projections: Tuple[PlaceProj, ...] = ()
     op: str = "read"  # "read" | "addr_of" | "move" | "method_mut_recv" | "closure_capture"
+
+
+def _paths_overlap(a: Tuple[str, ...], b: Tuple[str, ...]) -> bool:
+    """Return True iff place path `a` and place path `b` alias or one is a prefix of the other."""
+    n = min(len(a), len(b))
+    return n > 0 and a[:n] == b[:n]
+
+
+def _any_overlap(path: Tuple[str, ...], existing: Iterable[Tuple[str, ...]]) -> bool:
+    return any(_paths_overlap(path, other) for other in existing)
 
 
 def stage1_erase_wrappers(expr: PlaceExpr) -> PlaceExpr:
@@ -32,6 +45,13 @@ def verify_place_stages(exprs: List[PlaceExpr], enable_stage3_field_captures: bo
     captured_field_paths: Set[Tuple[str, ...]] = set()
 
     for raw in exprs:
+        if not raw.root:
+            return False, "W1935_ERR_EMPTY_ROOT"
+        if raw.op not in _VALID_OPS:
+            return False, "W1935_ERR_UNKNOWN_OP"
+        if any(p.kind not in _VALID_PROJ_KINDS for p in raw.projections):
+            return False, "W1935_ERR_UNKNOWN_PROJ_KIND"
+
         e = stage1_erase_wrappers(raw)
         path = (e.root,) + tuple(f"{p.kind}:{p.name}" for p in e.projections)
 
@@ -40,13 +60,17 @@ def verify_place_stages(exprs: List[PlaceExpr], enable_stage3_field_captures: bo
             if any(p.kind == "MapIndex" for p in e.projections):
                 return False, "W1935_ERR_1775_UNADDRESSABLE_MAP_PROJECTION"
 
-        # Stage 2 Rule B (#1822): Using or auto-borrowing a moved root or overlapping projection
-        if e.root in moved_roots or path in moved_field_paths:
+        # Stage 2 Rule B (#1822): Using or auto-borrowing a moved root or any overlapping parent/child projection
+        if e.root in moved_roots or _any_overlap(path, moved_field_paths):
+            if e.op == "closure_capture":
+                if enable_stage3_field_captures and e.projections:
+                    return False, "W1935_ERR_CLOSURE_CAPTURES_MOVED_PLACE"
+                return False, "W1935_ERR_STAGE2_CONSERVATIVE_WHOLE_ROOT_CAPTURE"
             return False, "W1935_ERR_1822_USE_OR_BORROW_AFTER_MOVE"
 
         if e.op == "move":
             if e.projections:
-                if path in captured_field_paths or e.root in captured_roots:
+                if e.root in captured_roots or _any_overlap(path, captured_field_paths):
                     return False, "W1935_ERR_MOVE_CONFLICTS_WITH_CLOSURE_CAPTURE"
                 moved_field_paths.add(path)
             else:
@@ -56,7 +80,7 @@ def verify_place_stages(exprs: List[PlaceExpr], enable_stage3_field_captures: bo
 
         elif e.op == "closure_capture":
             if enable_stage3_field_captures and e.projections:
-                if path in moved_field_paths or e.root in moved_roots:
+                if e.root in moved_roots or _any_overlap(path, moved_field_paths):
                     return False, "W1935_ERR_CLOSURE_CAPTURES_MOVED_PLACE"
                 captured_field_paths.add(path)
             else:
