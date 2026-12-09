@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"reflect"
 	"sort"
 	"testing"
@@ -102,6 +103,79 @@ func TestFilesKey(t *testing.T) {
 	k3 := filesKey([]string{"a.go", "c.go"})
 	if k1 == k3 {
 		t.Error("different file sets should produce different keys")
+	}
+}
+
+func TestUnsupportedSelectionsNeverMerge(t *testing.T) {
+	sel := []fileSelection{
+		{combo: Combination{Tags: []string{"a"}}, files: []string{"a.go"}, err: errors.New("boom")},
+		{combo: Combination{Tags: []string{"b"}}, files: []string{"a.go"}, err: errors.New("boom")},
+	}
+	groups := groupBySelections(sel)
+	if len(groups) != 2 {
+		t.Fatalf("unsupported selections must not merge: got %d groups", len(groups))
+	}
+	for _, g := range groups {
+		if !g.unsupported {
+			t.Errorf("group %v should be marked unsupported", g.combinations)
+		}
+		if g.unsupportedErr == "" {
+			t.Error("unsupported group should carry the resolution error")
+		}
+		if len(g.combinations) != 1 {
+			t.Errorf("unsupported group should hold exactly one combination, got %d", len(g.combinations))
+		}
+	}
+}
+
+func TestFindMinimalFailingExhaustive(t *testing.T) {
+	// Fails only when both b and c are active; single tags pass.
+	run := func(tags []string) (bool, string, string) {
+		active := map[string]bool{}
+		for _, tag := range tags {
+			active[tag] = true
+		}
+		if active["b"] && active["c"] {
+			return false, "", "fail"
+		}
+		return true, "", ""
+	}
+	got, invocations := findMinimalFailing([]string{"d", "c", "b", "a"}, run)
+	if !reflect.DeepEqual(got, []string{"b", "c"}) {
+		t.Fatalf("expected minimum witness [b c], got %v", got)
+	}
+	if invocations == 0 {
+		t.Fatal("expected checker invocations to be counted")
+	}
+}
+
+func TestFindMinimalFailingEmptyWitness(t *testing.T) {
+	// Failure is independent of tags: the minimum witness is the empty set.
+	run := func(tags []string) (bool, string, string) { return false, "", "fail" }
+	got, _ := findMinimalFailing([]string{"a", "b"}, run)
+	if len(got) != 0 {
+		t.Fatalf("expected empty witness, got %v", got)
+	}
+}
+
+func TestCheckerCommand(t *testing.T) {
+	tests := []struct {
+		template string
+		pkg      string
+		tags     []string
+		want     []string
+	}{
+		{"go build", "./pkg", []string{"fast", "small"}, []string{"go", "build", "-tags", "fast,small", "./pkg"}},
+		{"go vet", "./pkg", nil, []string{"go", "vet", "./pkg"}},
+		{"go vet -tags={tags} {pkg}", "./pkg", []string{"fast"}, []string{"go", "vet", "-tags=fast", "./pkg"}},
+		{"check {pkg} --tags {tags}", "./pkg", []string{"a"}, []string{"check", "./pkg", "--tags", "a"}},
+	}
+	for _, tt := range tests {
+		bin, args := checkerCommand(tt.template, tt.pkg, tt.tags)
+		got := append([]string{bin}, args...)
+		if !reflect.DeepEqual(got, tt.want) {
+			t.Errorf("checkerCommand(%q) = %v, want %v", tt.template, got, tt.want)
+		}
 	}
 }
 
