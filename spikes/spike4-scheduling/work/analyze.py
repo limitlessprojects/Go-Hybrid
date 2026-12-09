@@ -36,9 +36,11 @@ def load_cells(path):
         line = line.strip()
         if line:
             try:
-                cells.append(json.loads(line))
+                obj = json.loads(line)
             except json.JSONDecodeError:
-                pass
+                continue
+            if isinstance(obj, dict):
+                cells.append(obj)
     return cells
 
 
@@ -52,7 +54,7 @@ def load_cells_any(*names):
 
 def find(cells, mech, n, f, d):
     for c in cells:
-        if c["mech"] == mech and c["n"] == n and c["frac_pct"] == f and c["d_ms"] == d:
+        if c.get("mech") == mech and c.get("n") == n and c.get("frac_pct") == f and c.get("d_ms") == d:
             return c
     return None
 
@@ -60,12 +62,12 @@ def find(cells, mech, n, f, d):
 def cell_display(c):
     if c is None:
         return "(missing)"
-    if c.get("note", "").startswith("SKIPPED"):
+    if (c.get("note") or "").startswith("SKIPPED"):
         return f"[skipped: {c['note']}]"
     cap = " CAPPED" if c.get("capped") else ""
-    return (f"wall={c['wall_s']:.2f}s{cap} done={c.get('done','-')}/{c['n']} "
-            f"p99={c.get('p99_us',0):.0f}us canaryP99={c.get('canary_p99_us',0):.0f}us "
-            f"thr={c.get('peak_threads',0)}")
+    return (f"wall={(c.get('wall_s') or 0):.2f}s{cap} done={c.get('done','-')}/{c.get('n','-')} "
+            f"p99={(c.get('p99_us') or 0):.0f}us canaryP99={(c.get('canary_p99_us') or 0):.0f}us "
+            f"thr={c.get('peak_threads') or 0}")
 
 
 def main():
@@ -85,27 +87,30 @@ def main():
     m1 = find(cells, "M1", 10000, 50, 100)
     print(f"  M0: {cell_display(m0)}")
     print(f"  M1: {cell_display(m1)}")
-    if m0 and m1 and not m0.get("capped") and m1.get("wall_s"):
+    if m0 and m1 and not m0.get("capped") and (m0.get("wall_s") or 0) > 0 and (m1.get("wall_s") or 0) > 0:
         ratio = m1["wall_s"] / m0["wall_s"]
         verdict = "PASS" if ratio >= 5 else "FAIL"
         print(f"  ratio M1/M0 = {ratio:.1f}x -> S1 {verdict} (>=5x pre-registered)")
         # expected floor: N*f*d / GOMAXPROCS
-        exp = (10000 * 0.5 * 0.1) / m1.get("gomaxprocs", 2)
+        gomax = m1.get("gomaxprocs") or 2
+        if gomax <= 0:
+            gomax = 2
+        exp = (10000 * 0.5 * 0.1) / gomax
         print(f"  expected floor N*f*d/GOMAXPROCS = {exp:.0f}s; measured {m1['wall_s']:.1f}s")
 
     # ---- S2: M2b vs M0 across all shared uncapped cells
     print("\n== S2: M2b wall <= 1.5x M0 on every uncapped shared cell ==")
     bad = []
     for c in cells:
-        if c["mech"] != "M2b" or c.get("capped") or c.get("note", "").startswith("SKIPPED"):
+        if c.get("mech") != "M2b" or c.get("capped") or (c.get("note") or "").startswith("SKIPPED"):
             continue
-        b = find(cells, "M0", c["n"], c["frac_pct"], c["d_ms"])
-        if not b or b.get("capped"):
+        b = find(cells, "M0", c.get("n"), c.get("frac_pct"), c.get("d_ms"))
+        if not b or b.get("capped") or (b.get("wall_s") or 0) <= 0:
             continue
-        r = c["wall_s"] / b["wall_s"]
+        r = (c.get("wall_s") or 0) / b["wall_s"]
         if r > 1.5:
-            bad.append((c["n"], c["frac_pct"], c["d_ms"], r))
-        cp = c.get("canary_p99_us", 0) / max(b.get("canary_p99_us", 1), 1)
+            bad.append((c.get("n"), c.get("frac_pct"), c.get("d_ms"), r))
+        cp = (c.get("canary_p99_us") or 0) / max(b.get("canary_p99_us") or 1, 1)
         if cp > 3:
             bad.append((c["n"], c["frac_pct"], c["d_ms"], f"canary {cp:.1f}x"))
     print(f"  violations: {bad if bad else 'none'} -> S2 {'FAIL' if bad else 'PASS'}")
@@ -119,14 +124,14 @@ def main():
     for d in (100,):
         a = find(cells, "M2a", 10000, 50, d)
         b = find(cells, "M0", 10000, 50, d)
-        if a and b:
-            r = a["wall_s"] / b["wall_s"]
+        if a and b and (b.get("wall_s") or 0) > 0:
+            r = (a.get("wall_s") or 0) / b["wall_s"]
             print(f"  (10k,50%,{d}ms) M2a/M0 = {r:.2f}x -> {'PASS' if r <= 1.5 else 'FAIL'} (<=1.5x)")
     for d in (1,):
         a = find(cells, "M2a", 10000, 50, d)
         b = find(cells, "M0", 10000, 50, d)
-        if a and b:
-            r = a["wall_s"] / b["wall_s"]
+        if a and b and (b.get("wall_s") or 0) > 0:
+            r = (a.get("wall_s") or 0) / b["wall_s"]
             print(f"  (10k,50%,{d}ms) M2a/M0 = {r:.2f}x (characterization; sysmon ~20ms retake)")
 
     # ---- S4: M3 full drain + latency overhead
@@ -144,11 +149,11 @@ def main():
     for d in (1, 100):
         c = find(cells, "M3", 1000, 1, d)
         if c and not c.get("capped"):
-            lat99 = (c.get("p99_us", 0) / 1000.0) - d / 1000.0
+            lat99 = ((c.get("p99_us") or 0) / 1000.0) - d
             print(f"  (1k,1%,{d}ms) p99 latency overhead: {lat99:.2f} ms (<=5ms) -> {'PASS' if lat99 <= 5.0 else 'FAIL'}")
     # zero ticket loss at full drain on any uncapped M3 cell
-    lost = [c for c in cells if c["mech"] == "M3" and not c.get("capped")
-            and not c.get("note", "").startswith("SKIPPED") and c.get("done") != c["n"]]
+    lost = [c for c in cells if c.get("mech") == "M3" and not c.get("capped")
+            and not (c.get("note") or "").startswith("SKIPPED") and c.get("done") != c.get("n")]
     print(f"  M3 uncapped cells with done<n: {lost if lost else 'none'}")
 
     # ---- S5: thread accounting (two-tier reality: threads are BOUNDED by
@@ -156,7 +161,7 @@ def main():
     print("\n== S5: thread accounting ==")
     bad = []
     for c in cells:
-        if c["mech"] in ("M2a", "M2b") and not c.get("capped") and not c.get("note", "").startswith("SKIPPED"):
+        if c.get("mech") in ("M2a", "M2b") and not c.get("capped") and not (c.get("note") or "").startswith("SKIPPED"):
             limit = c.get("base_threads", 0) + 384 + 128 + 32
             if c.get("peak_threads", 0) > limit:
                 bad.append((c["n"], c["frac_pct"], c["d_ms"], c["peak_threads"], limit))
