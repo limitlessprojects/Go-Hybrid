@@ -349,6 +349,9 @@ def actions_fetch(run_id, jobdir):
             )
             return 1
         batch = payload["artifacts"]
+        if not isinstance(batch, list):
+            print("actions fetch: run {} returned non-list artifacts payload".format(run_id), file=sys.stderr)
+            return 1
         if not batch:
             break
         arts.extend(batch)
@@ -361,11 +364,18 @@ def actions_fetch(run_id, jobdir):
     result_dir = os.path.abspath(os.path.join(jobdir, "result"))
     os.makedirs(result_dir, exist_ok=True)
     for a in arts:
+        if not isinstance(a, dict):
+            print("actions fetch: refusing non-object artifact entry {!r}".format(a), file=sys.stderr)
+            return 1
         name = a.get("name")
-        if not isinstance(name, str) or not name or "/" in name or "\\" in name or name in (".", ".."):
+        if (not isinstance(name, str) or not name.strip() or "/" in name or "\\" in name
+                or "\x00" in name or name in (".", "..")):
             print("actions fetch: refusing unsafe artifact name {!r}".format(name), file=sys.stderr)
             return 1
-        url = a["archive_download_url"]
+        url = a.get("archive_download_url")
+        if not isinstance(url, str) or not (url.startswith("https://") or url.startswith("http://127.0.0.1") or url.startswith("http://localhost")):
+            print("actions fetch: refusing non-https archive_download_url {!r}".format(url), file=sys.stderr)
+            return 1
         dest = os.path.abspath(os.path.join(result_dir, name + ".zip"))
         if os.path.dirname(dest) != result_dir:
             print("actions fetch: refusing unsafe artifact destination {!r}".format(dest), file=sys.stderr)
@@ -388,7 +398,7 @@ def actions_fetch(run_id, jobdir):
         finally:
             if temporary is not None and os.path.exists(temporary):
                 os.remove(temporary)
-        print("artifact {} ({} bytes) -> {}".format(a["name"], a["size_in_bytes"], dest))
+        print("artifact {} ({} bytes) -> {}".format(name, a.get("size_in_bytes", len(data)), dest))
     return 0
 
 

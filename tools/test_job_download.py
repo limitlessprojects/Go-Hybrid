@@ -1,3 +1,4 @@
+import os
 """Offline archive download integrity tests; no GitHub requests or real tokens."""
 import contextlib
 from email.message import Message
@@ -255,3 +256,24 @@ class DownloadIntegrityTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ActionsFetchValidationTests(unittest.TestCase):
+    def test_rejects_non_list_artifacts_payload(self):
+        with tempfile.TemporaryDirectory() as td,              mock.patch.dict(os.environ, {"GH_TOKEN": "tok"}),              mock.patch.object(job, "gh_api", return_value={"artifacts": "not-a-list"}):
+            rc = job.actions_fetch(123, td)
+            self.assertEqual(rc, 1)
+
+    def test_rejects_non_https_download_url_before_urlopen(self):
+        for bad_url in (None, "", "http://example.com/a.zip", "file:///etc/passwd"):
+            with tempfile.TemporaryDirectory() as td,                  mock.patch.dict(os.environ, {"GH_TOKEN": "tok"}),                  mock.patch.object(job, "gh_api", return_value={"artifacts": [{"name": "ok", "archive_download_url": bad_url}]}),                  mock.patch.object(job.urllib.request, "urlopen") as mock_open:
+                rc = job.actions_fetch(123, td)
+                self.assertEqual(rc, 1)
+                mock_open.assert_not_called()
+
+    def test_rejects_nul_or_whitespace_artifact_name(self):
+        for bad_name in ("   ", "a\x00b"):
+            with tempfile.TemporaryDirectory() as td,                  mock.patch.dict(os.environ, {"GH_TOKEN": "tok"}),                  mock.patch.object(job, "gh_api", return_value={"artifacts": [{"name": bad_name, "archive_download_url": "https://api.github.com/a.zip"}]}),                  mock.patch.object(job.urllib.request, "urlopen") as mock_open:
+                rc = job.actions_fetch(123, td)
+                self.assertEqual(rc, 1)
+                mock_open.assert_not_called()
