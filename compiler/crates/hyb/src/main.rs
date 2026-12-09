@@ -1309,7 +1309,7 @@ fn ensure_staticlib(rt: &std::path::Path) -> Result<std::path::PathBuf, BuildErr
                 .args(["build", "--release", "-j2"])
                 .current_dir(&crate_dir)
                 .env("CARGO_BUILD_JOBS", "2");
-            if let Ok(t) = std::env::var("CARGO_TARGET_DIR") {
+            if let Some(t) = cargo_target_dir_override() {
                 // Probes resolve this path from hyb's caller, while Cargo runs
                 // in crate_dir. Keep both looking in the same target directory.
                 let target = std::path::absolute(t).map_err(|e| {
@@ -1364,6 +1364,12 @@ const STATICLIB_NAMES: &[&str] = &["libhyrt.a", "hyrt.lib", "libhyrt.lib"];
 /// All candidate paths for a built staticlib under the hyrt crate dir:
 /// <target>/release/<name> for every flavor name, plus cargo's per-triple
 /// subdirs when the crate was built with --target.
+fn cargo_target_dir_override() -> Option<std::path::PathBuf> {
+    std::env::var_os("CARGO_TARGET_DIR")
+        .filter(|v| !v.is_empty())
+        .map(std::path::PathBuf::from)
+}
+
 fn staticlib_candidates(crate_dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     fn push_flat(d: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
         for n in STATICLIB_NAMES {
@@ -1371,8 +1377,7 @@ fn staticlib_candidates(crate_dir: &std::path::Path) -> Vec<std::path::PathBuf> 
         }
     }
     let mut out: Vec<std::path::PathBuf> = Vec::new();
-    if let Ok(t) = std::env::var("CARGO_TARGET_DIR") {
-        let t = std::path::PathBuf::from(t);
+    if let Some(t) = cargo_target_dir_override() {
         push_flat(&t.join("release"), &mut out);
         push_sibling_libs(&t, &mut out);
     }
@@ -2411,5 +2416,32 @@ mod tests {
             "expected regenerated calc.hy.go to adopt `package newpkg`, got:\n{generated}"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn staticlib_candidates_ignores_empty_cargo_target_dir() {
+        let prev = std::env::var_os("CARGO_TARGET_DIR");
+        std::env::set_var("CARGO_TARGET_DIR", "");
+        let crate_dir = std::env::temp_dir().join(format!(
+            "hyb-empty-target-dir-{}",
+            std::process::id()
+        ));
+        let cands = staticlib_candidates(&crate_dir);
+        match prev {
+            Some(v) => std::env::set_var("CARGO_TARGET_DIR", v),
+            None => std::env::remove_var("CARGO_TARGET_DIR"),
+        }
+        let expected_prefix = crate_dir.join("target");
+        assert!(
+            !cands.is_empty(),
+            "expected crate-local candidates to be returned"
+        );
+        for c in &cands {
+            assert!(
+                c.starts_with(&expected_prefix),
+                "empty CARGO_TARGET_DIR must be ignored, but got spurious candidate: {}",
+                c.display()
+            );
+        }
     }
 }
