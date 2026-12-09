@@ -146,5 +146,117 @@ class BoardTarget(unittest.TestCase):
         self.assertEqual(gh.writes, [])
 
 
+
+
+class TriageBotHardeningTests(unittest.TestCase):
+    def test_validate_api_url_blocks_non_github_and_http(self):
+        self.assertEqual(
+            TRIAGE._validate_api_url("/repos/o/r/pulls"),
+            "https://api.github.com/repos/o/r/pulls",
+        )
+        self.assertEqual(
+            TRIAGE._validate_api_url("https://api.github.com/repos/o/r/pulls"),
+            "https://api.github.com/repos/o/r/pulls",
+        )
+        for bad in (
+            "",
+            "http://api.github.com/repos/o/r/pulls",
+            "https://evil.example/repos/o/r",
+            "file:///etc/passwd",
+            "repos/o/r",
+        ):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    TRIAGE._validate_api_url(bad)
+
+    def test_load_cfg_rejects_unsorted_wildcard_holds_without_assert(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            bad_cfg = Path(td) / "triage_config.json"
+            bad_cfg.write_text('{"wildcard_holds": [10, 2]}', encoding="utf-8")
+            with patch.object(TRIAGE, "CONFIG_PATH", bad_cfg):
+                with self.assertRaises(RuntimeError):
+                    TRIAGE.load_cfg()
+
+    def test_collect_handles_null_title_labels_and_head(self):
+        class MiniGh:
+            repo = "fixture/repo"
+            def paginate(self, path, **kw):
+                if "/pulls?" in path:
+                    return [{
+                        "number": 7,
+                        "title": None,
+                        "user": None,
+                        "created_at": "2026-01-01T00:00:00Z",
+                        "updated_at": "2026-01-01T00:00:00Z",
+                        "labels": [None, {"name": "bug"}, {}],
+                        "head": None,
+                    }]
+                return []
+            def get(self, path):
+                if path.endswith("/commits/main"):
+                    return {"sha": "a" * 40}
+                return {}
+
+        with contextlib.redirect_stdout(io.StringIO()):
+            items, _ = TRIAGE.collect({}, MiniGh(), SimpleNamespace(jobs=1))
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["title"], "")
+        self.assertEqual(items[0]["author"], "unknown")
+        self.assertEqual(items[0]["current_labels"], ["bug"])
+        self.assertEqual(items[0]["head_sha"], "")
+
+    def test_render_board_sanitizes_multiline_titles(self):
+        cfg = TRIAGE.load_cfg()
+        item = {
+            "number": 12,
+            "title": "fix: line1\n| injected |\rline2",
+            "author": "alice",
+            "age_days": 1.0,
+            "additions": 10,
+            "files": 1,
+            "tests_included": True,
+            "behind_by": 0,
+            "score": 8,
+            "action": "Verify",
+            "bucket": "LAND-CANDIDATE",
+            "wildcard_hold": False,
+        }
+        md, _ = TRIAGE.render_board(cfg, [item], [], {}, "2026-01-01 00:00 UTC")
+        row = [ln for ln in md.splitlines() if ln.startswith("| #12 |")][0]
+        self.assertNotIn("\n", row)
+        self.assertNotIn("\r", row)
+        self.assertIn("fix: line1 \\| injected \\| line2", row)
+
+    def test_merge_gate_rejects_flag_like_main_sha_and_negative_top_k(self):
+        for bad_sha in ("--strategy=ours", "not-a-sha", "12345", ""):
+            with self.subTest(bad_sha=bad_sha):
+                with self.assertRaises(ValueError):
+                    TRIAGE.merge_gate([], bad_sha, 1)
+        with self.assertRaises(ValueError):
+            TRIAGE.merge_gate([], "a" * 40, -1)
+
+    def test_cmd_approve_rejects_negative_max_and_handles_null_head(self):
+        class MiniGh:
+            repo = "fixture/repo"
+            calls = 0
+            remaining = 500
+            def paginate(self, path, **kw):
+                if "/pulls?" in path:
+                    return [{"number": 1, "head": None}, {"number": 2, "head": {"sha": "b" * 40}}]
+                return [{"id": 99, "head_sha": "b" * 40, "name": "CI"}]
+            def req(self, method, path, body=None):
+                raise AssertionError("should not approve in dry mode")
+
+        cfg = TRIAGE.load_cfg()
+        with patch.object(TRIAGE, "load_cfg", return_value=cfg), \
+                patch.object(TRIAGE, "load_token", return_value="tok"), \
+                patch.object(TRIAGE, "Gh", return_value=MiniGh()):
+            with self.assertRaises(ValueError):
+                TRIAGE.cmd_approve(SimpleNamespace(max=-1, dry=True))
+            with contextlib.redirect_stdout(io.StringIO()):
+                TRIAGE.cmd_approve(SimpleNamespace(max=5, dry=True))
+
+
 if __name__ == "__main__":
     unittest.main()
