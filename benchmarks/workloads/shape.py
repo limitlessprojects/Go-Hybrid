@@ -19,8 +19,11 @@ cargo, Hybrid via hyb check+build — the checker runs on every .hy workload).
 """
 
 import argparse
+import os
 import pathlib
+import re
 import sys
+import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent
 
@@ -336,7 +339,25 @@ def hy_alphabet():
     return ", ".join(str(b) for b in ALPHABET)
 
 
+_PLACEHOLDER_RE = re.compile(r"@[A-Z0-9_]+@")
+
+
+def _validate_shape() -> None:
+    for name, val in (
+        ("WINDOWS", WINDOWS),
+        ("LOAD_ITEMS", LOAD_ITEMS),
+        ("ALLOC_BATCHES", ALLOC_BATCHES),
+        ("ALLOC_BATCH", ALLOC_BATCH),
+        ("ALLOC_ITEM", ALLOC_ITEM),
+    ):
+        if not isinstance(val, int) or isinstance(val, bool) or val <= 0:
+            raise ValueError(f"shape constant {name} must be a positive int, got {val!r}")
+    if not ALPHABET or any(not isinstance(b, int) or isinstance(b, bool) or not (0 <= b <= 255) for b in ALPHABET):
+        raise ValueError("ALPHABET must be a non-empty list of byte integers (0..255)")
+
+
 def render(tpl: str) -> str:
+    _validate_shape()
     subs = {
         "@WINDOWS@": str(WINDOWS),
         "@LOAD_ITEMS@": str(LOAD_ITEMS),
@@ -350,6 +371,9 @@ def render(tpl: str) -> str:
     out = tpl
     for k, v in subs.items():
         out = out.replace(k, v)
+    leftover = _PLACEHOLDER_RE.findall(out)
+    if leftover:
+        raise ValueError(f"unexpanded template placeholder(s): {', '.join(sorted(set(leftover)))}")
     return out
 
 
@@ -371,8 +395,29 @@ FILES = {
 }
 
 
+def _within_root(path: pathlib.Path, root: pathlib.Path) -> bool:
+    if path.is_symlink():
+        return False
+    # Also reject any symlinked parent component between root and path.
+    cur = path.parent
+    root_res = root.resolve()
+    while True:
+        if cur.is_symlink():
+            return False
+        if cur.resolve() == root_res:
+            break
+        if cur.parent == cur:
+            return False
+        cur = cur.parent
+    try:
+        path.resolve().relative_to(root_res)
+    except ValueError:
+        return False
+    return True
+
+
 def _matches_expected(path: pathlib.Path, content: str) -> bool:
-    if not path.is_file():
+    if not _within_root(path, ROOT) or not path.is_file():
         return False
     try:
         raw = path.read_bytes()
@@ -384,6 +429,23 @@ def _matches_expected(path: pathlib.Path, content: str) -> bool:
         return raw.decode("utf-8") == content
     except UnicodeDecodeError:
         return False
+
+
+def _write_atomic(path: pathlib.Path, content: str) -> None:
+    if not _within_root(path, ROOT):
+        raise ValueError(f"refusing to write symlink or out-of-root target: {path}")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="wb", dir=str(path.parent), prefix=".shape-", delete=False
+        ) as f:
+            tmp_path = f.name
+            f.write(content.encode("utf-8"))
+        os.replace(tmp_path, str(path))
+    finally:
+        if tmp_path is not None and os.path.exists(tmp_path):
+            os.remove(tmp_path)
 
 
 def main() -> int:
@@ -401,8 +463,11 @@ def main() -> int:
             if not _matches_expected(p, content):
                 drift.append(rel)
         else:
-            p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text(content, encoding="utf-8", newline="\n")
+            try:
+                _write_atomic(p, content)
+            except ValueError as err:
+                print(f"ERROR: {err}", file=sys.stderr)
+                return 1
             print(f"wrote {rel}")
     if check:
         if drift:
