@@ -123,6 +123,56 @@ class ExampleExitTests(unittest.TestCase):
         self.check_streams([EXAMPLE])
 
 
+
+    def test_rejects_path_traversal_and_invalid_names(self):
+        for bad in ("", ".", "..", "../examples/01-hello", "01-hello/sub"):
+            with self.subTest(name=bad):
+                res = self.run_example(example=bad)
+                self.assert_result(res, 1)
+                self.assertIn("invalid example name", res.stdout)
+
+    def test_cat_example_builds_once_and_rejects_stdout_on_error(self):
+        with tempfile.TemporaryDirectory(prefix="hybrid-cat-test-") as directory:
+            root = Path(directory)
+            count_file = root / "build_count.txt"
+            cat_prog = (
+                f"#!{sys.executable}\nimport sys, pathlib\n"
+                "p = pathlib.Path(sys.argv[1])\n"
+                "if p.exists():\n"
+                "    sys.stdout.write(p.read_text())\n"
+                "    sys.exit(0)\n"
+                "sys.stdout.write('leaked stdout\n')\n"
+                "sys.stderr.write(f'cat: open {p}: no such file or directory\n')\n"
+                "sys.exit(1)\n"
+            )
+            builder = root / "hyb"
+            builder.write_text(
+                f"#!{sys.executable}\nfrom pathlib import Path\nimport sys\n"
+                f"c = Path({str(count_file)!r})\n"
+                "c.write_text(str(int(c.read_text()) + 1 if c.exists() else 1))\n"
+                "target = Path(sys.argv[sys.argv.index('-o') + 1])\n"
+                f"target.write_text({cat_prog!r}, encoding='utf-8')\n"
+                "target.chmod(0o755)\n",
+                encoding="utf-8",
+            )
+            builder.chmod(0o755)
+            mktemp = root / "mktemp"
+            mktemp.write_text(
+                f"#!{sys.executable}\nimport tempfile\n"
+                f"print(tempfile.mkdtemp(dir={str(root)!r}))\n",
+                encoding="utf-8",
+            )
+            mktemp.chmod(0o755)
+            res = subprocess.run(
+                ["bash", str(ROOT / "tools" / "run_examples.sh"), "02-cli-cat"],
+                env={**os.environ, "HYB_BIN": str(builder), "TMPDIR": str(root),
+                     "PATH": str(root) + os.pathsep + os.environ.get("PATH", "")},
+                capture_output=True, text=True, encoding="utf-8", timeout=15,
+            )
+            self.assertEqual(int(count_file.read_text()), 1, "02-cli-cat must only be built once")
+            self.assert_result(res, 1)
+
+
 class StandardExampleExitTests(unittest.TestCase):
     # Reuse the shared fake-builder fixture without re-running the base
     # class's example-10 scenarios under this example's name.
