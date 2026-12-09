@@ -802,13 +802,72 @@ fn named_result_clean_twin_stays_accepted() {
 }
 
 #[test]
-fn named_result_bare_return_stays_accepted() {
-    // Disclosed boundary, pinned: a named result assigned and then
-    // bare-returned carries no per-position values to judge — the
-    // same laundered-local class as `tmp := os.args; return tmp`.
-    assert_accept(
+fn named_result_bare_return_is_e3014() {
+    // Seventh follow-up (falsifier round 7 on PR #5149,
+    // re-measuring 7a85c6ab): the boundary this test used to pin as
+    // ACCEPT is closed. A named result assigned and then
+    // bare-returned carries no per-position VALUES, but the summary
+    // walk now seeds the uncovered positions from the named
+    // result's current binding provenance — the same laundered
+    // class as `tmp := os.args; return tmp`, one token away from
+    // the `return ys` spelling that was already rejected.
+    assert_e3014(
         "type strs = []string\nfn get() (ys strs, ok bool) {\n    ys = os.args\n    ok = true\n    return\n}\n\nfn worker(id string, done chan<- bool) {\n    ys, ok := get()\n    if ok {\n        ys[0] = id\n    }\n    done <- true\n}\n",
-        "named result assigned then bare-returned stays outside the scan",
+        "named result assigned the package variable then bare-returned (round 7)",
+    );
+}
+
+#[test]
+fn named_result_bare_return_falsifier_shape_is_e3014() {
+    // The falsifier's round-7 minimal program, verbatim in shape:
+    // the single-result spelling, written through by two tasks in
+    // main; its emitted Go raced 10/10 on the pre-fix head.
+    assert_e3014(
+        "type strs = []string\n\nfn get() (ys strs) {\n    ys = os.args\n    return\n}\n\nfn worker(id string, done chan<- bool) {\n    ys := get()\n    ys[0] = id\n    done <- true\n}\n\nfn main() {\n    done := make(chan bool, 2)\n    task worker(\"a\", done)\n    task worker(\"b\", done)\n    <-done\n    <-done\n    fmt.println(os.args[0])\n}\n",
+        "named result assigned the package variable, bare return, falsifier round-7 shape",
+    );
+}
+
+#[test]
+fn named_result_bare_return_clean_twin_stays_accepted() {
+    // The round-7 clean twin: the named result only ever holds a
+    // fresh value, so the bare return hands back clean storage.
+    assert_accept(
+        "type strs = []string\nfn get() (ys strs) {\n    ys = []string{\"x\"}\n    return\n}\n\nfn worker(id string, done chan<- bool) {\n    ys := get()\n    ys[0] = id\n    done <- true\n}\n",
+        "named result assigned a clean value then bare-returned",
+    );
+}
+
+#[test]
+fn named_result_rebound_clean_before_bare_return_stays_accepted() {
+    // The seed reads the named result's CURRENT binding, not any
+    // earlier assignment: a result that held the variable and was
+    // rebound to a fresh value before the bare return is clean.
+    assert_accept(
+        "type strs = []string\nfn get() (ys strs) {\n    ys = os.args\n    ys = []string{\"x\"}\n    return\n}\n\nfn worker(id string, done chan<- bool) {\n    ys := get()\n    ys[0] = id\n    done <- true\n}\n",
+        "named result rebound to a clean value before the bare return",
+    );
+}
+
+#[test]
+fn named_result_param_passthrough_bare_return_is_e3014() {
+    // Passthrough through a named result: the parameter's storage
+    // is assigned into the result and bare-returned; the summary
+    // records the parameter index, so the caller's variable flows
+    // through exactly as with `return x`.
+    assert_e3014(
+        "type strs = []string\nfn ident(x []string) (ys strs) {\n    ys = x\n    return\n}\n\nfn worker(id string, done chan<- bool) {\n    ys := ident(os.args)\n    ys[0] = id\n    done <- true\n}\n",
+        "parameter passthrough parked in a named result and bare-returned",
+    );
+}
+
+#[test]
+fn method_named_result_bare_return_is_e3014() {
+    // The method-route spelling of round 7: the method assigns the
+    // variable into its named result and bare-returns it.
+    assert_e3014(
+        "type strs = []string\nstruct cfg {\n    xs []string\n}\n\nfn (c cfg) get() (ys strs) {\n    ys = os.args\n    return\n}\n\nfn worker(id string, done chan<- bool) {\n    ys := cfg{}.get()\n    ys[0] = id\n    done <- true\n}\n",
+        "method laundering the package variable through a bare-returned named result",
     );
 }
 
@@ -965,10 +1024,12 @@ fn named_result_assigned_then_returned_by_name_is_e3014() {
     // A named result is one of the callee's own locals: assigning
     // the variable to it and returning it BY NAME in an explicit
     // return is the laundered-local form, and the summary sees it.
-    // (The bare-`return` spelling stays outside, pinned by
-    // named_result_bare_return_stays_accepted: a bare return
-    // carries no values to judge.) A slice-typed named first result
-    // is unparseable, so the alias spelling pins it, as in round 6.
+    // (The bare-`return` spelling of the same assignment is pinned
+    // by named_result_bare_return_is_e3014: since round 7 the
+    // summary seeds uncovered positions from the named result's
+    // current binding, so the two spellings are judged alike.) A
+    // slice-typed named first result is unparseable, so the alias
+    // spelling pins it, as in round 6.
     assert_e3014(
         "type strs = []string\nfn get() (ys strs) {\n    ys = os.args\n    return ys\n}\n\nfn worker(id string, done chan<- bool) {\n    ys := get()\n    ys[0] = id\n    done <- true\n}\n",
         "named result assigned the package variable and returned by name",

@@ -7466,9 +7466,21 @@ impl<'a> Checker<'a> {
     /// the parameters whose storage flows to each position
     /// (passthrough), and the method receiver's. Call sites
     /// instantiate the summary against the actual arguments. A bare
-    /// `return` still contributes nothing, so a named result
-    /// assigned and then bare-returned stays outside the summary, as
-    /// before.
+    /// `return` contributes no values, so a named result assigned
+    /// and then bare-returned stayed outside the summary.
+    ///
+    /// Seventh follow-up (falsifier round 7 on PR #5149): that last
+    /// exclusion is closed. The summary walk's `Return` arm now
+    /// seeds every position the value list does not cover - all of
+    /// them for a bare `return` - from the named result's CURRENT
+    /// binding provenance at the return point, judged by this same
+    /// evaluator's binding lookup (`binding_package_var_provenance`):
+    /// `fn get() (ys strs) { ys = os.args; return }` launders
+    /// exactly like its twin `return ys`, and both are now rejected
+    /// at the caller's write site. A named result rebound to a clean
+    /// value before the return stays clean, because the seed reads
+    /// the binding as restamped by the walk, not any earlier
+    /// assignment.
     ///
     /// Anything else — a fresh copy, an arithmetic or comparison
     /// result, a receive — yields a value copy or fresh storage: no
@@ -8035,10 +8047,6 @@ impl<'a> Checker<'a> {
                 ..
             } => self.summary_assign(table, st, targets, values),
             Stmt::Return { values, .. } => {
-                // A bare `return` (or a short value list) contributes
-                // nothing, as in the per-position scan this replaces:
-                // a named result assigned and then bare-returned
-                // stays outside the summary.
                 if values.len() == fdecl.results.len() {
                     for (pos, value) in values.iter().enumerate() {
                         // The whole-expression judgment, plus the
@@ -8059,6 +8067,28 @@ impl<'a> Checker<'a> {
                         if let Some(atom) = self.expr_package_var_provenance_in(table, st, value)
                         {
                             summary_record_atom(&mut summary[pos], &atom);
+                        }
+                    }
+                }
+                // Seventh follow-up (falsifier round 7 on PR #5149,
+                // re-measuring 7a85c6ab): the positions the value
+                // list does NOT cover - all of them for a bare
+                // `return`, the tail for a short list - return
+                // whatever the named results currently hold, so seed
+                // those positions from the named results' current
+                // binding provenance (the bindings `summarize_decl`
+                // seeded, restamped by every assignment the walk has
+                // processed since). Before this, `ys = os.args`
+                // followed by a bare `return` handed the variable
+                // back invisibly: the twin spelling `return ys` was
+                // rejected while the bare spelling was accepted and
+                // its emitted Go raced 10/10.
+                for (pos, result) in fdecl.results.iter().enumerate().skip(values.len()) {
+                    if let Some(name) = &result.name {
+                        if name != "_" {
+                            if let Some(atom) = self.binding_package_var_provenance(st, name) {
+                                summary_record_atom(&mut summary[pos], &atom);
+                            }
                         }
                     }
                 }
