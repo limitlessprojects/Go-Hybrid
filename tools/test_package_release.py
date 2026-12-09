@@ -201,6 +201,71 @@ class PackageReleaseIsolationTests(unittest.TestCase):
         self.assertIsNotNone(lib_mtime)
         self.assertGreaterEqual(lib_mtime, newest_source)
 
+    def test_source_date_epoch_makes_archive_metadata_reproducible(self):
+        epoch = "1700000000"
+        self.package(SOURCE_DATE_EPOCH=epoch)
+        first = self.tarball().read_bytes()
+        # Change input timestamps without changing any input bytes.
+        for path in self.repo.rglob("*"):
+            if path.is_file() and "dist" not in path.parts:
+                os.utime(path, (1800000000, 1800000000))
+        self.package(SOURCE_DATE_EPOCH=epoch)
+        self.assertEqual(first, self.tarball().read_bytes())
+        with tarfile.open(self.tarball()) as archive:
+            members = archive.getmembers()
+            for member in members:
+                self.assertEqual(member.mtime, int(epoch), member.name)
+                self.assertEqual((member.uid, member.gid), (0, 0))
+                self.assertEqual((member.uname, member.gname), ("", ""))
+            binary = archive.getmember(f"hybrid-{VERSION}/hyb")
+            self.assertTrue(binary.mode & 0o111)
+            lib = archive.getmember(f"hybrid-{VERSION}/runtime/rust/hyrt/target/release/libhyrt.a")
+            source = archive.getmember(f"hybrid-{VERSION}/runtime/rust/hyrt/src/lib.rs")
+            self.assertGreaterEqual(lib.mtime, source.mtime)
+        self.assertEqual(len(self.smoke_env()), 2)
+
+    def test_reproducible_archive_preserves_payloads_links_and_exec_mode(self):
+        notes = self.repo / "runtime/go/notes with spaces.txt"
+        notes.write_text("payload one\n")
+        link = self.repo / "runtime/go/current-notes"
+        link.symlink_to(notes.name)
+        self.package(SOURCE_DATE_EPOCH="0")
+        first = self.tarball().read_bytes()
+        self.assertEqual(first[4:8], bytes(4))  # gzip MTIME
+        with tarfile.open(self.tarball()) as archive:
+            member = archive.getmember(f"hybrid-{VERSION}/runtime/go/current-notes")
+            self.assertTrue(member.issym())
+            self.assertEqual(member.linkname, notes.name)
+        notes.chmod(0o600)
+        self.package(SOURCE_DATE_EPOCH="0")
+        self.assertEqual(first, self.tarball().read_bytes())
+        notes.write_text("payload two\n")
+        self.package(SOURCE_DATE_EPOCH="0")
+        self.assertNotEqual(first, self.tarball().read_bytes())
+        self.assertEqual(self.shipped("runtime/go/notes with spaces.txt"), "payload two\n")
+
+    def test_reproducible_archive_normalizes_long_path_metadata(self):
+        name = "a" * 110 + ".txt"
+        (self.repo / "runtime/go" / name).write_text("long path\n")
+        self.package(SOURCE_DATE_EPOCH="1700000000")
+        self.assertEqual(self.shipped("runtime/go/" + name), "long path\n")
+        with tarfile.open(self.tarball()) as archive:
+            for member in archive.getmembers():
+                self.assertFalse({"mtime", "atime", "ctime"} & member.pax_headers.keys())
+
+    def test_invalid_source_date_epoch_fails_before_build(self):
+        for value in ("-1", "1.5", "yesterday", "4294967296"):
+            with self.subTest(value=value):
+                result = subprocess.run(
+                    ["sh", str(self.repo / "tools/package_release.sh"), VERSION],
+                    env={**self.env, "SOURCE_DATE_EPOCH": value},
+                    capture_output=True, text=True, timeout=30,
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("SOURCE_DATE_EPOCH", result.stderr)
+                self.assertFalse(self.tarball().exists())
+                self.assertFalse(self.log.exists())
+
     def test_shared_cargo_target_dir_does_not_ship_stale_artifacts(self):
         # env.sh exports CARGO_TARGET_DIR. Cargo then writes there, while the
         # script copies the crate-local paths seeded with STALE-* above.

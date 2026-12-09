@@ -16,6 +16,9 @@
 #              "If I have to build Rust first, I'll wait.")
 #
 # Usage: tools/package_release.sh v0.1.0
+# Optional: SOURCE_DATE_EPOCH=<Unix seconds> normalizes archive metadata.
+# This mode needs Python 3; identical payload bytes yield identical archives
+# with the same Python/zlib version. Compiler output is not normalized.
 set -eu
 
 # --- isolation: build crate-locally, smoke ONLY what the tarball carries ---
@@ -68,6 +71,18 @@ if [ -n "$RUST_TARGET" ]; then
     CROSS_ENV="$TARGET_VAR=$CROSS_CC"
 else
     CROSS_ENV=""
+fi
+
+# Validate opt-in reproducible metadata before any build or filesystem writes.
+if [ -n "${SOURCE_DATE_EPOCH:-}" ]; then
+    command -v python3 >/dev/null || { echo "SOURCE_DATE_EPOCH requires python3" >&2; exit 2; }
+    python3 - "$SOURCE_DATE_EPOCH" <<'PY_EPOCH'
+import re
+import sys
+value = sys.argv[1]
+if not re.fullmatch(r"[0-9]{1,10}", value) or int(value) > 0xffffffff:
+    sys.exit("SOURCE_DATE_EPOCH must be an integer from 0 to 4294967295")
+PY_EPOCH
 fi
 
 echo "==> packaging $NAME"
@@ -133,7 +148,45 @@ touch "$DIR/runtime/rust/hyrt/target/release/libhyrt.a"
 
 # --- 4. tar + checksum ---
 mkdir -p "$DIST"
-( cd "$DIST" && tar czf "$NAME.tar.gz" "hybrid-${VER}" )
+if [ -n "${SOURCE_DATE_EPOCH:-}" ]; then
+    # Equal source/library mtimes retain ensure_staticlib's >= freshness rule.
+    # Python's tar writer sorts recursive directory entries; normalize owner,
+    # permissions and PAX metadata as well as tar and gzip timestamps.
+    python3 - "$DIR" "$DIST/$NAME.tar.gz" "$SOURCE_DATE_EPOCH" <<'PY_ARCHIVE'
+import gzip
+import os
+from pathlib import Path
+import tarfile
+import tempfile
+import sys
+
+source, output = map(Path, sys.argv[1:3])
+epoch = int(sys.argv[3])
+
+def normalize(info):
+    if not (info.isfile() or info.isdir() or info.issym() or info.islnk()):
+        raise ValueError("unsupported release file type: " + info.name)
+    info.uid = info.gid = 0
+    info.uname = info.gname = ""
+    info.mtime = epoch
+    info.mode = 0o755 if info.isdir() or info.mode & 0o111 else 0o644
+    info.pax_headers = {}
+    return info
+
+with tempfile.NamedTemporaryFile(dir=output.parent, delete=False) as raw:
+    temporary = Path(raw.name)
+    try:
+        with gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=epoch) as gz:
+            with tarfile.open(fileobj=gz, mode="w", format=tarfile.PAX_FORMAT) as archive:
+                archive.add(source, arcname=source.name, filter=normalize)
+        raw.flush()
+        os.replace(temporary, output)
+    finally:
+        temporary.unlink(missing_ok=True)
+PY_ARCHIVE
+else
+    ( cd "$DIST" && tar czf "$NAME.tar.gz" "hybrid-${VER}" )
+fi
 if command -v sha256sum >/dev/null; then
     ( cd "$DIST" && sha256sum "$NAME.tar.gz" > "$NAME.tar.gz.sha256" )
 else
