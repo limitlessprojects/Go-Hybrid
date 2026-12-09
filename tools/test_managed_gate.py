@@ -483,3 +483,47 @@ gate.main()
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class ManagedGateHardeningTests(unittest.TestCase):
+    def test_missing_checker_binary_exits_2_cleanly(self):
+        with tempfile.TemporaryDirectory() as td:
+            prog = os.path.join(td, "a.hy")
+            base = os.path.join(td, "base.json")
+            with open(prog, "w", encoding="utf-8") as f:
+                f.write("fn main() {}\n")
+            r = subprocess.run(
+                [sys.executable, "tools/managed_gate.py", os.path.join(td, "no_such_hyb"), base, prog],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(r.returncode, 2)
+            self.assertIn("GATE ERROR:", r.stdout)
+
+    def test_directory_baseline_path_exits_2_cleanly(self):
+        with tempfile.TemporaryDirectory() as td:
+            prog = os.path.join(td, "a.hy")
+            with open(prog, "w", encoding="utf-8") as f:
+                f.write("fn main() {}\n")
+            r = subprocess.run(
+                [sys.executable, "tools/managed_gate.py", sys.executable, td, prog],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(r.returncode, 2)
+            self.assertIn("GATE ERROR:", r.stdout)
+
+    def test_missing_reason_field_does_not_keyerror(self):
+        with tempfile.TemporaryDirectory() as td:
+            prog = os.path.join(td, "a.hy")
+            base = os.path.join(td, "base.json")
+            fake = os.path.join(td, "fake_hyb.py")
+            with open(prog, "w", encoding="utf-8") as f:
+                f.write("fn main() { managed(\"r\", \"other\") {} }\n")
+            with open(fake, "w", encoding="utf-8") as f:
+                f.write("#!/usr/bin/env python3\nimport json; print(json.dumps({\"summary\": {\"managed\": {\"managed_blocks\": 1, \"blocks\": [{\"category\": \"other\"}]}}}))\n")
+            os.chmod(fake, 0o755)
+            r = subprocess.run(
+                [sys.executable, "tools/managed_gate.py", fake, base, prog],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("NEW MANAGED BLOCK", r.stdout)
