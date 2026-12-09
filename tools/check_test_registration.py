@@ -109,6 +109,77 @@ def default_root_cwd(fields, inherited):
     return inherited if cwd is None else root_working_directory(cwd[0])
 
 
+def is_continue_on_error(fields):
+    """Return True if continue-on-error is enabled or dynamic (fail closed; #5316)."""
+    coe = fields.get("continue-on-error")
+    if coe is None:
+        return False
+    value, body = coe
+    if any(line.strip() and not line.lstrip().startswith("#") for line in body):
+        return True
+    quoted = re.fullmatch(r"""(['"])(.*?)\1(?:\s+#.*)?""", value.strip())
+    scalar = (quoted[2] if quoted else re.split(r"\s+#", value.strip(), 1)[0]).strip()
+    return scalar.lower() != "false"
+
+
+def _iter_shell_segments(tokens):
+    """Split shell_words output into simple command segments on control operators."""
+    seg = []
+    for tok in tokens:
+        if tok in (";", "&&", "||", "|", "&", "(", ")"):
+            if seg:
+                yield seg
+                seg = []
+        else:
+            seg.append(tok)
+    if seg:
+        yield seg
+
+
+def _filter_run_block_lines(commands):
+    """Yield lines from a multiline `run: |` block while errexit is on and cwd is root (#5316)."""
+    errexit_disabled = False
+    in_root = True
+    for line in commands:
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        try:
+            tokens = shell_words(stripped)
+        except ValueError:
+            continue
+        for seg in _iter_shell_segments(tokens):
+            cmd = seg[0]
+            args = seg[1:]
+            if cmd == "set":
+                i = 0
+                while i < len(args):
+                    arg = args[i]
+                    if re.fullmatch(r"\+[a-zA-Z]*e[a-zA-Z]*", arg):
+                        errexit_disabled = True
+                    elif arg == "+o" and i + 1 < len(args) and args[i + 1] == "errexit":
+                        errexit_disabled = True
+                        i += 1
+                    elif re.fullmatch(r"-[a-zA-Z]*e[a-zA-Z]*", arg):
+                        errexit_disabled = False
+                    elif arg == "-o" and i + 1 < len(args) and args[i + 1] == "errexit":
+                        errexit_disabled = False
+                        i += 1
+                    i += 1
+            elif cmd in ("pushd", "popd"):
+                in_root = False
+            elif cmd == "cd":
+                target = args[-1] if args else ""
+                if target in ("$GITHUB_WORKSPACE", "${GITHUB_WORKSPACE}", "${{ github.workspace }}"):
+                    in_root = True
+                elif target in (".", "./") and in_root:
+                    pass
+                else:
+                    in_root = False
+        if not errexit_disabled and in_root:
+            yield line
+
+
 def workflow_run_lines(workflow_text):
     """Yield shell lines only from steps whose effective cwd is root.
 
@@ -128,7 +199,7 @@ def workflow_run_lines(workflow_text):
     workflow_root = default_root_cwd(workflow, True)
     for job in jobs.values():
         fields = block_fields(job)
-        if fields is None:
+        if fields is None or is_continue_on_error(fields):
             continue
         job_root = default_root_cwd(fields, workflow_root)
         steps = fields.get("steps")
@@ -149,6 +220,8 @@ def workflow_run_lines(workflow_text):
             # that key's indentation, including indentless YAML sequences.
             step_lines[0] = " " * (sequence_indent + 2) + step_lines[0].lstrip()[1:].lstrip()
             step = yaml_fields(step_lines)
+            if is_continue_on_error(step):
+                continue
             cwd = step.get("working-directory")
             is_root = job_root if cwd is None else root_working_directory(cwd[0])
             run = step.get("run")
@@ -157,7 +230,7 @@ def workflow_run_lines(workflow_text):
             value, commands = run
             scalar = re.split(r"\s+#", value.strip(), 1)[0]
             if re.fullmatch(r"\|(?:[1-9][+-]?|[+-][1-9]?)?", scalar):
-                yield from commands
+                yield from _filter_run_block_lines(commands)
             elif scalar.startswith(">"):
                 continue
             elif not any(line.strip() and not line.lstrip().startswith("#")
