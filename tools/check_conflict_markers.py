@@ -121,8 +121,8 @@ def scan_workflow_file(path):
                 if TOP_LEVEL_KEY_RE.match(stripped):
                     continue
                 hits.append((n, stripped))
-    except (UnicodeDecodeError, OSError):
-        return []
+    except (UnicodeDecodeError, OSError) as e:
+        return [(0, f"<unreadable workflow file: {e}>")]
     return hits
 
 
@@ -158,6 +158,11 @@ def main():
     args = ap.parse_args()
     if not os.path.isdir(args.root):
         print(f"usage error: {args.root} is not a directory", file=sys.stderr)
+        return 2
+    try:
+        os.listdir(args.root)
+    except OSError as e:
+        print(f"usage error: cannot read {args.root}: {e}", file=sys.stderr)
         return 2
     found = list(scan(args.root))
     if not found:
