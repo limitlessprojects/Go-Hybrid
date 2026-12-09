@@ -65,8 +65,11 @@ def api(path, method="GET", body=None):
                 return r.status, (json.loads(raw) if raw else None)
         except urllib.error.HTTPError as e:
             if e.code in (403, 429):
-                reset = e.headers.get("X-RateLimit-Reset")
-                wait = max(10, int(reset) - int(time.time()) + 2) if reset else 180
+                reset = e.headers.get("X-RateLimit-Reset") if e.headers else None
+                try:
+                    wait = max(10, int(reset) - int(time.time()) + 2) if reset else 180
+                except (TypeError, ValueError):
+                    wait = 180
                 print(f"  rate-limited on {path}, sleeping {wait}s", flush=True)
                 time.sleep(min(wait, 900)); continue
             return e.code, None
@@ -80,8 +83,12 @@ def config_protected_numbers():
     try:
         with open("tools/triage_config.json") as f:
             cfg = json.load(f)
-        nums |= set(cfg.get("wildcard_holds", []))
-        nums |= set(cfg.get("drafts_parked", []))
+        if not isinstance(cfg, dict):
+            raise ValueError("triage_config.json root must be a JSON object")
+        for key in ("wildcard_holds", "drafts_parked"):
+            val = cfg.get(key, [])
+            if isinstance(val, list):
+                nums |= {x for x in val if isinstance(x, int) and not isinstance(x, bool)}
     except Exception as e:
         print(f"  (triage_config.json unreadable: {e} — label protection only)")
     return nums
