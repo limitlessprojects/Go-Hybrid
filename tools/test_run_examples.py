@@ -5,6 +5,7 @@ or network are used. These tests exercise the runner, not the compiler.
 """
 
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -122,6 +123,33 @@ class ExampleExitTests(unittest.TestCase):
     def test_timing_example_compares_only_stdout(self):
         self.check_streams([EXAMPLE])
 
+
+    def test_traversal_example_name_fails_closed(self):
+        for bad in ("../tools", "01-hello/..", ".hidden", ""):
+            with self.subTest(bad=bad):
+                result = self.run_example(example=bad)
+                self.assert_result(result, 1)
+                self.assertIn("invalid example name", result.stdout)
+
+    def test_unsupported_example_with_program_hy_fails_closed(self):
+        with tempfile.TemporaryDirectory(prefix="hybrid-unsupported-ex-") as tmp:
+            fake_root = Path(tmp)
+            tools_dir = fake_root / "tools"
+            tools_dir.mkdir()
+            shutil.copy2(ROOT / "tools" / "run_examples.sh", tools_dir / "run_examples.sh")
+            ex_dir = fake_root / "examples" / "99-unknown-example"
+            ex_dir.mkdir(parents=True)
+            (ex_dir / "program.hy").write_text("fn main() {}\n", encoding="utf-8")
+            builder = fake_root / "hyb"
+            builder.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            builder.chmod(0o755)
+            result = subprocess.run(
+                ["bash", str(tools_dir / "run_examples.sh"), "99-unknown-example"],
+                env={**os.environ, "HYB_BIN": str(builder)},
+                capture_output=True, text=True, encoding="utf-8", timeout=15,
+            )
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("unsupported example", result.stdout)
 
 class StandardExampleExitTests(unittest.TestCase):
     # Reuse the shared fake-builder fixture without re-running the base
