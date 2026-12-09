@@ -104,8 +104,19 @@ def check(root):
             if not is_checkable(target):
                 continue
             links += 1
-            path = target.split("#", 1)[0]
-            resolved = root / path
+            path = target.split("#", 1)[0].split("?", 1)[0]
+            if not path:
+                continue
+            if Path(path).is_absolute():
+                issues.append({"row": row_number, "kind": "outside-repo", "target": path})
+                continue
+            root_resolved = root.resolve()
+            resolved = (root_resolved / path).resolve()
+            try:
+                resolved.relative_to(root_resolved)
+            except ValueError:
+                issues.append({"row": row_number, "kind": "outside-repo", "target": path})
+                continue
             if not resolved.is_file():
                 issues.append({"row": row_number, "kind": "missing", "target": path})
                 continue
