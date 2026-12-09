@@ -528,6 +528,7 @@ jobs:
     def test_enabled_conditions_still_register(self):
         suites = ["tools/test_disabled.py", "tests/test_live.py"]
         for condition in ("true", "github.event_name == 'push'",
+                          "'false'", '"false"', "${{ 'false' }}",
                           "!cancelled()"):
             with self.subTest(condition=condition):
                 self.assertEqual(

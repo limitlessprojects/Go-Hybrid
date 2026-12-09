@@ -85,7 +85,7 @@ def block_fields(node):
 
 def root_working_directory(value):
     quoted = re.fullmatch(r'''(['"])(.*?)\1(?:\s+#.*)?''', value.strip())
-    scalar = (quoted[2] if quoted else re.split(r"\s+#", value.strip(), 1)[0])
+    scalar = (quoted[2] if quoted else re.split(r"\s+#", value.strip(), maxsplit=1)[0])
     return scalar in (".", "./", "${{ github.workspace }}")
 
 
@@ -94,18 +94,17 @@ def statically_disabled(fields):
 
     A file that only ever runs inside a disabled job or step never executes,
     so counting it as registered certifies a suite that cannot fail the
-    build. Only literal false conditions are recognized; any expression this
-    bounded reader cannot evaluate counts as enabled, which fails closed in
-    the direction of demanding a reachable invocation.
+    build. Only unquoted literal false conditions are recognized; a quoted
+    'false' is a non-empty string which evaluates to true in GitHub Actions
+    expressions.
     """
     condition = fields.get("if")
     if condition is None:
         return False
     value = condition[0]
-    quoted = re.fullmatch(r'''([\'"])(.*?)\1(?:\s+#.*)?''', value.strip())
-    scalar = (quoted[2] if quoted else re.split(r"\s+#", value.strip(), 1)[0])
-    return re.fullmatch(r"\$?\{?\{?\s*false\s*\}?\}?", scalar.strip(),
-                        re.IGNORECASE) is not None
+    scalar = re.split(r"\s+#", value.strip(), maxsplit=1)[0]
+    return re.fullmatch(r"(?:false|\$\{\{\s*false\s*\}\})", scalar.strip(),
+                        flags=re.IGNORECASE) is not None
 
 
 def default_root_cwd(fields, inherited):
@@ -175,7 +174,7 @@ def workflow_run_lines(workflow_text):
                     or statically_disabled(step)):
                 continue
             value, commands = run
-            scalar = re.split(r"\s+#", value.strip(), 1)[0]
+            scalar = re.split(r"\s+#", value.strip(), maxsplit=1)[0]
             if re.fullmatch(r"\|(?:[1-9][+-]?|[+-][1-9]?)?", scalar):
                 yield from commands
             elif scalar.startswith(">"):
