@@ -81,12 +81,23 @@ class Gh:
                     if rem is not None and resource == "core":
                         # search/graphql have their own small buckets (30/min);
                         # only the core bucket is worth guarding.
-                        self.remaining = int(rem)
-                        if self.remaining < self.min_remaining:
+                        try:
+                            self.remaining = int(rem)
+                        except (TypeError, ValueError):
+                            self.remaining = None
+                        if self.remaining is not None and self.remaining < self.min_remaining:
                             raise RateGuard(
                                 "rate limit low: %s remaining" % self.remaining)
-                    raw = resp.read().decode()
-                    return resp.status, (json.loads(raw) if raw.strip() else None)
+                    try:
+                        raw = resp.read().decode("utf-8")
+                    except UnicodeDecodeError as exc:
+                        raise RuntimeError("%s %s -> invalid UTF-8 response: %s" % (method, path, exc)) from exc
+                    if not raw.strip():
+                        return resp.status, None
+                    try:
+                        return resp.status, json.loads(raw)
+                    except json.JSONDecodeError as exc:
+                        raise RuntimeError("%s %s -> invalid JSON response: %s" % (method, path, exc)) from exc
             except HTTPError as e:
                 body_txt = ""
                 try:
@@ -124,7 +135,10 @@ class Gh:
         out, page = [], 1
         while page <= max_pages:
             sep = "&" if "?" in path else "?"
-            _, data = self.req("GET", "%s%spage=%d&per_page=100" % (path, sep, page))
+            suffix = "page=%d" % page if "per_page=" in path else "page=%d&per_page=100" % page
+            status, data = self.req("GET", "%s%s%s" % (path, sep, suffix))
+            if status == 404:
+                raise RuntimeError("GET %s -> 404 Not Found" % path)
             if isinstance(data, dict):
                 if key and key in data:
                     data = data[key]
@@ -145,21 +159,27 @@ class Gh:
 
 def load_cfg():
     cfg = json.loads(CONFIG_PATH.read_text())
-    assert cfg["wildcard_holds"] == sorted(cfg["wildcard_holds"])
+    if cfg["wildcard_holds"] != sorted(cfg["wildcard_holds"]):
+        raise ValueError("wildcard_holds must be sorted")
     return cfg
 
 
 def load_token(args):
-    if getattr(args, "token_env", None) and os.environ.get(args.token_env):
-        return os.environ[args.token_env].strip()
+    if getattr(args, "token_env", None):
+        val = (os.environ.get(args.token_env) or "").strip()
+        if val:
+            return val
     if getattr(args, "token_file", None):
         p = Path(args.token_file)
-    elif os.environ.get("GITHUB_TOKEN"):
+    elif (os.environ.get("GITHUB_TOKEN") or "").strip():
         return os.environ["GITHUB_TOKEN"].strip()
     else:
         p = Path(DEFAULT_TOKEN_FILE)
     if p.exists():
-        return p.read_text().strip()
+        val = p.read_text(encoding="utf-8").strip()
+        if val:
+            return val
+        sys.exit("empty token file: %s" % p)
     sys.exit("no token: set GITHUB_TOKEN or pass --token-file")
 
 
@@ -179,7 +199,10 @@ def collect(cfg, gh, args):
     now = datetime.now(timezone.utc)
     prs = gh.paginate("/repos/%s/pulls?state=open&sort=created&direction=desc" % gh.repo)
     log("open PRs: %d" % len(prs))
-    main_sha = gh.get("/repos/%s/commits/main" % gh.repo)["sha"]
+    main_commit = gh.get("/repos/%s/commits/main" % gh.repo)
+    if not isinstance(main_commit, dict) or not main_commit.get("sha"):
+        raise RuntimeError("failed to resolve main commit SHA for %s" % gh.repo)
+    main_sha = main_commit["sha"]
     log("main: %s" % main_sha[:10])
 
     # overlap detection via the main-side compare is only worth its cost inside
@@ -227,7 +250,7 @@ def collect(cfg, gh, args):
             "current_labels": [l["name"] for l in (pr.get("labels") or [])],
             "mergeable": full.get("mergeable"),
             "mergeable_state": full.get("mergeable_state"),
-            "head_sha": pr["head"]["sha"][:12],
+            "head_sha": head_sha[:12],
             "files": len(paths),
             "paths_sample": sorted(paths)[:12],
             "additions": adds,
