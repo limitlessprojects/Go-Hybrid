@@ -536,21 +536,30 @@ fn run_gofmt_with(gofmt: &std::path::Path, src: &str) -> Result<String, String> 
                 e
             )
         })?;
-    child
-        .stdin
-        .as_mut()
-        .unwrap()
-        .write_all(src.as_bytes())
-        .map_err(|e| format!("piping to gofmt: {}", e))?;
-    let out = child
-        .wait_with_output()
-        .map_err(|e| format!("waiting for gofmt: {}", e))?;
+    let stdin = child.stdin.take();
+    let bytes = src.as_bytes();
+    let (write_res, out_res) = std::thread::scope(|s| {
+        let writer = s.spawn(move || {
+            if let Some(mut pipe) = stdin {
+                let res = pipe.write_all(bytes);
+                drop(pipe);
+                res
+            } else {
+                Ok(())
+            }
+        });
+        let out_res = child.wait_with_output();
+        let write_res = writer.join().unwrap_or(Ok(()));
+        (write_res, out_res)
+    });
+    let out = out_res.map_err(|e| format!("waiting for gofmt: {}", e))?;
     if !out.status.success() {
         return Err(format!(
             "gofmt rejected the emitted Go (an emitter bug — please report):\n{}",
             String::from_utf8_lossy(&out.stderr)
         ));
     }
+    write_res.map_err(|e| format!("piping to gofmt: {}", e))?;
     String::from_utf8(out.stdout).map_err(|e| format!("gofmt output: {}", e))
 }
 
@@ -2411,5 +2420,40 @@ mod tests {
             "expected regenerated calc.hy.go to adopt `package newpkg`, got:\n{generated}"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_gofmt_with_surfaces_stderr_on_early_exit_without_broken_pipe() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!(
+            "hyb-gofmt-early-exit-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("fake-gofmt.sh");
+        std::fs::write(&script, "#!/bin/sh\necho 'syntax error at line 1' >&2\nexit 2\n").unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let big_src = "package main\n".repeat(32_000);
+        let err = run_gofmt_with(&script, &big_src).expect_err("non-zero gofmt must fail");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(
+            err.contains("syntax error at line 1"),
+            "expected gofmt stderr to be surfaced instead of BrokenPipe, got: {err}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_gofmt_with_handles_large_streaming_output_without_deadlock() {
+        let cat = std::path::Path::new("/bin/cat");
+        if !cat.exists() {
+            return;
+        }
+        let big_src = "package main\nfunc f() {}\n".repeat(16_000);
+        let out = run_gofmt_with(cat, &big_src).expect("streaming formatter must not deadlock");
+        assert_eq!(out, big_src);
     }
 }
