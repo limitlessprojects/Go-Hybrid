@@ -41,6 +41,14 @@ run_example() {
     local bin="$WORK/$name"
 
     note "--- $name"
+    case "$name" in
+    01-hello|02-cli-cat|03-worker-pool|04-pipeline-backpressure|05-json-transform|06-http-server|07-lru-generics|08-graph-ownership|09-go-imports-hybrid|10-rust-crate-import) ;;
+    *)
+        note "FAIL $name (not in the MVP-0 emittable set)"
+        FAIL=1
+        return
+        ;;
+    esac
     # 09 is package mode (no main fn) — it builds its own workspace below.
     if [ "$name" != "09-go-imports-hybrid" ]; then
         if ! "$HYB" build "$prog" -o "$bin" >"$WORK/$name.build.log" 2>&1; then
@@ -161,7 +169,7 @@ run_example() {
         "$catbin" "$missing" >"$WORK/$name.out2" 2>"$WORK/$name.err2"
         local rc=$?
         local want="cat: open $missing: no such file or directory"
-        if [ "$rc" -eq 1 ] && [ "$(cat "$WORK/$name.err2")" = "$want" ]; then
+        if [ "$rc" -eq 1 ] && [ ! -s "$WORK/$name.out2" ] && [ "$(cat "$WORK/$name.err2")" = "$want" ]; then
             note "PASS $name error path (E6: stderr + exit 1)"
         else
             note "FAIL $name error path (rc=$rc, stderr: $(cat "$WORK/$name.err2"))"
@@ -180,6 +188,13 @@ if [ $# -eq 0 ]; then
 fi
 
 for name in "$@"; do
+    case "$name" in
+    ""|"."|".."|*/*)
+        note "FAIL $name (invalid example name)"
+        FAIL=1
+        continue
+        ;;
+    esac
     dir="$ROOT/examples/$name"
     if [ ! -f "$dir/program.hy" ]; then
         note "FAIL $name (no program.hy at $dir)"
