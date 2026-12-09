@@ -240,7 +240,24 @@ impl TypeExpr {
             },
             TypeExpr::Option { elem, .. } => format!("option[{}]", elem.render()),
             TypeExpr::Fn { params, results, .. } => {
-                let ps: Vec<String> = params.iter().map(|p| p.ty.render()).collect();
+                let ps: Vec<String> = params
+                    .iter()
+                    .enumerate()
+                    .map(|(i, p)| {
+                        let rendered = p.ty.render();
+                        if !rendered.is_empty() {
+                            rendered
+                        } else if let Some(next_ty) = params[i + 1..]
+                            .iter()
+                            .map(|q| q.ty.render())
+                            .find(|r| !r.is_empty())
+                        {
+                            next_ty
+                        } else {
+                            p.name.clone()
+                        }
+                    })
+                    .collect();
                 let rs: Vec<String> = results.iter().map(|r| r.render()).collect();
                 match rs.len() {
                     0 => format!("fn({})", ps.join(", ")),
@@ -910,5 +927,20 @@ impl Stmt {
             | Stmt::Block { span, .. }
             | Stmt::Select { span, .. } => *span,
         }
+    }
+}
+
+#[cfg(test)]
+mod fn_type_render_tests {
+    use crate::parse_file;
+    use super::*;
+
+    #[test]
+    fn render_fn_type_preserves_unnamed_and_grouped_param_types() {
+        let src = "fn f(a fn(int, string) int, b fn(x, y int) string) {}\n";
+        let file = parse_file("t.hy", src).expect("should parse");
+        let Decl::Fn(f) = &file.decls[0] else { panic!("expected fn") };
+        assert_eq!(f.params[0].ty.render(), "fn(int, string) int");
+        assert_eq!(f.params[1].ty.render(), "fn(int, int) string");
     }
 }

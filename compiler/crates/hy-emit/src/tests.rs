@@ -3119,3 +3119,18 @@ fn utf8_byte_escapes_emit_exact_utf8_strings_issue_1199() {
         go
     );
 }
+
+#[test]
+fn emit_fn_type_unnamed_and_grouped_params_has_no_stray_spaces() {
+    let go = emit("fn f(a fn(int, string) int, b fn(x, y int) string) {}\n");
+    assert!(
+        go.contains("func(int, string) int"),
+        "expected clean func(int, string) int without stray spaces:\n{}",
+        go
+    );
+    assert!(
+        go.contains("func(x, y int) string"),
+        "expected clean func(x, y int) string without stray spaces:\n{}",
+        go
+    );
+}

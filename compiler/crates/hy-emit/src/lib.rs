@@ -2004,7 +2004,16 @@ impl Emitter {
             } => {
                 let ps = params
                     .iter()
-                    .map(|p| format!("{} {}", p.name, self.type_text(&p.ty)))
+                    .map(|p| {
+                        let ty = self.type_text(&p.ty);
+                        if ty.is_empty() {
+                            p.name.clone()
+                        } else if p.name.is_empty() {
+                            ty
+                        } else {
+                            format!("{} {}", p.name, ty)
+                        }
+                    })
                     .collect::<Vec<_>>()
                     .join(", ");
                 let rs = results
