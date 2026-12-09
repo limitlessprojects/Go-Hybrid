@@ -282,9 +282,6 @@ fn stmt_reads(s: &Stmt, target: &str) -> bool {
                         _ => {}
                     }
                 }
-                if some_arms.is_empty() {
-                    return false;
-                }
                 let reachable_len = some_arms
                     .iter()
                     .position(|(_, arm)| arm.guard.is_none())
