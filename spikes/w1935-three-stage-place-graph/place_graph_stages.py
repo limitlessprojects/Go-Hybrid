@@ -24,6 +24,15 @@ def stage1_erase_wrappers(expr: PlaceExpr) -> PlaceExpr:
     return PlaceExpr(expr.root, clean, expr.op)
 
 
+VALID_PROJ_KINDS = frozenset({"Paren", "Field", "SliceIndex", "MapIndex"})
+VALID_OPS = frozenset({"read", "addr_of", "move", "method_mut_recv", "closure_capture"})
+
+
+def _paths_overlap(a: Tuple[str, ...], b: Tuple[str, ...]) -> bool:
+    n = min(len(a), len(b))
+    return a[:n] == b[:n]
+
+
 def verify_place_stages(exprs: List[PlaceExpr], enable_stage3_field_captures: bool = True) -> Tuple[bool, str]:
     """Run Stage 1 (wrapper erasure), Stage 2 (Place/Proj #1775/#1822), and Stage 3 (closure capture places)."""
     moved_roots: Set[str] = set()
@@ -32,6 +41,13 @@ def verify_place_stages(exprs: List[PlaceExpr], enable_stage3_field_captures: bo
     captured_field_paths: Set[Tuple[str, ...]] = set()
 
     for raw in exprs:
+        if not raw.root or not raw.root.strip():
+            return False, "W1935_ERR_EMPTY_ROOT"
+        if raw.op not in VALID_OPS:
+            return False, "W1935_ERR_INVALID_OP"
+        if any(p.kind not in VALID_PROJ_KINDS for p in raw.projections):
+            return False, "W1935_ERR_INVALID_PROJ_KIND"
+
         e = stage1_erase_wrappers(raw)
         path = (e.root,) + tuple(f"{p.kind}:{p.name}" for p in e.projections)
 
@@ -40,13 +56,13 @@ def verify_place_stages(exprs: List[PlaceExpr], enable_stage3_field_captures: bo
             if any(p.kind == "MapIndex" for p in e.projections):
                 return False, "W1935_ERR_1775_UNADDRESSABLE_MAP_PROJECTION"
 
-        # Stage 2 Rule B (#1822): Using or auto-borrowing a moved root or overlapping projection
-        if e.root in moved_roots or path in moved_field_paths:
+        # Stage 2 Rule B (#1822): Using or auto-borrowing a moved root or overlapping ancestor/descendant projection
+        if e.root in moved_roots or any(_paths_overlap(path, mp) for mp in moved_field_paths):
             return False, "W1935_ERR_1822_USE_OR_BORROW_AFTER_MOVE"
 
         if e.op == "move":
             if e.projections:
-                if path in captured_field_paths or e.root in captured_roots:
+                if e.root in captured_roots or any(_paths_overlap(path, cp) for cp in captured_field_paths):
                     return False, "W1935_ERR_MOVE_CONFLICTS_WITH_CLOSURE_CAPTURE"
                 moved_field_paths.add(path)
             else:
@@ -56,7 +72,7 @@ def verify_place_stages(exprs: List[PlaceExpr], enable_stage3_field_captures: bo
 
         elif e.op == "closure_capture":
             if enable_stage3_field_captures and e.projections:
-                if path in moved_field_paths or e.root in moved_roots:
+                if e.root in moved_roots or any(_paths_overlap(path, mp) for mp in moved_field_paths):
                     return False, "W1935_ERR_CLOSURE_CAPTURES_MOVED_PLACE"
                 captured_field_paths.add(path)
             else:
