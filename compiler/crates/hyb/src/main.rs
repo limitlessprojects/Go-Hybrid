@@ -1410,6 +1410,15 @@ fn lib_arch_matches(p: &std::path::Path) -> bool {
             return false;
         }
         if &hdr[..4] == b"\x7fELF" {
+            // Require 64-bit (ELFCLASS64 = 2), little-endian (ELFDATA2LSB = 1),
+            // and relocatable object (ET_REL = 1), matching Mach-O's MH_OBJECT check.
+            if hdr[4] != 2 || hdr[5] != 1 {
+                return false;
+            }
+            let e_type = u16::from_le_bytes([hdr[16], hdr[17]]);
+            if e_type != 1 {
+                return false;
+            }
             let machine = u16::from_le_bytes([hdr[18], hdr[19]]);
             return matches!(
                 (std::env::consts::ARCH, machine),
@@ -2203,9 +2212,10 @@ mod tests {
     fn lib_arch_matches_rejects_foreign_elf() {
         let dir = std::env::temp_dir().join(format!("hyb-archtest-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        // Minimal 20-byte ELF headers: magic + e_machine (LE u16 at 0x12).
-        let mut x86 = vec![0x7fu8, b'E', b'L', b'F'];
-        x86.extend(std::iter::repeat_n(0u8, 14));
+        // Minimal 20-byte ELF64 LE ET_REL headers: magic + EI_CLASS(2) + EI_DATA(1) + e_type(1) + e_machine.
+        let mut x86 = vec![0x7fu8, b'E', b'L', b'F', 2, 1];
+        x86.extend(std::iter::repeat_n(0u8, 10));
+        x86.extend_from_slice(&1u16.to_le_bytes()); // ET_REL
         x86.extend_from_slice(&62u16.to_le_bytes()); // EM_X86_64
         let mut arm = x86.clone();
         arm[18] = 183u8; // EM_AARCH64

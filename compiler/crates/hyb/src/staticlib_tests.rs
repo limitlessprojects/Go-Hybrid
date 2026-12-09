@@ -149,3 +149,51 @@ fn archive_object_probe_cannot_read_into_next_member() {
         member("next.o/", &[0; 32])
     ])));
 }
+
+fn elf_header(class: u8, data: u8, e_type: u16, machine: u16) -> Vec<u8> {
+    let mut hdr = vec![0x7f, b'E', b'L', b'F', class, data, 1, 0];
+    hdr.extend_from_slice(&[0u8; 8]);
+    hdr.extend_from_slice(&e_type.to_le_bytes());
+    hdr.extend_from_slice(&machine.to_le_bytes());
+    assert_eq!(hdr.len(), 20);
+    hdr
+}
+
+fn host_elf_machine() -> u16 {
+    match std::env::consts::ARCH {
+        "x86_64" => 62,
+        "aarch64" => 183,
+        other => panic!("unsupported test host {other}"),
+    }
+}
+
+#[test]
+fn elf_rejects_non_relocatable_32bit_and_big_endian_objects() {
+    let m = host_elf_machine();
+    let valid = elf_header(2, 1, 1, m); // ELFCLASS64, ELFDATA2LSB, ET_REL
+    assert!(probe(&valid), "valid ELF64 LE ET_REL must be accepted");
+    assert!(
+        probe(&archive(&[member("hyrt.o/", &valid)])),
+        "valid ELF64 LE ET_REL archive member must be accepted"
+    );
+
+    // Non-relocatable ELF types (ET_NONE=0, ET_EXEC=2, ET_DYN=3) must be rejected.
+    for e_type in [0u16, 2, 3] {
+        let bad = elf_header(2, 1, e_type, m);
+        assert!(!probe(&bad), "raw ELF with e_type={e_type} must be rejected");
+        assert!(
+            !probe(&archive(&[member("hyrt.o/", &bad)])),
+            "archive ELF with e_type={e_type} must be rejected"
+        );
+    }
+
+    // 32-bit ELF (ELFCLASS32 = 1) and big-endian ELF (ELFDATA2MSB = 2) must be rejected.
+    assert!(
+        !probe(&elf_header(1, 1, 1, m)),
+        "ELFCLASS32 must be rejected"
+    );
+    assert!(
+        !probe(&elf_header(2, 2, 1, m)),
+        "ELFDATA2MSB must be rejected"
+    );
+}
