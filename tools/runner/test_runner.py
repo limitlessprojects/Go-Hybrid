@@ -353,3 +353,48 @@ class WorktreeShaTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class RunnerValidationHardeningTests(unittest.TestCase):
+    def test_boolean_and_non_positive_timeouts_fail_closed(self):
+        import pathlib; runner_script = pathlib.Path(__file__).resolve().parent / "runner.py"
+        for bad_timeout in (True, False, 0, -5):
+            with self.subTest(timeout=bad_timeout):
+                with tempfile.TemporaryDirectory() as tmp:
+                    tmp_path = pathlib.Path(tmp)
+                    job_file = tmp_path / "job.json"
+                    results_dir = tmp_path / "out"
+                    job_file.write_text(json.dumps({
+                        "job": "bad-timeout",
+                        "commands": [{"name": "step1", "run": "echo hi", "timeout": bad_timeout}],
+                    }), encoding="utf-8")
+                    proc = subprocess.run(
+                        [sys.executable, str(runner_script), str(job_file), "--results-dir", str(results_dir)],
+                        capture_output=True, text=True, check=False,
+                    )
+                    self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+                    summary = json.loads((results_dir / "summary.json").read_text(encoding="utf-8"))
+                    self.assertFalse(summary["ok"])
+                    self.assertIn("invalid step timeout", summary["steps"][0]["out_tail"])
+
+    def test_expected_result_traversal_outside_results_dir_fails_closed(self):
+        import pathlib; runner_script = pathlib.Path(__file__).resolve().parent / "runner.py"
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = pathlib.Path(tmp)
+            outside = tmp_path / "outside.txt"
+            outside.write_text("secret", encoding="utf-8")
+            results_dir = tmp_path / "out"
+            job_file = tmp_path / "job.json"
+            job_file.write_text(json.dumps({
+                "job": "escape-expected",
+                "commands": [{"name": "ok-step", "run": "true"}],
+                "expected_results": ["results/../outside.txt"],
+            }), encoding="utf-8")
+            proc = subprocess.run(
+                [sys.executable, str(runner_script), str(job_file), "--results-dir", str(results_dir)],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+            summary = json.loads((results_dir / "summary.json").read_text(encoding="utf-8"))
+            self.assertFalse(summary["ok"])
+            self.assertTrue(any("escapes results dir" in st["out_tail"] for st in summary["steps"]))

@@ -46,6 +46,11 @@ import time
 UTC = lambda: datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+
+def _is_valid_timeout(value) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0
+
+
 def run_cmd(cmd, timeout, cwd=None, env=None):
     """Run one command; return (exit_code, duration_s, tail_of_output). Never raises."""
     start = time.monotonic()
@@ -254,8 +259,15 @@ def main():
                     hard_setup_failed = True
                     break
                 continue
+            timeout = step.get("timeout", 600)
+            if not _is_valid_timeout(timeout):
+                record(name, "setup", 125, 0.0, "<<runner error: invalid step timeout: {!r}>>".format(timeout))
+                if step.get("hard"):
+                    hard_setup_failed = True
+                    break
+                continue
             cwd = repo_dir if step.get("cwd") == "repo" else (step.get("cwd") or None)
-            code, dur, out = run_cmd(cmd, step.get("timeout", 600), cwd=cwd)
+            code, dur, out = run_cmd(cmd, timeout, cwd=cwd)
             record(name, "setup", code, dur, out)
             if code != 0 and step.get("hard"):
                 hard_setup_failed = True
@@ -273,8 +285,14 @@ def main():
             if step.get("hard"):
                 break
             continue
+        timeout = step.get("timeout", 600)
+        if not _is_valid_timeout(timeout):
+            record(name, "cmd", 125, 0.0, "<<runner error: invalid step timeout: {!r}>>".format(timeout))
+            if step.get("hard"):
+                break
+            continue
         cwd = repo_dir if step.get("cwd") == "repo" else (step.get("cwd") or None)
-        code, dur, out = run_cmd(cmd, step.get("timeout", 600), cwd=cwd)
+        code, dur, out = run_cmd(cmd, timeout, cwd=cwd)
         record(name, "cmd", code, dur, out)
         if code != 0 and step.get("hard"):
             break
@@ -291,8 +309,21 @@ def main():
                    "expected result must be a non-empty file path")
             continue
         # Job specs use results/... independent of the worker's output root.
-        target = (os.path.join(results_dir, expected[len("results/"):])
-                  if expected.startswith("results/") else expected)
+        if expected.startswith("results/"):
+            rel = expected[len("results/"):]
+            results_root = os.path.abspath(results_dir)
+            target = os.path.join(results_dir, rel)
+            target_abs = os.path.abspath(target)
+            try:
+                in_results = os.path.commonpath([results_root, target_abs]) == results_root
+            except ValueError:
+                in_results = False
+            if not rel or not in_results or target_abs == results_root:
+                record("expected-result", "check", 1, 0.0,
+                       "expected result escapes results dir: {}".format(expected))
+                continue
+        else:
+            target = expected
         # This file is generated below, after the final verdict is known.
         if os.path.abspath(target) == os.path.abspath(path):
             continue
