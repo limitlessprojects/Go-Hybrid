@@ -43,5 +43,15 @@ class TestKahnClassifier(unittest.TestCase):
         self.assertEqual(rc, 0)
 
 
+    def test_live_go_skips_cleanly_when_go_missing_and_fails_on_nonzero_exit(self) -> None:
+        from unittest import mock
+
+        with mock.patch.object(kahn_classifier.shutil, "which", return_value=None):
+            self.assertEqual(kahn_classifier.main(["--check", "--live-go"]), 0)
+
+        fake_fail = mock.Mock(returncode=1, stdout="", stderr="FAIL")
+        with mock.patch.object(kahn_classifier.shutil, "which", return_value="/usr/bin/go"),              mock.patch.object(kahn_classifier.subprocess, "run", return_value=fake_fail):
+            self.assertEqual(kahn_classifier.main(["--check", "--live-go"]), 1)
+
 if __name__ == "__main__":
     unittest.main()
