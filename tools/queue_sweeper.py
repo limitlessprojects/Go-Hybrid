@@ -65,8 +65,11 @@ def api(path, method="GET", body=None):
                 return r.status, (json.loads(raw) if raw else None)
         except urllib.error.HTTPError as e:
             if e.code in (403, 429):
-                reset = e.headers.get("X-RateLimit-Reset")
-                wait = max(10, int(reset) - int(time.time()) + 2) if reset else 180
+                reset = e.headers.get("X-RateLimit-Reset") if e.headers else None
+                try:
+                    wait = max(10, int(reset) - int(time.time()) + 2) if reset else 180
+                except (TypeError, ValueError):
+                    wait = 180
                 print(f"  rate-limited on {path}, sleeping {wait}s", flush=True)
                 time.sleep(min(wait, 900)); continue
             return e.code, None
@@ -75,15 +78,18 @@ def api(path, method="GET", body=None):
             time.sleep(4)
     return 0, None
 
-def config_protected_numbers():
+def config_protected_numbers(config_path="tools/triage_config.json"):
+    """Load protected PR numbers from triage_config.json; fail closed on error."""
+    with open(config_path, encoding="utf-8") as f:
+        cfg = json.load(f)
+    if not isinstance(cfg, dict):
+        raise ValueError(f"{config_path}: expected JSON object")
     nums = set()
-    try:
-        with open("tools/triage_config.json") as f:
-            cfg = json.load(f)
-        nums |= set(cfg.get("wildcard_holds", []))
-        nums |= set(cfg.get("drafts_parked", []))
-    except Exception as e:
-        print(f"  (triage_config.json unreadable: {e} — label protection only)")
+    for key in ("wildcard_holds", "drafts_parked"):
+        vals = cfg.get(key, [])
+        if not isinstance(vals, list) or not all(type(v) is int for v in vals):
+            raise ValueError(f"{config_path}: `{key}` must be a list of integers")
+        nums |= set(vals)
     return nums
 
 def github_time(value):
@@ -141,18 +147,32 @@ def main():
     ap.add_argument("--max", type=int, default=200)
     ap.add_argument("--min-age", type=int, default=MIN_AGE)
     args = ap.parse_args()
+    if args.min_age < 1:
+        print(f"invalid --min-age={args.min_age}: must be >= 1", file=sys.stderr)
+        sys.exit(2)
+    if args.max < 0:
+        print(f"invalid --max={args.max}: must be >= 0", file=sys.stderr)
+        sys.exit(2)
     if not TOK:
         print("GITHUB_TOKEN not set"); sys.exit(1)
 
     cutoff = datetime.now(timezone.utc) - timedelta(days=args.min_age)
-    protected_nums = config_protected_numbers()
+    try:
+        protected_nums = config_protected_numbers()
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError, ValueError) as e:
+        print(f"FATAL: cannot load triage_config.json ({e}); refusing to sweep unprotected", file=sys.stderr)
+        sys.exit(1)
     print(f"repo={REPO} min_age={args.min_age}d cutoff={cutoff.date()} "
           f"config_protected={len(protected_nums)} dry={args.dry}")
 
     prs, page = [], 1
     while page <= 10:
         st, d = api(f"/repos/{REPO}/pulls?state=open&per_page=100&page={page}")
-        if st != 200 or not d: break
+        if st != 200 or not isinstance(d, list):
+            print(f"FATAL: failed to list open PRs page {page} (status {st}); aborting sweep", file=sys.stderr)
+            sys.exit(1)
+        if not d:
+            break
         prs += d
         if len(d) < 100: break
         page += 1
@@ -179,7 +199,8 @@ def main():
     print(f"due for close: {len(due)}")
     if args.dry:
         for p in due[:25]:
-            print(f"  would close #{p['number']:5d} [{p['user']['login']}] {p['title'][:60]}")
+            login = (p.get("user") or {}).get("login", "ghost")
+            print(f"  would close #{p['number']:5d} [{login}] {p['title'][:60]}")
         print("DRY RUN — nothing closed")
         return
 
@@ -192,7 +213,9 @@ def main():
         if ok:
             cs, _ = api(f"/repos/{REPO}/issues/{p['number']}/comments", "POST",
                         {"body": COMMENT.format(window=args.min_age)})
-            ok = cs in (201, 403, 422)
+            ok = cs == 201
+            if not ok:
+                print(f"  FAIL #{p['number']} comment st={cs}", flush=True)
         if ok: n += 1
         else: fails += 1; print(f"  FAIL #{p['number']} st={st}", flush=True)
         if (n + fails) % 25 == 0:
