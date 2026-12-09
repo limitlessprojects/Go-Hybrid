@@ -18,19 +18,37 @@ import subprocess
 import sys
 
 
-def main(binpath):
-    proc = subprocess.run(["readelf", "--debug-dump=info", binpath],
-                          capture_output=True, text=True, timeout=600)
-    if proc.returncode != 0:
-        err = proc.stderr.strip()
-        msg = f"readelf failed with exit code {proc.returncode}"
-        if err:
-            msg += f": {err}"
-        print(f"FAILED: {msg}", file=sys.stderr)
-        sys.exit(proc.returncode or 1)
+def _parse_int_token(raw: str):
+    """Parse a decimal or 0x-prefixed hex integer token."""
+    raw = raw.strip()
+    m = re.match(r"^(0[xX][0-9a-fA-F]+|\d+)\b", raw)
+    if not m:
+        return None
+    return int(m.group(1), 0)
 
-    out = proc.stdout
 
+def _parse_dwarf_name(raw: str) -> str:
+    """Normalize GNU readelf DW_AT_name values including indirect/indexed strings."""
+    val = raw.strip()
+    m = re.match(r"^\((?:indirect|indexed)[^)]*\)\s*:\s*(.+)$", val)
+    if m:
+        val = m.group(1).strip()
+    return val
+
+
+def _parse_member_location(raw: str):
+    """Parse DW_AT_data_member_location across DWARF 2/3 byte-blocks, hex, and decimal."""
+    val = raw.strip()
+    m_op = re.search(r"DW_OP_plus_uconst\s*:\s*(0[xX][0-9a-fA-F]+|\d+)", val)
+    if m_op:
+        return int(m_op.group(1), 0)
+    if "byte block" in val:
+        return None
+    return _parse_int_token(val)
+
+
+def parse_dwarf_dies(out: str) -> list[dict]:
+    """Parse readelf --debug-dump=info output into a list of DIE dicts."""
     dies = []
     cur = None
     for line in out.splitlines():
@@ -42,30 +60,73 @@ def main(binpath):
         if cur is None:
             continue
         nm = re.search(r"DW_AT_name\s*:\s*(.+?)\s*$", line)
-        off = re.search(r"DW_AT_data_member_location\s*:\s*(\d+)", line)
-        sz = re.search(r"DW_AT_byte_size\s*:\s*(\d+)", line)
+        off = re.search(r"DW_AT_data_member_location\s*:\s*(.+?)\s*$", line)
+        sz = re.search(r"DW_AT_byte_size\s*:\s*(.+?)\s*$", line)
+        decl = re.search(r"DW_AT_declaration\s*:\s*(.+?)\s*$", line)
         if nm is not None:
-            cur["name"] = nm.group(1)
+            cur["name"] = _parse_dwarf_name(nm.group(1))
         if off is not None:
-            cur["off"] = int(off.group(1))
+            parsed_off = _parse_member_location(off.group(1))
+            if parsed_off is not None:
+                cur["off"] = parsed_off
         if sz is not None:
-            cur["size"] = int(sz.group(1))
+            parsed_sz = _parse_int_token(sz.group(1))
+            if parsed_sz is not None:
+                cur["size"] = parsed_sz
+        if decl is not None:
+            decl_val = decl.group(1).strip().lower()
+            if decl_val not in ("0", "false"):
+                cur["declaration"] = True
+    return dies
 
-    def members_of(struct_name):
-        for i, d in enumerate(dies):
-            if d["tag"] == "DW_TAG_structure_type" and d.get("name") == struct_name:
-                base = d["depth"]
-                mem = {}
-                for e in dies[i + 1:]:
-                    if e["depth"] <= base:
-                        break
-                    if e["tag"] == "DW_TAG_member" and "name" in e:
-                        mem[e["name"]] = e.get("off")
+
+def members_of(dies: list[dict], struct_name: str):
+    """Return (byte_size, {field_name: offset}) for the complete struct definition."""
+    fallback = (None, None)
+    for i, d in enumerate(dies):
+        if d["tag"] == "DW_TAG_structure_type" and d.get("name") == struct_name:
+            if d.get("declaration"):
+                continue
+            base = d["depth"]
+            mem = {}
+            for e in dies[i + 1:]:
+                if e["depth"] <= base:
+                    break
+                if e["depth"] == base + 1 and e["tag"] == "DW_TAG_member" and "name" in e:
+                    mem[e["name"]] = e.get("off")
+            if mem:
                 return d.get("size"), mem
-        return None, None
+            if fallback == (None, None):
+                fallback = (d.get("size"), mem)
+    return fallback
 
-    gsize, g = members_of("runtime.g")
-    msize, m = members_of("runtime.m")
+
+def main(binpath):
+    try:
+        proc = subprocess.run(["readelf", "--debug-dump=info", binpath],
+                              capture_output=True, text=True, timeout=600)
+    except FileNotFoundError:
+        print("FAILED: readelf not found on PATH", file=sys.stderr)
+        sys.exit(1)
+    except subprocess.TimeoutExpired:
+        print("FAILED: readelf timed out", file=sys.stderr)
+        sys.exit(1)
+    except OSError as exc:
+        print(f"FAILED: unable to execute readelf: {exc}", file=sys.stderr)
+        sys.exit(1)
+
+    if proc.returncode != 0:
+        err = proc.stderr.strip()
+        msg = f"readelf failed with exit code {proc.returncode}"
+        if err:
+            msg += f": {err}"
+        print(f"FAILED: {msg}", file=sys.stderr)
+        sys.exit(proc.returncode or 1)
+
+    dies = parse_dwarf_dies(proc.stdout)
+
+    gsize, g = members_of(dies, "runtime.g")
+    msize, m = members_of(dies, "runtime.m")
     if g is None or m is None:
         missing_structs = []
         if g is None:
