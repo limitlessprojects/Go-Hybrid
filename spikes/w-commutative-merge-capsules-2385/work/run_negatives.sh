@@ -18,7 +18,7 @@ check_rejected() {
     echo "FAIL: $file compiled" >&2
     exit 1
   fi
-  if ! printf '%s\n' "$out" | grep -qE 'cannot use|does not satisfy|in argument to'; then
+  if ! printf '%s\n' "$out" | grep -qE 'cannot use|does not satisfy|does not match|in argument to'; then
     echo "FAIL: $file failed for an unexpected reason (not a type-state rejection):" >&2
     printf '%s\n' "$out" >&2
     exit 1
