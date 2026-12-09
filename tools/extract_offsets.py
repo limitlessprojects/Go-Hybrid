@@ -17,10 +17,87 @@ import re
 import subprocess
 import sys
 
+_DIE_HEADER_RE = re.compile(
+    r"\s*<(\d+)><[0-9a-fA-F]+>:\s*Abbrev Number:\s*\d+\s*\((DW_TAG_\w+)\)"
+)
+_ATTR_NAME_RE = re.compile(
+    r"DW_AT_name\s*:\s*(?:\((?:indirect|indexed)\s+string[^)]*\)\s*:\s*)?(.+?)\s*$"
+)
+_ATTR_LOC_EXPR_RE = re.compile(
+    r"DW_AT_data_member_location\s*:.*\(DW_OP_plus_uconst:\s*(0x[0-9a-fA-F]+|\d+)\)"
+)
+_ATTR_LOC_CONST_RE = re.compile(
+    r"DW_AT_data_member_location\s*:\s*(0x[0-9a-fA-F]+|\d+)\s*$"
+)
+_ATTR_BYTE_SIZE_RE = re.compile(
+    r"DW_AT_byte_size\s*:\s*(0x[0-9a-fA-F]+|\d+)\s*$"
+)
+_ATTR_DECL_RE = re.compile(
+    r"DW_AT_declaration\s*:\s*(1|true)\b", re.IGNORECASE
+)
+
+
+def parse_dwarf_info(out):
+    """Parse `readelf --debug-dump=info` text into a list of DIE dicts."""
+    dies = []
+    cur = None
+    for line in out.splitlines():
+        h = _DIE_HEADER_RE.match(line)
+        if h:
+            cur = {"depth": int(h.group(1)), "tag": h.group(2)}
+            dies.append(cur)
+            continue
+        if cur is None:
+            continue
+        nm = _ATTR_NAME_RE.search(line)
+        if nm is not None:
+            cur["name"] = nm.group(1)
+            continue
+        loc_expr = _ATTR_LOC_EXPR_RE.search(line)
+        if loc_expr is not None:
+            cur["off"] = int(loc_expr.group(1), 0)
+            continue
+        loc_const = _ATTR_LOC_CONST_RE.search(line)
+        if loc_const is not None:
+            cur["off"] = int(loc_const.group(1), 0)
+            continue
+        sz = _ATTR_BYTE_SIZE_RE.search(line)
+        if sz is not None:
+            cur["size"] = int(sz.group(1), 0)
+            continue
+        if _ATTR_DECL_RE.search(line) is not None:
+            cur["declaration"] = True
+    return dies
+
+
+def members_of(dies, struct_name):
+    """Return (byte_size, {member_name: offset}) for the complete struct DIE."""
+    for i, d in enumerate(dies):
+        if (
+            d["tag"] == "DW_TAG_structure_type"
+            and d.get("name") == struct_name
+            and not d.get("declaration")
+        ):
+            base = d["depth"]
+            mem = {}
+            for e in dies[i + 1:]:
+                if e["depth"] <= base:
+                    break
+                if e["depth"] == base + 1 and e["tag"] == "DW_TAG_member" and "name" in e:
+                    mem[e["name"]] = e.get("off")
+            if mem or d.get("size") is not None:
+                return d.get("size"), mem
+    return None, None
+
 
 def main(binpath):
-    proc = subprocess.run(["readelf", "--debug-dump=info", binpath],
-                          capture_output=True, text=True, timeout=600)
+    try:
+        proc = subprocess.run(["readelf", "--debug-dump=info", binpath],
+                              capture_output=True, text=True, timeout=600)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        print(f"FAILED: readelf could not be executed: {exc}", file=sys.stderr)
+        sys.exit(1)
+
     if proc.returncode != 0:
         err = proc.stderr.strip()
         msg = f"readelf failed with exit code {proc.returncode}"
@@ -29,43 +106,10 @@ def main(binpath):
         print(f"FAILED: {msg}", file=sys.stderr)
         sys.exit(proc.returncode or 1)
 
-    out = proc.stdout
+    dies = parse_dwarf_info(proc.stdout)
 
-    dies = []
-    cur = None
-    for line in out.splitlines():
-        h = re.match(r"\s*<(\d+)><[0-9a-f]+>: Abbrev Number: \d+ \((DW_TAG_\w+)\)", line)
-        if h:
-            cur = {"depth": int(h.group(1)), "tag": h.group(2)}
-            dies.append(cur)
-            continue
-        if cur is None:
-            continue
-        nm = re.search(r"DW_AT_name\s*:\s*(.+?)\s*$", line)
-        off = re.search(r"DW_AT_data_member_location\s*:\s*(\d+)", line)
-        sz = re.search(r"DW_AT_byte_size\s*:\s*(\d+)", line)
-        if nm is not None:
-            cur["name"] = nm.group(1)
-        if off is not None:
-            cur["off"] = int(off.group(1))
-        if sz is not None:
-            cur["size"] = int(sz.group(1))
-
-    def members_of(struct_name):
-        for i, d in enumerate(dies):
-            if d["tag"] == "DW_TAG_structure_type" and d.get("name") == struct_name:
-                base = d["depth"]
-                mem = {}
-                for e in dies[i + 1:]:
-                    if e["depth"] <= base:
-                        break
-                    if e["tag"] == "DW_TAG_member" and "name" in e:
-                        mem[e["name"]] = e.get("off")
-                return d.get("size"), mem
-        return None, None
-
-    gsize, g = members_of("runtime.g")
-    msize, m = members_of("runtime.m")
+    gsize, g = members_of(dies, "runtime.g")
+    msize, m = members_of(dies, "runtime.m")
     if g is None or m is None:
         missing_structs = []
         if g is None:
