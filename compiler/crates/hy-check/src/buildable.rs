@@ -8339,6 +8339,71 @@ impl<'a> Collector<'a> {
                                     ),
                                     &format!("pass an integer or numeric expression to `time.{}`", name),
                                 );
+                            } else {
+                                // #5180: `time.seconds/milliseconds/minutes/hours(n)` lower to
+                                // `time.Duration(n) * time.<Unit>`. A float variable silently
+                                // truncates (`1.5 -> 1s`) and a fractional float constant fails
+                                // `go build`. Integral float constants like `2.0` build in Go.
+                                fn float_lit_raw(e: &Expr) -> Option<&str> {
+                                    match unwrap_parens(e) {
+                                        Expr::Lit {
+                                            kind: LitKind::Float(raw),
+                                            ..
+                                        } => Some(raw.as_str()),
+                                        Expr::Unary {
+                                            op: UnOp::Neg,
+                                            operand,
+                                            ..
+                                        } => match unwrap_parens(operand) {
+                                            Expr::Lit {
+                                                kind: LitKind::Float(raw),
+                                                ..
+                                            } => Some(raw.as_str()),
+                                            _ => None,
+                                        },
+                                        _ => None,
+                                    }
+                                }
+                                let is_integral_float_lit = |raw: &str| -> bool {
+                                    let cleaned = raw.replace('_', "");
+                                    if !cleaned.contains(['e', 'E', 'p', 'P']) {
+                                        if let Some((_, frac)) = cleaned.split_once('.') {
+                                            return frac.chars().all(|c| c == '0');
+                                        }
+                                    }
+                                    cleaned
+                                        .parse::<f64>()
+                                        .is_ok_and(|v| v.is_finite() && v.fract() == 0.0)
+                                };
+                                let const_float_raw = match bare {
+                                    Expr::Ident { name: ident, .. }
+                                        if !self.scopes.iter().any(|s| s.contains_key(ident)) =>
+                                    {
+                                        self.ck
+                                            .const_values
+                                            .get(ident.as_str())
+                                            .and_then(|ce| float_lit_raw(ce))
+                                    }
+                                    _ => None,
+                                };
+                                let reject_float = if let Some(raw) =
+                                    float_lit_raw(bare).or(const_float_raw)
+                                {
+                                    !is_integral_float_lit(raw)
+                                } else {
+                                    matches!(self.kind_of_expr(bare), OpKind::Float)
+                                };
+                                if reject_float {
+                                    self.emit_e1002(
+                                        span,
+                                        format!(
+                                            "`time.{}` requires an integer count, found float `{}` — float variables truncate silently and fractional constants fail `go build` (HYB-E1002)",
+                                            name,
+                                            bare.render()
+                                        ),
+                                        "pass a whole integer count in a smaller unit, e.g. `time.milliseconds(int(secs * 1000))`",
+                                    );
+                                }
                             }
                         }
                     }
