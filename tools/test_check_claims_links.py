@@ -159,5 +159,62 @@ class CheckClaimsLinksTest(unittest.TestCase):
                 self.assertIn("no-claims-rows", [i["kind"] for i in report["issues"]])
 
 
+
+    def test_missing_corpus_dir_fails_closed_for_corpus_number_ref(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "GUARANTEES.md").write_text(
+                "## The claims table\n"
+                "| 1 | s | c | claim | corpus 16 |\n",
+                encoding="utf-8",
+            )
+            report = __import__('tools.check_claims_links', fromlist=['check']).check(root)
+            self.assertFalse(report["ok"])
+            self.assertEqual(report["issues"][0]["kind"], "missing-corpus-number")
+            self.assertEqual(report["issues"][0]["target"], "16")
+
+    def test_path_traversal_outside_root_is_rejected(self):
+        with tempfile.TemporaryDirectory() as outer:
+            outer_path = Path(outer)
+            secret = outer_path / "outside.txt"
+            secret.write_text("outside", encoding="utf-8")
+            root = outer_path / "repo"
+            root.mkdir()
+            (root / "GUARANTEES.md").write_text(
+                "## The claims table\n"
+                "| 1 | s | c | claim | [escape](../outside.txt) |\n",
+                encoding="utf-8",
+            )
+            report = __import__('tools.check_claims_links', fromlist=['check']).check(root)
+            self.assertFalse(report["ok"])
+            self.assertEqual(report["issues"][0]["kind"], "path-outside-root")
+
+    def test_conflicting_expected_verdict_headers_are_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            corpus = root / "tests" / "checker-corpus"
+            corpus.mkdir(parents=True)
+            (corpus / "01-conflict.hy").write_text(
+                "// EXPECTED-VERDICT: ACCEPT\n// EXPECTED-VERDICT: REJECT\n",
+                encoding="utf-8",
+            )
+            (root / "GUARANTEES.md").write_text(
+                "## The claims table\n"
+                "| 1 | s | c | claim | [01](tests/checker-corpus/01-conflict.hy) (accept) |\n",
+                encoding="utf-8",
+            )
+            report = __import__('tools.check_claims_links', fromlist=['check']).check(root)
+            self.assertFalse(report["ok"])
+            self.assertEqual(report["issues"][0]["kind"], "conflicting-verdict-header")
+
+    def test_non_utf8_guarantees_fails_closed_without_traceback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "GUARANTEES.md").write_bytes(b"\xff\xfe invalid utf8")
+            report = __import__('tools.check_claims_links', fromlist=['check']).check(root)
+            self.assertFalse(report["ok"])
+            self.assertEqual(report["issues"][0]["kind"], "unreadable-claims-file")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -65,11 +65,16 @@ def is_checkable(target):
 
 def verdict_of(path):
     try:
-        head = path.read_text(encoding="utf-8", errors="replace")[:4000]
-    except OSError:
-        return None
-    match = VERDICT_RE.search(head)
-    return match.group(1).upper() if match else None
+        head = path.read_text(encoding="utf-8")[:4000]
+    except (OSError, UnicodeDecodeError):
+        return ("unreadable", None)
+    found = [m.upper() for m in VERDICT_RE.findall(head)]
+    if not found:
+        return ("missing", None)
+    distinct = sorted(set(found))
+    if len(distinct) > 1:
+        return ("conflict", distinct)
+    return ("ok", distinct[0])
 
 
 def marker_matches(marker, verdict):
@@ -93,7 +98,12 @@ def check(root):
     if not claims_file.is_file():
         return {"ok": False, "rows": 0, "links": 0,
                 "issues": [{"row": 0, "kind": "missing-claims-file", "target": str(claims_file)}]}
-    text = claims_file.read_text(encoding="utf-8", errors="replace")
+    try:
+        text = claims_file.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return {"ok": False, "rows": 0, "links": 0,
+                "issues": [{"row": 0, "kind": "unreadable-claims-file", "target": str(claims_file)}]}
+    root_resolved = root.resolve()
     for row_number, evidence in table_rows(text):
         rows += 1
         for index, match in enumerate(LINK_RE.finditer(evidence)):
@@ -106,19 +116,38 @@ def check(root):
             links += 1
             path = target.split("#", 1)[0]
             resolved = root / path
-            if not resolved.is_file():
+            try:
+                resolved_real = resolved.resolve()
+            except OSError:
                 issues.append({"row": row_number, "kind": "missing", "target": path})
                 continue
-            if resolved.suffix.lower() != ".hy":
+            if not resolved_real.is_relative_to(root_resolved):
+                issues.append({"row": row_number, "kind": "path-outside-root", "target": path})
+                continue
+            if not resolved_real.is_file():
+                issues.append({"row": row_number, "kind": "missing", "target": path})
+                continue
+            if resolved_real.suffix.lower() != ".hy":
                 continue
             follow = evidence[match.end():]
             marker_match = MARKER_RE.match(follow)
             if not marker_match:
                 continue
             marker = marker_match.group(1).lower()
-            verdict = verdict_of(resolved)
-            if verdict is None:
+            status, verdict = verdict_of(resolved_real)
+            if status == "unreadable":
+                issues.append({"row": row_number, "kind": "unreadable-corpus-file", "target": path})
+                continue
+            if status == "missing":
                 issues.append({"row": row_number, "kind": "no-verdict-header", "target": path})
+                continue
+            if status == "conflict":
+                issues.append({
+                    "row": row_number,
+                    "kind": "conflicting-verdict-header",
+                    "target": path,
+                    "found": verdict,
+                })
                 continue
             if not marker_matches(marker, verdict):
                 issues.append({
@@ -149,7 +178,7 @@ def check(root):
                 continue
             numbers_seen.add(number)
             refs += 1
-            if corpus_dir.is_dir() and not list(corpus_dir.glob("%02d-*.hy" % int(number))):
+            if not corpus_dir.is_dir() or not list(corpus_dir.glob("%02d-*.hy" % int(number))):
                 issues.append({"row": row_number, "kind": "missing-corpus-number", "target": number})
     if not rows:
         issues.append({"row": 0, "kind": "no-claims-rows", "target": "GUARANTEES.md"})
