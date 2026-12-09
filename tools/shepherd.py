@@ -181,7 +181,7 @@ def cmd_rebase(args):
     rc = cfg["rebase"]
     gh = tb.Gh(cfg["repo"], tb.load_token(args))
     main_sha = gh.get("/repos/%s/commits/main" % gh.repo)["sha"]
-    prs = gh.paginate("/repos/%s/pulls?state=open&per_page=100" % gh.repo)
+    prs = gh.paginate("/repos/%s/pulls?state=open" % gh.repo)
     exempt = set(rc["exempt_labels"])
 
     cands = []
@@ -285,18 +285,25 @@ def _pr_open(gh, n):
 
 
 def _has_label(gh, n, name):
-    _, labels = gh.req("GET", "/repos/%s/issues/%d/labels?per_page=100"
-                       % (gh.repo, n))
-    return name in {l["name"] for l in (labels or [])}
+    status, labels = gh.req("GET", "/repos/%s/issues/%d/labels?per_page=100"
+                            % (gh.repo, n))
+    if status != 200 or not isinstance(labels, list):
+        raise RuntimeError("failed to fetch labels for #%d (status=%s)" % (n, status))
+    return name in {l.get("name") for l in labels if isinstance(l, dict)}
 
 
 def _label_age_days(gh, n, name, now):
-    _, events = gh.req("GET", "/repos/%s/issues/%d/events?per_page=100"
-                       % (gh.repo, n))
+    status, events = gh.req("GET", "/repos/%s/issues/%d/events?per_page=100"
+                            % (gh.repo, n))
+    if status != 200 or not isinstance(events, list):
+        raise RuntimeError("failed to fetch events for #%d (status=%s)" % (n, status))
     newest = None
-    for ev in (events or []):
-        if ev.get("event") == "labeled" and (ev.get("label") or {}).get("name") == name:
-            newest = ev.get("created_at")
+    for ev in events:
+        if (isinstance(ev, dict) and ev.get("event") == "labeled"
+                and (ev.get("label") or {}).get("name") == name):
+            ts = ev.get("created_at")
+            if isinstance(ts, str) and (newest is None or ts > newest):
+                newest = ts
     if not newest:
         return None
     return tb.age_days(newest, now)
@@ -419,6 +426,8 @@ def cmd_docs_resolve(args):
         print("REAL-CONFLICTS: %s" % ", ".join(real))
         step_summary("W5: **real conflicts** need a human: %s" % ", ".join(real))
         sys.exit(2)
+    if args.docs_side not in ("ours", "theirs"):
+        raise ValueError("invalid docs_side (must be 'ours' or 'theirs'): %r" % (args.docs_side,))
     for p in docs:
         subprocess.run(["git", "checkout", "--%s" % args.docs_side, "--", p],
                        check=True)
