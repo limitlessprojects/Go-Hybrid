@@ -256,5 +256,54 @@ class CliTests(unittest.TestCase):
             self.assertIn("conflict marker", res.stderr.lower())
 
 
+
+class HardeningRegressionTests(unittest.TestCase):
+    def _tree(self, files):
+        tmp = tempfile.TemporaryDirectory(prefix="markers-hardening-")
+        root = Path(tmp.name)
+        for rel, content in files.items():
+            p = root / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            if isinstance(content, bytes):
+                p.write_bytes(content)
+            else:
+                p.write_text(content, encoding="utf-8")
+        self.addCleanup(tmp.cleanup)
+        return root
+
+    def test_bom_prefixed_conflict_marker_is_reported(self):
+        root = self._tree({"doc.md": "\ufeff<<<<<<< HEAD\nold\n=======\nnew\n>>>>>>> main\n"})
+        hits = list(MOD.scan(str(root)))
+        self.assertEqual(len(hits), 1)
+        self.assertEqual(hits[0][1], 1)
+
+    def test_non_utf8_byte_does_not_mask_conflict_marker(self):
+        root = self._tree({"notes.md": b"prefix \xff\n<<<<<<< HEAD\nold\n>>>>>>> main\n"})
+        hits = [h for h in MOD.scan(str(root)) if h[3] == "marker"]
+        self.assertEqual(len(hits), 1)
+        self.assertEqual(hits[0][1], 2)
+
+    def test_nested_consecutive_start_markers_report_both_blocks(self):
+        root = self._tree({"nested.md": "<<<<<<< A\nmid\n<<<<<<< B\ninner\n>>>>>>> B\n"})
+        hits = [h for h in MOD.scan(str(root)) if h[3] == "marker"]
+        self.assertEqual(sorted(h[1] for h in hits), [1, 3])
+
+    def test_workflow_leading_tab_indentation_is_reported(self):
+        root = self._tree({
+            ".github/workflows/ci.yml": "name: ci\non: push\njobs:\n\tbuild:\n\t\truns-on: ubuntu-latest\n"
+        })
+        hits = [h for h in MOD.scan(str(root)) if h[3] == "workflow"]
+        self.assertEqual(sorted(h[1] for h in hits), [4, 5])
+
+    def test_workflow_non_utf8_fails_closed(self):
+        root = self._tree({".github/workflows/ci.yml": b"name: ci\n\xffinvalid\n"})
+        hits = [h for h in MOD.scan(str(root)) if h[3] == "workflow"]
+        self.assertEqual(len(hits), 1)
+        self.assertEqual(hits[0][1], 1)
+
+    def test_workflow_bom_prefixed_valid_key_is_allowed(self):
+        root = self._tree({".github/workflows/ci.yml": "\ufeffname: ci\non: push\njobs: {}\n"})
+        self.assertEqual(list(MOD.scan(str(root))), [])
+
 if __name__ == "__main__":
     unittest.main()
