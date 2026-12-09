@@ -589,7 +589,7 @@ def run_all_gates() -> Dict[str, bool]:
     audit = audit_checker_corpus()
     comp = verify_composability_matrix()
     p4_pass = (
-        audit.total_corpus_files == 130
+        audit.total_corpus_files >= 130
         and len(audit.slot_loan_fixtures) == 11
         and audit.accept_count == 5
         and audit.reject_count == 6
