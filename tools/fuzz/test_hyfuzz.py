@@ -310,5 +310,45 @@ class FuzzInputValidationTests(unittest.TestCase):
             self.assertEqual(captured.get("errors"), "replace")
 
 
+
+class CorpusBoundaryAndReportingTests(unittest.TestCase):
+    def test_load_corpus_rejects_escaping_symlink(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            outside = root / "outside.hy"
+            outside.write_text("fn main() {}\n", encoding="utf-8")
+            corpus = root / "corpus"
+            corpus.mkdir()
+            (corpus / "01-escape.hy").symlink_to(outside)
+            with self.assertRaises(SystemExit) as cm:
+                hyfuzz.load_corpus(str(corpus))
+            self.assertIn("escapes corpus directory", str(cm.exception))
+
+    def test_load_corpus_handles_unreadable_dir_without_traceback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            missing = Path(tmp) / "missing"
+            with self.assertRaises(SystemExit) as cm:
+                hyfuzz.load_corpus(str(missing))
+            self.assertIn("cannot list corpus directory", str(cm.exception))
+
+    def test_early_stop_reports_actual_executed_cases_count(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            corpus = root / "corpus"
+            corpus.mkdir()
+            (corpus / "01-ok.hy").write_text("fn main() {}\n", encoding="utf-8")
+            crashing_hyb = root / "hyb"
+            crashing_hyb.write_text("#!/bin/sh\necho panicked at boom >&2\nexit 1\n", encoding="utf-8")
+            crashing_hyb.chmod(0o700)
+            res = subprocess.run(
+                [sys.executable, str(Path(hyfuzz.__file__)),
+                 "--hyb", str(crashing_hyb), "--corpus", str(corpus),
+                 "--cases", "50", "--seed", "1"],
+                capture_output=True, text=True, timeout=15,
+            )
+            self.assertEqual(res.returncode, 1)
+            self.assertIn("hyfuzz: 10 cases,", res.stdout)
+            self.assertNotIn("hyfuzz: 50 cases,", res.stdout)
+
 if __name__ == "__main__":
     unittest.main()

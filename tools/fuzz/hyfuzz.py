@@ -67,10 +67,18 @@ def gen_salad(rng, n):
 
 
 def load_corpus(corpus_dir):
+    corpus_real = os.path.realpath(corpus_dir)
+    try:
+        entries = sorted(os.listdir(corpus_dir))
+    except OSError as exc:
+        raise SystemExit(f"hyfuzz: cannot list corpus directory {corpus_dir}: {exc}") from exc
     progs = []
-    for f in sorted(os.listdir(corpus_dir)):
+    for f in entries:
         if f.endswith(".hy"):
             full = os.path.join(corpus_dir, f)
+            real_full = os.path.realpath(full)
+            if os.path.commonpath([corpus_real, real_full]) != corpus_real:
+                raise SystemExit(f"hyfuzz: corpus file {full} escapes corpus directory {corpus_dir}")
             if not os.path.isfile(full):
                 continue
             try:
@@ -205,8 +213,10 @@ def main():
     failures = []
     failure_run_dir = None
     clean_rejects = ok_accepts = 0
+    cases_run = 0
     with tempfile.TemporaryDirectory(prefix="hyfuzz-") as workdir:
         for i in range(args.cases):
+            cases_run += 1
             kind = i % 3
             if kind == 0:
                 src = gen_salad(rng, 60)
@@ -236,7 +246,7 @@ def main():
             else:
                 clean_rejects += 1
 
-    print(f"hyfuzz: {args.cases} cases, seed={args.seed}, "
+    print(f"hyfuzz: {cases_run} cases, seed={args.seed}, "
           f"clean-rejects={clean_rejects}, clean-accepts={ok_accepts}")
     if failures:
         print(f"hyfuzz: {len(failures)} INVARIANT VIOLATIONS:")
