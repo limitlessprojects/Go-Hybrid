@@ -20,6 +20,7 @@ import sys
 import tempfile
 
 VALID = {"mutex", "atomic", "actor", "finalizer", "interop", "other"}
+BASELINE_VERSIONS = {1}
 
 
 def _mask_comments_and_strings(src: str) -> str:
@@ -79,20 +80,29 @@ def _mask_comments_and_strings(src: str) -> str:
     return "".join(out)
 
 
+def _norm_prog(prog: str) -> str:
+    """Normalize a program path so `./foo.hy` and `a/../foo.hy` share one key."""
+    return os.path.normpath(prog).replace(os.sep, "/")
+
+
 def scan_managed_lines(src: str) -> list[int]:
     """Return 1-based line numbers of lexical `managed (` occurrences outside comments/strings."""
     masked = _mask_comments_and_strings(src)
     return [
         1 + masked.count("\n", 0, m.start())
-        for m in re.finditer(r"\bmanaged\s*\(", masked)
+        for m in re.finditer(r"(?<![.\w:])\bmanaged\s*\(", masked)
     ]
 
 
 def audit(hyb, prog):
-    r = subprocess.run(
-        [hyb, "check", prog, "--json", "--report-managed"],
-        capture_output=True, text=True, timeout=120,
-    )
+    try:
+        r = subprocess.run(
+            [hyb, "check", prog, "--json", "--report-managed"],
+            capture_output=True, text=True, timeout=120,
+        )
+    except (OSError, subprocess.TimeoutExpired) as e:
+        print(f"GATE ERROR: {prog}: cannot execute checker {hyb!r}: {e}")
+        sys.exit(2)
     # Fail closed on a checker failure (issue #53): a rejected or malformed
     # program has no trustworthy managed-block inventory. Treating that as
     # "zero blocks" reported PASS and — in --rebaseline mode — could replace
@@ -122,16 +132,27 @@ def audit(hyb, prog):
         sys.exit(2)
     blocks = []
     for b in reported:
-        category = b.get("category") if isinstance(b, dict) else None
+        if not isinstance(b, dict):
+            print(f"GATE ERROR: {prog}: malformed managed block entry {b!r}")
+            sys.exit(2)
+        category = b.get("category")
         if not isinstance(category, str) or category not in VALID:
             print(f"GATE ERROR: {prog}: category {category!r} outside the closed set")
+            sys.exit(2)
+        reason = b.get("reason")
+        if not isinstance(reason, str):
+            print(f"GATE ERROR: {prog}: missing or non-string managed block reason {reason!r}")
             sys.exit(2)
         blocks.append(b)
     # line numbers: lexically scan the source for `managed (` tokens outside
     # comments and string literals (issue #119; the JSON report is
     # source-ordered, so pairing by lexical order is stable for a single file).
-    with open(prog, encoding="utf-8") as f:
-        lines = scan_managed_lines(f.read())
+    try:
+        with open(prog, encoding="utf-8") as f:
+            lines = scan_managed_lines(f.read())
+    except (OSError, UnicodeDecodeError) as e:
+        print(f"GATE ERROR: {prog}: cannot read source file: {e}")
+        sys.exit(2)
     # Never guess a location or collapse several reports into a shared `?`
     # key, and reject multiple managed blocks on the same line (file:line keys
     # cannot distinguish them).
@@ -144,7 +165,7 @@ def audit(hyb, prog):
         sys.exit(2)
     keyed = {}
     for i, b in enumerate(blocks):
-        key = f"{prog}:{lines[i]}"
+        key = f"{_norm_prog(prog)}:{lines[i]}"
         keyed[key] = b
     return keyed
 
@@ -172,7 +193,7 @@ def main():
             baseline = json.load(f)
     except FileNotFoundError:
         baseline = {"version": 1, "blocks": {}}
-    except (json.JSONDecodeError, UnicodeDecodeError) as e:
+    except (json.JSONDecodeError, UnicodeDecodeError, OSError) as e:
         print(f"GATE ERROR: {baseline_path}: malformed baseline JSON: {e}")
         sys.exit(2)
 
@@ -189,12 +210,20 @@ def main():
     for prog in progs:
         current.update(audit(hyb, prog))
 
+    # Cross-check the baseline's own version after the real scan: an
+    # unrecognized schema marker must fail closed, but a dead checker binary
+    # is the more specific failure and is reported first.
+    version = baseline.get("version")
+    if type(version) is not int or version not in BASELINE_VERSIONS:
+        print(f"GATE ERROR: {baseline_path}: baseline version {version!r} outside the supported set {sorted(BASELINE_VERSIONS)}")
+        sys.exit(2)
+
     # pr-434: scope the whole decision to the programs actually audited in
     # this run. Baseline blocks belonging to unaudited programs are neither
     # evidence of a removal (the informational `removed` list) nor disposable
     # in --rebaseline — a subset run must not silently rewrite (and drop)
     # reviewed blocks for programs it never scanned.
-    audited_progs = set(progs)
+    audited_progs = {_norm_prog(p) for p in progs}
     new = {k: v for k, v in current.items() if k not in base}
     removed = {
         k for k in base

@@ -58,12 +58,33 @@ case "$ARCH" in
     aarch64) ARCH=arm64 ;;
     arm64) ARCH=arm64 ;;
 esac
+case "$PKG_OS" in
+    "" | *[!a-zA-Z0-9._+-]* | .* | -* | *..*)
+        echo "invalid HYB_PKG_OS: use only ASCII letters, digits, '.', '_', '+', or '-'" >&2
+        exit 2
+        ;;
+esac
+case "$ARCH" in
+    "" | *[!a-zA-Z0-9._+-]* | .* | -* | *..*)
+        echo "invalid HYB_PKG_ARCH: use only ASCII letters, digits, '.', '_', '+', or '-'" >&2
+        exit 2
+        ;;
+esac
+if [ -n "$RUST_TARGET" ]; then
+    case "$RUST_TARGET" in
+        *[!a-zA-Z0-9._+-]* | .* | -* | *..*)
+            echo "invalid HYB_RUST_TARGET: use only ASCII letters, digits, '.', '_', '+', or '-'" >&2
+            exit 2
+            ;;
+    esac
+fi
 DIST="$REPO_ROOT/dist"
 NAME="hybrid-${VER}-${PKG_OS}-${ARCH}"
 DIR="$DIST/hybrid-${VER}"
 # cargo's per-target linker env var, derived from the triple:
 # aarch64-unknown-linux-gnu -> CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER
-if [ -n "$RUST_TARGET" ]; then
+# Only set it when HYB_CC is non-empty so cargo does not see an empty linker.
+if [ -n "$RUST_TARGET" ] && [ -n "$CROSS_CC" ]; then
     TARGET_VAR="CARGO_TARGET_$(echo "$RUST_TARGET" | tr 'a-z-' 'A-Z_')_LINKER"
     CROSS_ENV="$TARGET_VAR=$CROSS_CC"
 else
@@ -133,28 +154,33 @@ touch "$DIR/runtime/rust/hyrt/target/release/libhyrt.a"
 
 # --- 4. tar + checksum ---
 mkdir -p "$DIST"
-( cd "$DIST" && tar czf "$NAME.tar.gz" "hybrid-${VER}" )
+SMOKE="$(mktemp -d)"
+trap 'rm -rf "$SMOKE"' EXIT INT TERM
+( cd "$DIST" && tar czf "$SMOKE/$NAME.tar.gz" "hybrid-${VER}" )
 if command -v sha256sum >/dev/null; then
-    ( cd "$DIST" && sha256sum "$NAME.tar.gz" > "$NAME.tar.gz.sha256" )
+    ( cd "$SMOKE" && sha256sum "$NAME.tar.gz" > "$NAME.tar.gz.sha256" )
 else
-    ( cd "$DIST" && shasum -a 256 "$NAME.tar.gz" > "$NAME.tar.gz.sha256" )
+    ( cd "$SMOKE" && shasum -a 256 "$NAME.tar.gz" > "$NAME.tar.gz.sha256" )
 fi
 
 # --- 5. smoke test from the ACTUAL tarball with cargo REMOVED from PATH ---
 # (the reply's bar: no Rust toolchain, ever, for users. The shipped
 #  staticlib's mtime must win ensure_staticlib()'s freshness check.)
 echo "==> smoke test from the tarball (PATH without cargo)"
-SMOKE="$(mktemp -d)"
-( cd "$SMOKE" && tar xzf "$DIST/$NAME.tar.gz" )
+mkdir -p "$SMOKE/extract"
+( cd "$SMOKE/extract" && tar xzf "$SMOKE/$NAME.tar.gz" )
 # BSD paste (macOS) can't read stdin without a file operand — filter in shell
+# Disable globbing so metacharacters in PATH cannot expand.
 RUSTLESS_PATH=""
-OLDIFS="$IFS"; IFS="::"
+OLDIFS="$IFS"; IFS=":"
+set -f
 for p in $PATH; do
     # Toolchains need not live under ~/.cargo/bin (e.g. custom CI installs).
-    if [ ! -x "$p/cargo" ] && [ ! -x "$p/cargo.exe" ]; then
+    if [ -n "$p" ] && [ ! -x "$p/cargo" ] && [ ! -x "$p/cargo.exe" ]; then
         RUSTLESS_PATH="${RUSTLESS_PATH:+$RUSTLESS_PATH:}$p"
     fi
 done
+set +f
 IFS="$OLDIFS"
 # cross linux/arm64: run the arm64 hyb under qemu (binfmt has NO sysroot —
 # the -L flag is mandatory or even the CLI can't exec), build via GOARCH +
@@ -168,19 +194,22 @@ IFS="$OLDIFS"
 #       A linux/arm64 asset whose bridge smoke fails must not ship.
 CROSS_GO_ENV=""
 if [ "$PKG_OS/$ARCH" = "linux/arm64" ] && [ -n "$RUST_TARGET" ]; then
-    CROSS_GO_ENV="GOARCH=arm64 CGO_ENABLED=1 CC=$CROSS_CC"
+    CROSS_GO_ENV="GOARCH=arm64 CGO_ENABLED=1${CROSS_CC:+ CC=$CROSS_CC}"
     QEMU_RUNNER="${QEMU_RUNNER:-qemu-aarch64}"
-    # qemu-user-static (the fleet's package) ships *-static names only
+    # qemu-user-static (the fleet's package) ships *-static names only; handle
+    # both single-word (`qemu-aarch64`) and flag-bearing (`qemu-aarch64 -L ...`).
     first="${QEMU_RUNNER%% *}"
-    if ! command -v "$first" >/dev/null 2>&1; then
+    if ! command -v "$first" >/dev/null 2>&1 && command -v "${first}-static" >/dev/null 2>&1; then
         rest="${QEMU_RUNNER#* }"
-        if [ "$rest" != "$first" ] && command -v "${first}-static" >/dev/null 2>&1; then
+        if [ "$rest" != "$QEMU_RUNNER" ]; then
             QEMU_RUNNER="${first}-static $rest"
+        else
+            QEMU_RUNNER="${first}-static"
         fi
     fi
 fi
-if ( cd "$SMOKE" && env PATH="$RUSTLESS_PATH" $CROSS_GO_ENV $QEMU_RUNNER \
-        "$SMOKE/hybrid-${VER}/$HYB_OUT_NAME" build \
+if ( cd "$SMOKE/extract" && env PATH="$RUSTLESS_PATH" $CROSS_GO_ENV $QEMU_RUNNER \
+        "$SMOKE/extract/hybrid-${VER}/$HYB_OUT_NAME" build \
         "$REPO_ROOT/examples/01-hello/program.hy" -o "$SMOKE/hello" ) \
     && $QEMU_RUNNER "$SMOKE/hello" > "$SMOKE/out.txt" 2>&1 \
     && grep -q 'hello, Hybrid!' "$SMOKE/out.txt"; then
@@ -197,8 +226,8 @@ fi
 # and the Darwin stack pool; a bridge-free hello cannot detect either failure.
 if { [ "$PKG_OS/$ARCH" = "linux/arm64" ] && [ -n "$RUST_TARGET" ]; } || [ "$PKG_OS" = "darwin" ]; then
     echo "==> bridge smoke from the tarball (serde_json crossing on $PKG_OS/$ARCH)"
-    if ( cd "$SMOKE" && env PATH="$RUSTLESS_PATH" $CROSS_GO_ENV $QEMU_RUNNER \
-            "$SMOKE/hybrid-${VER}/$HYB_OUT_NAME" build \
+    if ( cd "$SMOKE/extract" && env PATH="$RUSTLESS_PATH" $CROSS_GO_ENV $QEMU_RUNNER \
+            "$SMOKE/extract/hybrid-${VER}/$HYB_OUT_NAME" build \
             "$REPO_ROOT/examples/05-json-transform/program.hy" -o "$SMOKE/json" ) \
         && $QEMU_RUNNER "$SMOKE/json" > "$SMOKE/json.txt" 2>&1 \
         && grep -q '"ada"' "$SMOKE/json.txt"; then
@@ -209,7 +238,10 @@ if { [ "$PKG_OS/$ARCH" = "linux/arm64" ] && [ -n "$RUST_TARGET" ]; } || [ "$PKG_
         exit 1
     fi
 fi
-rm -rf "$SMOKE"
+
+# --- 6. publish verified tarball + checksum into dist/ ---
+mv "$SMOKE/$NAME.tar.gz" "$DIST/$NAME.tar.gz"
+mv "$SMOKE/$NAME.tar.gz.sha256" "$DIST/$NAME.tar.gz.sha256"
 
 echo "==> done:"
 ls -la "$DIST/$NAME.tar.gz" "$DIST/$NAME.tar.gz.sha256"

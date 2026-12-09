@@ -119,6 +119,62 @@ class ManagedGateTests(unittest.TestCase):
             'managed("a", "other") {} managed("NEW", "other") {} managed("c", "other") {}',
             [block('a'), block('NEW'), block('c')])
 
+    def test_method_and_scoped_calls_do_not_match_managed(self):
+        self.assertEqual(gate.scan_managed_lines('pool.managed(conn)\nmod::managed(x)\n'), [])
+        self.assertEqual(gate.scan_managed_lines('managed("a", "other") {}'), [1])
+
+    def test_unnormalized_program_path_reuses_baseline_key(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            source = root / 'prog.hy'
+            source.write_text('managed("a", "other") {}\n', encoding='utf-8')
+            report = subprocess.CompletedProcess(
+                [], 0,
+                json.dumps({'summary': {'managed': {'managed_blocks': 1,
+                                                    'blocks': [block('a')]}}}),
+                '')
+            with patch.object(gate.subprocess, 'run', return_value=report):
+                dotted = gate.audit('hyb', str(root / '.' / 'prog.hy'))
+                plain = gate.audit('hyb', str(source))
+            self.assertEqual(list(dotted), list(plain))
+            self.assertIn('prog.hy:1', list(dotted)[0])
+
+    def test_missing_reason_fails_closed_as_gate_error(self):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), self.assertRaises(SystemExit) as error:
+            self.audit('managed("a", "other") {}\n', [{'category': 'other'}])
+        self.assertEqual(error.exception.code, 2)
+        self.assertIn('reason', output.getvalue())
+
+    def test_missing_checker_binary_fails_closed_as_gate_error(self):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), self.assertRaises(SystemExit) as error:
+            with patch.object(gate.subprocess, 'run', side_effect=FileNotFoundError('no hyb')):
+                gate.audit('hyb', 'prog.hy')
+        self.assertEqual(error.exception.code, 2)
+        self.assertIn('GATE ERROR', output.getvalue())
+
+    def test_non_integer_baseline_version_fails_closed(self):
+        script = pathlib.Path(__file__).with_name('managed_gate.py')
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            baseline = root / 'baseline.json'
+            baseline.write_text('{"version": 99, "blocks": {}}', encoding='utf-8')
+            prog = root / 'prog.hy'
+            prog.write_text('fn main() {}', encoding='utf-8')
+            hyb = root / 'fake_hyb.py'
+            hyb.write_text(
+                '#!/usr/bin/env python3\nimport json\n'
+                'print(json.dumps({"summary": {"managed": {"managed_blocks": 0, "blocks": []}}}))\n',
+                encoding='utf-8')
+            hyb.chmod(0o755)
+            result = subprocess.run(
+                [sys.executable, str(script), str(hyb), str(baseline), str(prog)],
+                capture_output=True, text=True, timeout=10,
+            )
+            self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+            self.assertIn('version', result.stdout + result.stderr)
+
     def test_unlocated_reported_block_fails_closed(self):
         self.assert_mapping_error('fn main() {}', [block('missing')])
 
