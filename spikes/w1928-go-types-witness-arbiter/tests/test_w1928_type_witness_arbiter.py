@@ -52,6 +52,28 @@ class TestW1928TypeWitnessArbiter(unittest.TestCase):
         rep = arbitrate_with_witness(self.probes, arbitration_enabled=True)
         self.assertTrue(rep.emitter_checker_parity)
 
+    def test_06_spawn_boundary_rejects_general_slices_maps_pointers_and_interfaces(self):
+        spawn_probes = [
+            ExprProbe("g1.hy", (1, 5), "Unknown", "[]int", at_spawn_boundary=True),
+            ExprProbe("g2.hy", (6, 10), "Unknown", "map[int]string", at_spawn_boundary=True),
+            ExprProbe("g3.hy", (11, 15), "Unknown", "*Config", at_spawn_boundary=True),
+            ExprProbe("g4.hy", (16, 20), "Unknown", "any", at_spawn_boundary=True),
+            ExprProbe("g5.hy", (21, 25), "Unknown", "interface{}", at_spawn_boundary=True),
+            ExprProbe("g6.hy", (26, 30), "Unknown", "   ", at_spawn_boundary=True),
+            ExprProbe("g7.hy", (31, 35), "int", "int", at_spawn_boundary=True),
+        ]
+        rep = arbitrate_with_witness(spawn_probes, arbitration_enabled=True)
+        self.assertEqual(len(rep.spawn_failures), 6)
+        self.assertFalse(any("g7.hy" in f for f in rep.spawn_failures))
+
+    def test_07_duplicate_probe_span_raises_value_error(self):
+        dup = [
+            ExprProbe("dup.hy", (1, 5), "Unknown", "int"),
+            ExprProbe("dup.hy", (1, 5), "int", "string"),
+        ]
+        with self.assertRaises(ValueError):
+            arbitrate_with_witness(dup, arbitration_enabled=True)
+
 
 if __name__ == "__main__":
     unittest.main()
