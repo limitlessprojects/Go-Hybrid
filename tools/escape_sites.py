@@ -9,28 +9,6 @@ where:
   2. The closure body writes (assigns to) that captured binding
   3. The closure is passed as an argument to a foreign (Go package) call
 
-Scanning rules (post-fix, 2026-10-31):
-  - Comments and string-literal contents are masked out in a single
-    position-preserving pass BEFORE any structural scanning, so a `//`
-    inside a string (URLs) or a `{`/`}` inside an interpolation string
-    can no longer unbalance the brace/paren walks.
-  - Closures nested inside other closures are scanned (the scan resumes
-    inside each body after processing it); every `fn` is processed once,
-    outermost first.
-  - `x :=` inside a closure body is a LOCAL DECLARATION, not a write to
-    an enclosing binding — it is not a capture. Capture-writes are the
-    forms that necessarily reference an existing binding: `x =`, `x +=`,
-    `x -=`, `x++`, `x--`.
-  - The foreign-call boundary is the OUTERMOST qualified (pkg.fn) call on
-    the enclosing-paren chain: in
-    `mux.handle("/ping", http.handler(fn(...) {...}))` the closure
-    escapes through `mux.handle`, so that is the reported call.
-
-Known M1 limitation (documented, not hidden): the capture set of an
-outer closure includes writes performed by closures nested inside it
-when the outer closure is itself foreign-enclosed. The two kill-criteria
-files below do not exercise that shape; M3 (the checker) must tighten it.
-
 Usage:
     python tools/escape_sites.py <file.hy>
 
@@ -42,27 +20,26 @@ M1 kill criteria:
 import re
 import sys
 
+_KEYWORDS = frozenset({
+    "break", "case", "chan", "const", "continue", "default", "defer", "else",
+    "fallthrough", "fn", "for", "func", "go", "goto", "if", "import", "in",
+    "interface", "let", "map", "mut", "nil", "package", "range", "return",
+    "select", "struct", "switch", "true", "false", "type", "var",
+})
+
 
 def mask_comments_and_strings(src: str) -> str:
-    """Blank comment text and string-literal contents, preserving length.
-
-    Every character position is kept: newlines and quote delimiters stay,
-    everything they hide becomes a space. Downstream structural scanning
-    (brace/paren matching, write-regexes, line numbering) therefore sees
-    a string-safe view of the source without any position drift.
-    """
+    """Blank comment text and string-literal contents, preserving length."""
     out = list(src)
     n = len(src)
     i = 0
     while i < n:
         c = src[i]
         if c == '/' and i + 1 < n and src[i + 1] == '/':
-            # Line comment: blank up to (not including) the newline.
             while i < n and src[i] != '\n':
                 out[i] = ' '
                 i += 1
         elif c == '/' and i + 1 < n and src[i + 1] == '*':
-            # Block comment: blank through the closing `*/`.
             out[i] = ' '
             out[i + 1] = ' '
             i += 2
@@ -76,8 +53,6 @@ def mask_comments_and_strings(src: str) -> str:
                     out[i] = ' '
                 i += 1
         elif c == '"' or c == '`' or c == "'":
-            # String literal: keep the delimiters, blank the contents.
-            # Backslash escapes are consumed pairwise (raw strings skip them).
             quote = c
             i += 1
             while i < n:
@@ -98,60 +73,155 @@ def mask_comments_and_strings(src: str) -> str:
 
 
 def _qualified_callee_before_paren(clean_src: str, open_idx: int):
-    """Return the dotted callee name immediately before clean_src[open_idx]=='('.
+    """Return the dotted/chained callee name immediately before clean_src[open_idx]=='('.
 
-    Returns e.g. 'mux.handle' for `mux.handle(`; None when the token before
-    the paren is not a dotted name (local fns, bare builtins, expressions).
+    Handles plain qualified calls (`mux.handle`) as well as chained method calls
+    (`srv.mux().handle`). Returns None when the token before `(` is not a
+    qualified (dotted) call expression.
     """
     k = open_idx - 1
     while k >= 0 and clean_src[k] in ' \t\n':
         k -= 1
+    if k < 0 or not (clean_src[k].isalnum() or clean_src[k] == '_'):
+        return None
     end = k
-    while k >= 0 and (clean_src[k].isalnum() or clean_src[k] in '._'):
-        k -= 1
+    # Walk backwards over identifier segments, dots, and balanced () / [] suffixes
+    while k >= 0:
+        c = clean_src[k]
+        if c.isalnum() or c in '._':
+            k -= 1
+        elif c in ')]':
+            close_ch = c
+            open_ch = '(' if c == ')' else '['
+            depth = 1
+            k -= 1
+            while k >= 0 and depth > 0:
+                if clean_src[k] == close_ch:
+                    depth += 1
+                elif clean_src[k] == open_ch:
+                    depth -= 1
+                k -= 1
+            if depth != 0:
+                return None
+        else:
+            break
     callee = clean_src[k + 1:end + 1].strip()
-    if re.fullmatch(r'[a-zA-Z_]\w*(\.[a-zA-Z_]\w*)+', callee):
-        return callee
-    return None
+    # Must contain at least one dot followed by a valid identifier segment and start with an identifier
+    if '.' not in callee:
+        return None
+    if not re.match(r'^[a-zA-Z_]\w*', callee):
+        return None
+    if not re.search(r'\.[a-zA-Z_]\w*$', callee):
+        return None
+    return callee
+
+
+def _extract_param_names(param_str: str) -> set:
+    """Extract parameter identifier names from a closure parameter list."""
+    names = set()
+    # Split top-level comma-separated parameter entries
+    parts = []
+    depth = 0
+    start = 0
+    for idx, ch in enumerate(param_str):
+        if ch in '([{':
+            depth += 1
+        elif ch in ')]}':
+            depth -= 1
+        elif ch == ',' and depth == 0:
+            parts.append(param_str[start:idx].strip())
+            start = idx + 1
+    tail = param_str[start:].strip()
+    if tail:
+        parts.append(tail)
+
+    for part in parts:
+        # Handle `name Type`, `name: Type`, `mut name Type`, or bare `name` (shared-type list)
+        toks = re.findall(r'[a-zA-Z_]\w*', part)
+        if not toks:
+            continue
+        idx = 0
+        if toks[0] == 'mut' and len(toks) > 1:
+            idx = 1
+        name = toks[idx]
+        if name not in _KEYWORDS and name != '_':
+            names.add(name)
+    return names
+
+
+def _extract_local_names(body: str) -> set:
+    """Extract variable names declared locally inside a closure body."""
+    locals_set = set()
+    # Short variable declarations: `a := ...` or `a, b := ...`
+    for m in re.finditer(r'(?<![\w.])([a-zA-Z_]\w*(?:\s*,\s*[a-zA-Z_]\w*)*)\s*:=', body):
+        for ident in re.findall(r'[a-zA-Z_]\w*', m.group(1)):
+            if ident not in _KEYWORDS and ident != '_':
+                locals_set.add(ident)
+    # `var x ...` and `let [mut] x ...`
+    for m in re.finditer(r'\b(?:var|let)\s+(?:mut\s+)?([a-zA-Z_]\w*(?:\s*,\s*[a-zA-Z_]\w*)*)', body):
+        for ident in re.findall(r'[a-zA-Z_]\w*', m.group(1)):
+            if ident not in _KEYWORDS and ident != '_':
+                locals_set.add(ident)
+    return locals_set
+
+
+def _find_closure_body_start(clean_src: str, after_params: int) -> int:
+    """Find the opening `{` of a closure body, skipping optional return types."""
+    n = len(clean_src)
+    p = after_params
+    depth = 0
+    while p < n:
+        c = clean_src[p]
+        if c == '{' and depth == 0:
+            return p
+        if c in '([':
+            depth += 1
+        elif c in ')]':
+            if depth == 0:
+                return -1
+            depth -= 1
+        elif depth == 0 and c in '};=':
+            return -1
+        p += 1
+    return -1
 
 
 def find_escape_sites(src: str) -> list:
-    """Find capture-write-at-foreign-call triples in .hy source.
-
-    We use a lightweight recursive-descent scan over brace/paren structure
-    to find fn(...) closures that:
-      (a) contain a write to a variable defined outside the closure
-          (`x =`, `x +=`, `x -=`, `x++`, `x--` — `x :=` declares a local
-          and is deliberately NOT a capture), and
-      (b) are passed as an argument to a call on a qualified name (pkg.fn)
-          — the outermost qualified call on the enclosing chain is reported.
-
-    Returns list of dicts: {'capture': str, 'closure_line': int, 'foreign_call': str}
-    """
+    """Find capture-write-at-foreign-call triples in .hy source."""
     clean_src = mask_comments_and_strings(src)
-
     triples = []
 
-    # Find all `fn(` closures — look for `fn(` followed by paren-matching
+    # Lvalue root followed by optional .field / [index] chains and an assignment/inc/dec operator
+    write_re = re.compile(
+        r'(?<![\w.])([a-zA-Z_]\w*)'
+        r'(?:\s*(?:\.[a-zA-Z_]\w*|\[[^\[\]\n]*\]))*'
+        r'\s*(?:\+\+|--|<<=|>>=|&\^=|\+=|-=|\*=|/=|%=|&=|\|=|\^=|(?<![=!<>:])=(?!=))'
+    )
+
     i = 0
-    while i < len(clean_src):
-        # Find next 'fn'
+    n = len(clean_src)
+    while i < n:
         fn_idx = clean_src.find('fn', i)
         if fn_idx == -1:
             break
-        # Check it's a keyword, not part of another word
         if fn_idx > 0 and (clean_src[fn_idx - 1].isalnum() or clean_src[fn_idx - 1] == '_'):
             i = fn_idx + 2
             continue
-        # Check next char is '('
-        if fn_idx + 2 >= len(clean_src) or clean_src[fn_idx + 2] != '(':
+        # Allow optional whitespace between `fn` and `(`
+        p_open = fn_idx + 2
+        if p_open < n and (clean_src[p_open].isalnum() or clean_src[p_open] == '_'):
+            i = fn_idx + 2
+            continue
+        while p_open < n and clean_src[p_open] in ' \t\n':
+            p_open += 1
+        if p_open >= n or clean_src[p_open] != '(':
             i = fn_idx + 2
             continue
 
-        # Match parens from after 'fn('
+        # Match parameter list parens
         depth = 1
-        j = fn_idx + 3
-        while j < len(clean_src) and depth > 0:
+        j = p_open + 1
+        while j < n and depth > 0:
             c = clean_src[j]
             if c == '(':
                 depth += 1
@@ -162,19 +232,15 @@ def find_escape_sites(src: str) -> list:
             i = fn_idx + 2
             continue
 
-        # Now we have fn(...) from fn_idx to j (exclusive of closing paren at j-1)
-        # Find the body: after the parameter list parens, there should be '{'
-        body_start = j
-        while body_start < len(clean_src) and clean_src[body_start] in ' \t\n':
-            body_start += 1
-        if body_start >= len(clean_src) or clean_src[body_start] != '{':
+        param_str = clean_src[p_open + 1:j - 1]
+        body_start = _find_closure_body_start(clean_src, j)
+        if body_start == -1:
             i = j
             continue
 
-        # Match braces for the body (strings are masked, so this is safe)
         body_depth = 1
         body_end = body_start + 1
-        while body_end < len(clean_src) and body_depth > 0:
+        while body_end < n and body_depth > 0:
             c = clean_src[body_end]
             if c == '{':
                 body_depth += 1
@@ -186,32 +252,18 @@ def find_escape_sites(src: str) -> list:
             continue
 
         body = clean_src[body_start + 1:body_end - 1]
+        bound_locals = _extract_param_names(param_str) | _extract_local_names(body)
 
-        # Find captured variables written in the body.
-        # A capture-write necessarily references an EXISTING binding:
-        #   x = ...   (plain assignment; == excluded)
-        #   x += ...  / x -= ...
-        #   x++       / x--
-        # `x :=` is a short DEFINE — it declares a new local inside the
-        # closure and is deliberately not treated as a capture-write.
         captures = set()
+        for m in write_re.finditer(body):
+            line_start = body.rfind('\n', 0, m.start()) + 1
+            line_prefix = body[line_start:m.start()].lstrip()
+            if re.match(r'^(?:var|let|const)\b', line_prefix):
+                continue
+            root = m.group(1)
+            if root not in _KEYWORDS and root != '_' and root not in bound_locals:
+                captures.add(root)
 
-        for m in re.finditer(r'\b([a-zA-Z_]\w*)\s*\+=', body):
-            captures.add(m.group(1))
-        for m in re.finditer(r'\b([a-zA-Z_]\w*)\s*-=(?!=)', body):
-            captures.add(m.group(1))
-        for m in re.finditer(r'\b([a-zA-Z_]\w*)\s*\+\+', body):
-            captures.add(m.group(1))
-        for m in re.finditer(r'\b([a-zA-Z_]\w*)\s*--', body):
-            captures.add(m.group(1))
-        for m in re.finditer(r'\b([a-zA-Z_]\w*)\s*=\s*(?!=)', body):
-            captures.add(m.group(1))
-
-        # Check if this closure is passed to a foreign call.
-        # Walk the enclosing-paren chain outward; the OUTERMOST qualified
-        # (pkg.fn) callee on the chain is the reported boundary:
-        #   mux.handle("/ping", http.handler(fn(...) {...}))
-        #   -> chain calees: http.handler, mux.handle -> reports mux.handle.
         foreign_call = None
         pos = fn_idx
         while True:
@@ -231,7 +283,7 @@ def find_escape_sites(src: str) -> list:
                 break
             callee = _qualified_callee_before_paren(clean_src, last_open)
             if callee:
-                foreign_call = callee  # keep walking; outermost qualified wins
+                foreign_call = callee
             pos = last_open
 
         if captures and foreign_call:
@@ -243,9 +295,6 @@ def find_escape_sites(src: str) -> list:
                     'foreign_call': foreign_call,
                 })
 
-        # Resume INSIDE the body so closures nested in this one are scanned
-        # too; each `fn` keyword is still processed exactly once because the
-        # scan position always advances past the current fn's header.
         i = body_start + 1
 
     return triples
@@ -257,8 +306,12 @@ def main():
         sys.exit(1)
 
     filepath = sys.argv[1]
-    with open(filepath, 'r') as f:
-        src = f.read()
+    try:
+        with open(filepath, 'r', encoding='utf-8') as f:
+            src = f.read()
+    except (OSError, UnicodeDecodeError) as exc:
+        print(f"ERROR: cannot read {filepath}: {exc}", file=sys.stderr)
+        sys.exit(2)
 
     triples = find_escape_sites(src)
 
