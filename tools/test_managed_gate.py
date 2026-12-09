@@ -481,5 +481,71 @@ gate.main()
             self.assertEqual(saved.get('unrelated.hy:10'), block('unrelated_stay'))
 
 
+
+
+class FailClosedIOAndSubprocessTests(unittest.TestCase):
+    def test_checker_oserror_or_timeout_exits_2_with_gate_error(self):
+        for exc in (FileNotFoundError("no such binary"), subprocess.TimeoutExpired(["hyb"], 120)):
+            with self.subTest(exc=type(exc).__name__):
+                with tempfile.TemporaryDirectory() as directory:
+                    prog = pathlib.Path(directory) / "a.hy"
+                    prog.write_text("fn main() {}", encoding="utf-8")
+                    baseline = pathlib.Path(directory) / "baseline.json"
+                    output = io.StringIO()
+                    argv = ["managed_gate.py", "missing-hyb", str(baseline), str(prog)]
+                    with patch.object(gate.sys, "argv", argv), \
+                         patch.object(gate.subprocess, "run", side_effect=exc), \
+                         contextlib.redirect_stdout(output):
+                        with self.assertRaises(SystemExit) as cm:
+                            gate.main()
+                    self.assertEqual(cm.exception.code, 2)
+                    self.assertIn("GATE ERROR:", output.getvalue())
+
+    def test_non_utf8_source_exits_2_with_gate_error(self):
+        with tempfile.TemporaryDirectory() as directory:
+            prog = pathlib.Path(directory) / "bad.hy"
+            prog.write_bytes(b"\xff\xfeinvalid")
+            baseline = pathlib.Path(directory) / "baseline.json"
+            report = {"summary": {"managed": {"managed_blocks": 0}}}
+            result = subprocess.CompletedProcess([], 0, json.dumps(report), "")
+            output = io.StringIO()
+            argv = ["managed_gate.py", "hyb", str(baseline), str(prog)]
+            with patch.object(gate.sys, "argv", argv), \
+                 patch.object(gate.subprocess, "run", return_value=result), \
+                 contextlib.redirect_stdout(output):
+                with self.assertRaises(SystemExit) as cm:
+                    gate.main()
+            self.assertEqual(cm.exception.code, 2)
+            self.assertIn("GATE ERROR:", output.getvalue())
+
+    def test_unreadable_baseline_directory_exits_2_with_gate_error(self):
+        with tempfile.TemporaryDirectory() as directory:
+            prog = pathlib.Path(directory) / "a.hy"
+            prog.write_text("fn main() {}", encoding="utf-8")
+            output = io.StringIO()
+            argv = ["managed_gate.py", "hyb", directory, str(prog)]
+            with patch.object(gate.sys, "argv", argv), \
+                 contextlib.redirect_stdout(output):
+                with self.assertRaises(SystemExit) as cm:
+                    gate.main()
+            self.assertEqual(cm.exception.code, 2)
+            self.assertIn("GATE ERROR:", output.getvalue())
+
+    def test_non_dict_baseline_block_entry_exits_2_with_gate_error(self):
+        with tempfile.TemporaryDirectory() as directory:
+            prog = pathlib.Path(directory) / "a.hy"
+            prog.write_text("fn main() {}", encoding="utf-8")
+            baseline = pathlib.Path(directory) / "baseline.json"
+            baseline.write_text(json.dumps({"version": 1, "blocks": {"a.hy:1": "corrupted"}}), encoding="utf-8")
+            output = io.StringIO()
+            argv = ["managed_gate.py", "hyb", str(baseline), str(prog)]
+            with patch.object(gate.sys, "argv", argv), \
+                 contextlib.redirect_stdout(output):
+                with self.assertRaises(SystemExit) as cm:
+                    gate.main()
+            self.assertEqual(cm.exception.code, 2)
+            self.assertIn("GATE ERROR:", output.getvalue())
+
+
 if __name__ == '__main__':
     unittest.main()
