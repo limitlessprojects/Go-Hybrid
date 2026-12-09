@@ -159,5 +159,72 @@ class CheckClaimsLinksTest(unittest.TestCase):
                 self.assertIn("no-claims-rows", [i["kind"] for i in report["issues"]])
 
 
+    def test_path_traversal_and_symlink_escape_rejected(self):
+        with tempfile.TemporaryDirectory() as outside_tmp:
+            outside = Path(outside_tmp) / "secret.md"
+            outside.write_text("# secret\n", encoding="utf-8")
+            # 1. Relative traversal escaping root
+            rel = "../" + Path(outside_tmp).name + "/secret.md"
+            claims = CLAIMS.replace("[spec](SPEC-LANGUAGE.md)", f"[spec]({rel})")
+            (self.root / "GUARANTEES.md").write_text(claims, encoding="utf-8")
+            result = self.run_tool()
+            self.assertEqual(result.returncode, 1)
+            report = json.loads(result.stdout)
+            self.assertIn("outside-root", [i["kind"] for i in report["issues"]])
+
+            # 2. Absolute path outside root
+            claims = CLAIMS.replace("[spec](SPEC-LANGUAGE.md)", f"[spec]({outside})")
+            (self.root / "GUARANTEES.md").write_text(claims, encoding="utf-8")
+            result = self.run_tool()
+            self.assertEqual(result.returncode, 1)
+            report = json.loads(result.stdout)
+            self.assertIn("outside-root", [i["kind"] for i in report["issues"]])
+
+            # 3. Symlink inside root pointing outside root
+            link = self.root / "escape.md"
+            link.symlink_to(outside)
+            claims = CLAIMS.replace("[spec](SPEC-LANGUAGE.md)", "[spec](escape.md)")
+            (self.root / "GUARANTEES.md").write_text(claims, encoding="utf-8")
+            result = self.run_tool()
+            self.assertEqual(result.returncode, 1)
+            report = json.loads(result.stdout)
+            self.assertIn("outside-root", [i["kind"] for i in report["issues"]])
+
+    def test_query_string_stripped_before_resolution(self):
+        claims = CLAIMS.replace("[spec](SPEC-LANGUAGE.md)", "[spec](SPEC-LANGUAGE.md?plain=1#L1)")
+        (self.root / "GUARANTEES.md").write_text(claims, encoding="utf-8")
+        result = self.run_tool()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        report = json.loads(result.stdout)
+        self.assertTrue(report["ok"])
+
+    def test_missing_corpus_dir_fails_closed_for_corpus_number(self):
+        import shutil
+        shutil.rmtree(self.root / "tests" / "checker-corpus")
+        result = self.run_tool()
+        self.assertEqual(result.returncode, 1)
+        report = json.loads(result.stdout)
+        kinds = [i["kind"] for i in report["issues"]]
+        self.assertIn("missing-corpus-number", kinds)
+
+    def test_inline_corpus_symlink_escape_rejected(self):
+        with tempfile.TemporaryDirectory() as outside_tmp:
+            outside = Path(outside_tmp) / "34-escape.hy"
+            outside.write_text("// EXPECTED-VERDICT: REJECT\n", encoding="utf-8")
+            target = self.root / "tests" / "checker-corpus" / "34-select-send-unproven-name.hy"
+            target.unlink()
+            target.symlink_to(outside)
+            result = self.run_tool()
+            self.assertEqual(result.returncode, 1)
+            report = json.loads(result.stdout)
+            self.assertIn("outside-root", [i["kind"] for i in report["issues"]])
+
+    def test_non_utf8_corpus_file_fails_closed(self):
+        (self.root / "tests" / "checker-corpus" / "01-bad.hy").write_bytes(b"\xff\xfe// EXPECTED-VERDICT: REJECT\n")
+        result = self.run_tool()
+        self.assertEqual(result.returncode, 1)
+        report = json.loads(result.stdout)
+        self.assertIn("unreadable", [i["kind"] for i in report["issues"]])
+
 if __name__ == "__main__":
     unittest.main()
