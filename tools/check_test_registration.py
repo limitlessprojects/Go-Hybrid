@@ -269,6 +269,15 @@ def is_reached_discover(root, relpath, start, pattern):
     return True
 
 
+def _has_direct_test_invocation(workflow_text):
+    """Return True if the workflow contains any parsed direct test invocation."""
+    prefixes = tuple(f"{d}/" for d in DIRECT_DIRS) + tuple(f"./{d}/" for d in DIRECT_DIRS)
+    return any(
+        arguments and arguments[0].startswith(prefixes)
+        for arguments in python_commands(workflow_text)
+    )
+
+
 def is_registered_direct(relpath, workflow_text):
     """A script must be the Python entry point, not a comment or argument."""
     return any(arguments and arguments[0] in (relpath, "./" + relpath)
@@ -279,7 +288,8 @@ def find_test_files(root, directory):
     """Repo-relative paths of every test_*.py under root/directory."""
     found = []
     base_dir = os.path.join(root, directory)
-    for base, _dirs, files in os.walk(base_dir):
+    for base, dirs, files in os.walk(base_dir):
+        dirs[:] = [d for d in dirs if d not in ("__pycache__", ".git")]
         for filename in files:
             if filename.startswith("test_") and filename.endswith(".py"):
                 rel = os.path.relpath(os.path.join(base, filename), root)
@@ -311,8 +321,18 @@ def main():
                     help="repository root holding the test directories")
     args = ap.parse_args()
 
-    with open(args.workflow, encoding="utf-8") as handle:
-        workflow_text = handle.read()
+    if not os.path.isdir(args.root):
+        print(f"REGISTRATION CHECK ERROR: root directory does not exist or is "
+              f"not a directory: {args.root}", file=sys.stderr)
+        return 2
+
+    try:
+        with open(args.workflow, encoding="utf-8") as handle:
+            workflow_text = handle.read()
+    except (OSError, UnicodeDecodeError) as exc:
+        print(f"REGISTRATION CHECK ERROR: cannot read workflow "
+              f"{args.workflow}: {exc}", file=sys.stderr)
+        return 2
 
     patterns = registered_patterns(workflow_text)
     found = (find_test_files(args.root, DISCOVER_DIR)
@@ -322,7 +342,7 @@ def main():
               f"{args.root} ({DISCOVER_DIR}/ or {', '.join(DIRECT_DIRS)}/)",
               file=sys.stderr)
         return 2
-    if not patterns and not any(d in workflow_text for d in DIRECT_DIRS):
+    if not patterns and not _has_direct_test_invocation(workflow_text):
         print(f"REGISTRATION CHECK ERROR: {args.workflow} references no test at "
               "all; the guard cannot verify anything", file=sys.stderr)
         return 2

@@ -510,5 +510,73 @@ class GuardMisuseTests(unittest.TestCase):
     def test_start_directory_escaping_repo_root_is_rejected(self):
         self.assertEqual(self.run_main("python3 -m unittest discover -s .. -p 'test_*.py'\n", ["tools/test_x.py"]), 1)
 
+
+
+class CliMisuseAndBoundaryTests(unittest.TestCase):
+    def _run_cli(self, *cli_args):
+        script = Path(__file__).resolve().parent / "check_test_registration.py"
+        return subprocess.run(
+            [sys.executable, str(script), *cli_args],
+            capture_output=True,
+            text=True,
+        )
+
+    def test_missing_and_non_utf8_workflow_exit_2(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / "tools").mkdir()
+            (root / "tools" / "test_sample.py").write_text("", encoding="utf-8")
+
+            missing = self._run_cli("--root", str(root), "--workflow", str(root / "nope.yml"))
+            self.assertEqual(missing.returncode, 2)
+            self.assertIn("REGISTRATION CHECK ERROR", missing.stderr)
+
+            bad_utf8 = root / "bad.yml"
+            bad_utf8.write_bytes(b"jobs:\n  test: \xff\xfe\n")
+            corrupt = self._run_cli("--root", str(root), "--workflow", str(bad_utf8))
+            self.assertEqual(corrupt.returncode, 2)
+            self.assertIn("REGISTRATION CHECK ERROR", corrupt.stderr)
+
+    def test_missing_or_file_root_exits_2(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            wf = root / "ci.yml"
+            wf.write_text("jobs:\n  ci:\n    steps:\n      - run: python3 tests/test_a.py\n", encoding="utf-8")
+            not_a_dir = root / "not_a_dir"
+            not_a_dir.write_text("x", encoding="utf-8")
+
+            for bad_root in (root / "does_not_exist", not_a_dir):
+                proc = self._run_cli("--root", str(bad_root), "--workflow", str(wf))
+                self.assertEqual(proc.returncode, 2)
+                self.assertIn("REGISTRATION CHECK ERROR", proc.stderr)
+
+    def test_comment_or_job_name_mentioning_tests_still_triggers_exit_2_misuse(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / "tests").mkdir()
+            (root / "tests" / "test_alpha.py").write_text("", encoding="utf-8")
+            wf = root / "ci.yml"
+            wf.write_text(
+                "jobs:\n"
+                "  tests:\n"
+                "    steps:\n"
+                "      - name: run tests\n"
+                "        run: echo tests\n",
+                encoding="utf-8",
+            )
+            proc = self._run_cli("--root", str(root), "--workflow", str(wf))
+            self.assertEqual(proc.returncode, 2)
+            self.assertIn("references no test at all", proc.stderr)
+
+    def test_pycache_test_files_are_ignored(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / "tools" / "__pycache__").mkdir(parents=True)
+            (root / "tools" / "__pycache__" / "test_stale.py").write_text("", encoding="utf-8")
+            (root / "tools" / "test_real.py").write_text("", encoding="utf-8")
+            found = guard.find_test_files(str(root), "tools")
+            self.assertEqual(found, ["tools/test_real.py"])
+
+
 if __name__ == "__main__":
     unittest.main()
