@@ -156,6 +156,9 @@ impl ChannelLivenessChecker {
                         return;
                     }
                 }
+                for t in targets {
+                    self.check_place(t, false);
+                }
                 for v in values {
                     self.check_expr(v);
                 }
@@ -316,8 +319,37 @@ impl ChannelLivenessChecker {
         }
     }
 
+    fn check_place(&mut self, place: &Place, read_ident: bool) {
+        match &place.kind {
+            PlaceKind::Ident(name) => {
+                if read_ident && self.is_moved(name) {
+                    self.diags.push(Diagnostic::error(
+                        "HYB-E3001",
+                        &self.file_path,
+                        place.span,
+                        format!("use of moved linear capability '{}'", name),
+                    ));
+                }
+            }
+            PlaceKind::Index { base, index } => {
+                self.check_place(base, true);
+                self.check_expr(index);
+            }
+            PlaceKind::Field { base, .. } => {
+                self.check_place(base, true);
+            }
+            PlaceKind::AddrOf { base } => {
+                self.check_place(base, true);
+            }
+        }
+    }
+
     fn check_task_arg(&mut self, arg: &Expr, _call_span: Span) {
-        match arg {
+        let mut unwrapped = arg;
+        while let Expr::Paren { inner, .. } = unwrapped {
+            unwrapped = inner.as_ref();
+        }
+        match unwrapped {
             Expr::Move { operand, span } => {
                 if let Some(cap) = self.get_cap_name(operand) {
                     if self.is_moved(&cap) {
@@ -330,6 +362,8 @@ impl ChannelLivenessChecker {
                     } else {
                         self.mark_moved(&cap);
                     }
+                } else {
+                    self.check_expr(operand);
                 }
             }
             Expr::AddrOf { operand, span } => {
@@ -343,6 +377,8 @@ impl ChannelLivenessChecker {
                             cap
                         ),
                     ));
+                } else {
+                    self.check_expr(operand);
                 }
             }
             Expr::Unary { op, operand, span } if matches!(op, UnOp::Addr) => {
@@ -356,6 +392,8 @@ impl ChannelLivenessChecker {
                             cap
                         ),
                     ));
+                } else {
+                    self.check_expr(operand);
                 }
             }
             Expr::Ident { name, span } => {
@@ -372,13 +410,14 @@ impl ChannelLivenessChecker {
                 }
             }
             _ => {
-                self.check_expr(arg);
+                self.check_expr(unwrapped);
             }
         }
     }
 
     fn check_expr(&mut self, expr: &Expr) {
         match expr {
+            Expr::Lit { .. } => {}
             Expr::Move { operand, span } => {
                 if let Some(cap) = self.get_cap_name(operand) {
                     if self.is_moved(&cap) {
@@ -391,6 +430,8 @@ impl ChannelLivenessChecker {
                     } else {
                         self.mark_moved(&cap);
                     }
+                } else {
+                    self.check_expr(operand);
                 }
             }
             Expr::Try { operand, .. } => {
@@ -438,13 +479,6 @@ impl ChannelLivenessChecker {
                     self.check_expr(&a.value);
                 }
             }
-            Expr::FnLit { body, .. } => {
-                self.push_scope();
-                for s in &body.stmts {
-                    self.check_stmt(s);
-                }
-                self.pop_scope();
-            }
             Expr::Receive { chan, span } => {
                 if let Some(cap) = self.get_cap_name(chan) {
                     if self.is_moved(&cap) {
@@ -457,6 +491,8 @@ impl ChannelLivenessChecker {
                     } else {
                         self.mark_rx_active(&cap);
                     }
+                } else {
+                    self.check_expr(chan);
                 }
             }
             Expr::Ident { name, span } => {
@@ -476,6 +512,9 @@ impl ChannelLivenessChecker {
             Expr::Unary { operand, .. } => {
                 self.check_expr(operand);
             }
+            Expr::AddrOf { operand, .. } => {
+                self.check_expr(operand);
+            }
             Expr::Paren { inner, .. } => {
                 self.check_expr(inner);
             }
@@ -483,7 +522,41 @@ impl ChannelLivenessChecker {
                 self.check_expr(base);
                 self.check_expr(index);
             }
-            _ => {}
+            Expr::Slice { base, lo, hi, .. } => {
+                self.check_expr(base);
+                if let Some(lo_expr) = lo {
+                    self.check_expr(lo_expr);
+                }
+                if let Some(hi_expr) = hi {
+                    self.check_expr(hi_expr);
+                }
+            }
+            Expr::Field { base, .. } => {
+                self.check_expr(base);
+            }
+            Expr::StructLit { fields, .. } => {
+                for f in fields {
+                    self.check_expr(&f.value);
+                }
+            }
+            Expr::SliceLit { items, .. } => {
+                for item in items {
+                    self.check_expr(item);
+                }
+            }
+            Expr::MapLit { entries, .. } => {
+                for (k, v) in entries {
+                    self.check_expr(k);
+                    self.check_expr(v);
+                }
+            }
+            Expr::Interp { parts, .. } => {
+                for part in parts {
+                    if let InterpPart::Expr(e) = part {
+                        self.check_expr(e);
+                    }
+                }
+            }
         }
     }
 
