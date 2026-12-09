@@ -143,14 +143,17 @@ def find_escape_sites(src: str) -> list:
         if fn_idx > 0 and (clean_src[fn_idx - 1].isalnum() or clean_src[fn_idx - 1] == '_'):
             i = fn_idx + 2
             continue
-        # Check next char is '('
-        if fn_idx + 2 >= len(clean_src) or clean_src[fn_idx + 2] != '(':
+        # Allow optional whitespace between 'fn' and '('
+        open_paren = fn_idx + 2
+        while open_paren < len(clean_src) and clean_src[open_paren] in ' \t':
+            open_paren += 1
+        if open_paren >= len(clean_src) or clean_src[open_paren] != '(':
             i = fn_idx + 2
             continue
 
         # Match parens from after 'fn('
         depth = 1
-        j = fn_idx + 3
+        j = open_paren + 1
         while j < len(clean_src) and depth > 0:
             c = clean_src[j]
             if c == '(':
@@ -163,9 +166,22 @@ def find_escape_sites(src: str) -> list:
             continue
 
         # Now we have fn(...) from fn_idx to j (exclusive of closing paren at j-1)
-        # Find the body: after the parameter list parens, there should be '{'
+        param_text = clean_src[open_paren + 1:j - 1]
+        # Find the body: allow an optional return type between ')' and '{'
         body_start = j
-        while body_start < len(clean_src) and clean_src[body_start] in ' \t\n':
+        ret_paren = 0
+        while body_start < len(clean_src):
+            ch = clean_src[body_start]
+            if ch == '(':
+                ret_paren += 1
+            elif ch == ')':
+                if ret_paren == 0:
+                    break
+                ret_paren -= 1
+            elif ch == '{' and ret_paren == 0:
+                break
+            elif ch in ';\n' and ret_paren == 0:
+                break
             body_start += 1
         if body_start >= len(clean_src) or clean_src[body_start] != '{':
             i = j
@@ -194,18 +210,35 @@ def find_escape_sites(src: str) -> list:
         #   x++       / x--
         # `x :=` is a short DEFINE — it declares a new local inside the
         # closure and is deliberately not treated as a capture-write.
+        # Collect closure-local names (parameters and `:=` / `var` declarations)
+        # so writes to locals are not misreported as outer-scope capture writes.
+        local_names = set()
+        for part in param_text.split(','):
+            part = part.strip()
+            if not part:
+                continue
+            toks = part.split()
+            if len(toks) >= 2 and re.fullmatch(r'[a-zA-Z_]\w*', toks[0]):
+                local_names.add(toks[0])
+        for m in re.finditer(r'(?<!\.)\b([a-zA-Z_]\w*)\s*:=', body):
+            local_names.add(m.group(1))
+        for m in re.finditer(r'\bvar\s+([a-zA-Z_]\w*)\b', body):
+            local_names.add(m.group(1))
+
         captures = set()
 
-        for m in re.finditer(r'\b([a-zA-Z_]\w*)\s*\+=', body):
-            captures.add(m.group(1))
-        for m in re.finditer(r'\b([a-zA-Z_]\w*)\s*-=(?!=)', body):
-            captures.add(m.group(1))
-        for m in re.finditer(r'\b([a-zA-Z_]\w*)\s*\+\+', body):
-            captures.add(m.group(1))
-        for m in re.finditer(r'\b([a-zA-Z_]\w*)\s*--', body):
-            captures.add(m.group(1))
-        for m in re.finditer(r'\b([a-zA-Z_]\w*)\s*=\s*(?!=)', body):
-            captures.add(m.group(1))
+        # Match plain assignments, all compound assignments, and inc/dec,
+        # excluding dotted field writes (`obj.field = ...`) and `==`/`!=`/`<=`/`>=`.
+        write_patterns = (
+            r'(?<!\.)\b([a-zA-Z_]\w*)\s*(?:\+=|-=|\*=|/=|%=|&=|\|=|\^=|<<=|>>=)',
+            r'(?<!\.)\b([a-zA-Z_]\w*)\s*(?:\+\+|--)',
+            r'(?<!\.)\b([a-zA-Z_]\w*)\s*(?<![=!<>:+\-*/%&|^])=(?!=)',
+        )
+        for pat in write_patterns:
+            for m in re.finditer(pat, body):
+                name = m.group(1)
+                if name != '_' and name not in local_names:
+                    captures.add(name)
 
         # Check if this closure is passed to a foreign call.
         # Walk the enclosing-paren chain outward; the OUTERMOST qualified
