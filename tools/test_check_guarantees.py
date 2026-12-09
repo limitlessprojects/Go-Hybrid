@@ -1,3 +1,4 @@
+from tools import check_guarantees
 """Tests for tools/check_guarantees.py (stdlib only, no network).
 
 The guard exists because GUARANTEES.md's claims table was hand-maintained prose:
@@ -326,6 +327,54 @@ class Misuse(unittest.TestCase):
         tmp, root = build(rows=[row(rules=["HYB-E3999"])])
         self.addCleanup(tmp.cleanup)
         self.assertEqual(MOD.main(["--root", str(root)]), 1)
+
+
+
+
+    def test_rejects_fixture_traversal_prefix_collision_and_outside_evidence_links(self):
+        with tempfile.TemporaryDirectory() as outer:
+            outer_path = Path(outer)
+            outside = outer_path / "secret.md"
+            outside.write_text("outside\n", encoding="utf-8")
+            repo = outer_path / "repo"
+            (repo / "compiler/crates/hy-diag/data").mkdir(parents=True)
+            (repo / "compiler/crates/hy-diag/data/diagnostics.json").write_text(
+                json.dumps({"codes": [{"code": "HYB-E3001", "title": "send"}]}),
+                encoding="utf-8",
+            )
+            (repo / "tests/checker-corpus").mkdir(parents=True)
+            (repo / "tests/checker-corpus-evil").mkdir(parents=True)
+            evil_hy = repo / "tests/checker-corpus-evil/01.hy"
+            evil_hy.write_text("// EXPECTED-VERDICT: REJECT\n", encoding="utf-8")
+            (repo / "SPEC.md").write_text("spec\n", encoding="utf-8")
+            table = {
+                "scope": {"families": ["HYB-E3"]},
+                "rows": [
+                    {
+                        "id": 1,
+                        "surface": "s",
+                        "does": "d",
+                        "claim": "c",
+                        "strength": "strong",
+                        "rules": ["HYB-E3001"],
+                        "fixtures": [
+                            {"path": "tests/checker-corpus-evil/01.hy", "expect": "reject"},
+                            {"path": "tests/checker-corpus/../../secret.md", "expect": "reject"},
+                        ],
+                        "evidence_md": f"[out](../secret.md) [abs]({outside}) [ok](SPEC.md#intro)",
+                    }
+                ],
+            }
+            (repo / "guarantees.json").write_text(json.dumps(table), encoding="utf-8")
+            (repo / "GUARANTEES.md").write_text(
+                check_guarantees.render_table(table), encoding="utf-8"
+            )
+            problems = check_guarantees.check(repo, repo / "guarantees.json")
+            self.assertTrue(any("tests/checker-corpus-evil/01.hy" in p and "outside" in p for p in problems), problems)
+            self.assertTrue(any("tests/checker-corpus/../../secret.md" in p and "outside" in p for p in problems), problems)
+            self.assertTrue(any("../secret.md" in p and "outside repository root" in p for p in problems), problems)
+            self.assertTrue(any(str(outside) in p and "outside repository root" in p for p in problems), problems)
+            self.assertFalse(any("SPEC.md#intro" in p for p in problems), problems)
 
 
 if __name__ == "__main__":

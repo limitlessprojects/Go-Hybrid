@@ -183,12 +183,20 @@ def check(root: Path, table_path: Path, doc_override: str | None = None) -> list
             if expect not in EXPECT_DIRECTION:
                 problems.append(f"{where}: fixture {path_rel} has unknown expect `{expect}`")
                 continue
-            fixture = root / path_rel
+            root_resolved = root.resolve()
+            corpus_resolved = (root_resolved / corpus_rel).resolve()
+            if not isinstance(path_rel, str) or not path_rel or Path(path_rel).is_absolute():
+                problems.append(f"{where}: fixture {path_rel} is outside {corpus_rel}")
+                continue
+            fixture = (root_resolved / path_rel).resolve()
+            try:
+                fixture.relative_to(corpus_resolved)
+            except ValueError:
+                problems.append(f"{where}: fixture {path_rel} is outside {corpus_rel}")
+                continue
             if not fixture.is_file():
                 problems.append(f"{where}: fixture {path_rel} does not exist")
                 continue
-            if not str(path_rel).startswith(corpus_rel):
-                problems.append(f"{where}: fixture {path_rel} is outside {corpus_rel}")
             verdict, pinned = fixture_verdict(fixture)
             if verdict is None:
                 problems.append(f"{where}: fixture {path_rel} carries no `// EXPECTED-VERDICT:` line")
@@ -210,10 +218,23 @@ def check(root: Path, table_path: Path, doc_override: str | None = None) -> list
                     f"{where}: the evidence cell cites {cited}, which is not declared in `fixtures`"
                 )
 
+        root_resolved = root.resolve()
         for target in LINK_RE.findall(evidence_md):
             if target.startswith(("http://", "https://", "#", "mailto:")):
                 continue
-            if not (root / target).exists():
+            clean_target = target.split("#", 1)[0].split("?", 1)[0]
+            if not clean_target:
+                continue
+            if Path(clean_target).is_absolute():
+                problems.append(f"{where}: evidence link `{target}` is outside repository root")
+                continue
+            resolved_target = (root_resolved / clean_target).resolve()
+            try:
+                resolved_target.relative_to(root_resolved)
+            except ValueError:
+                problems.append(f"{where}: evidence link `{target}` is outside repository root")
+                continue
+            if not resolved_target.exists():
                 problems.append(f"{where}: evidence link `{target}` does not exist")
 
     for code, entry in sorted(codes.items()):
@@ -239,7 +260,7 @@ def check(root: Path, table_path: Path, doc_override: str | None = None) -> list
         problems.append(f"doc: {doc_rel} does not exist")
     else:
         doc = doc_path.read_text(encoding="utf-8")
-        if BEGIN in doc and END in doc:
+        if BEGIN in doc and END in doc and doc.index(BEGIN) < doc.index(END):
             current = doc[doc.index(BEGIN) : doc.index(END) + len(END)] + "\n"
             if current != rendered:
                 problems.append(
