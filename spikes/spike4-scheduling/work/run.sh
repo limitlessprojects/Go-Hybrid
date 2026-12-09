@@ -15,8 +15,9 @@ if [ -n "${CARGO_TARGET_DIR:-}" ]; then
     *)  LIBDIR="$WORK_DIR/rust/$CARGO_TARGET_DIR/release" ;;
   esac
   mkdir -p rust/target
-  if [ "$LIBDIR" != "$WORK_DIR/rust/target/release" ]; then
-    ln -sfn "$LIBDIR" rust/target/release
+  LIBDIR_ABS="$(realpath -m "$LIBDIR")"
+  if [ "$LIBDIR_ABS" != "$(realpath -m "$WORK_DIR/rust/target/release")" ]; then
+    ln -sfn "$LIBDIR_ABS" rust/target/release
   fi
 fi
 ls -la rust/target/release/libhyblock.a
