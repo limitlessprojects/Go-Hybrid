@@ -43,5 +43,38 @@ class TestKahnClassifier(unittest.TestCase):
         self.assertEqual(rc, 0)
 
 
+
+    def test_managed_block_without_parens_rejected_e3505(self) -> None:
+        src = "fn main() { managed { x := 1 } }"
+        res = kahn_classifier.classify_hy_source("managed_block.hy", src)
+        self.assertFalse(res.kahn_deterministic)
+        self.assertIn("HYB-E3505", {d.code for d in res.diagnostics})
+
+    def test_block_comment_escaped_quote_and_multiline_raw_string_handling(self) -> None:
+        # Block comment between select and { must not bypass HYB-E3503
+        res_sel = kahn_classifier.classify_hy_source("sel_comment.hy", "fn main() { select /* hi */ { case <-ch: {} } }")
+        self.assertFalse(res_sel.kahn_deterministic)
+        self.assertIn("HYB-E3503", {d.code for d in res_sel.diagnostics})
+
+        # Escaped quote inside string literal must not leak `select {` as real code
+        res_str = kahn_classifier.classify_hy_source("escaped_str.hy", r'fn main() { s := "a \" select { }"; fmt.println(s) }')
+        self.assertTrue(res_str.kahn_deterministic)
+
+        # Multi-line raw string containing `select {` must not trigger false positive
+        res_raw = kahn_classifier.classify_hy_source("raw_str.hy", "fn main() { s := `line1\nselect {\n}`; fmt.println(s) }")
+        self.assertTrue(res_raw.kahn_deterministic)
+
+    def test_bidirectional_chan_multi_consumer_and_multi_producer_rejected(self) -> None:
+        src_mc = "fn w(ch chan int) { v := <-ch }\nfn main() { ch := make(chan int, 1)\n task w(ch)\n task w(ch) }"
+        res_mc = kahn_classifier.classify_hy_source("bidir_mc.hy", src_mc)
+        self.assertFalse(res_mc.kahn_deterministic)
+        self.assertIn("HYB-E3502", {d.code for d in res_mc.diagnostics})
+
+        src_mp = "fn p(ch chan int) { ch <- 1 }\nfn main() { ch := make(chan int, 1)\n task p(ch)\n task p(ch) }"
+        res_mp = kahn_classifier.classify_hy_source("bidir_mp.hy", src_mp)
+        self.assertFalse(res_mp.kahn_deterministic)
+        self.assertIn("HYB-E3501", {d.code for d in res_mp.diagnostics})
+
+
 if __name__ == "__main__":
     unittest.main()

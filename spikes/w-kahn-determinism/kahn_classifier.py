@@ -56,31 +56,72 @@ class ProgramClassification:
 
 
 def strip_comments_and_strings(src: str) -> str:
-    """Strip line comments while preserving line structure and blanking string literals."""
-    out_lines = []
-    for line in src.splitlines():
-        in_str = False
-        in_raw = False
-        cleaned = []
-        i = 0
-        while i < len(line):
-            ch = line[i]
-            if ch == '`' and not in_str:
-                in_raw = not in_raw
-                cleaned.append(' ')
-            elif ch == '"' and not in_raw:
-                in_str = not in_str
-                cleaned.append(' ')
-            elif not in_str and not in_raw and line[i:i+2] == '//':
-                break
-            else:
-                if in_str or in_raw:
-                    cleaned.append(' ')
-                else:
-                    cleaned.append(ch)
+    """Strip // and /* */ comments and blank double-quoted/raw string literals while preserving newlines."""
+    out: List[str] = []
+    i = 0
+    n = len(src)
+    in_str = False
+    in_raw = False
+    in_line_comment = False
+    in_block_comment = False
+    while i < n:
+        ch = src[i]
+        nxt = src[i + 1] if i + 1 < n else ""
+        if in_line_comment:
+            if ch == "\n":
+                in_line_comment = False
+                out.append("\n")
             i += 1
-        out_lines.append("".join(cleaned))
-    return "\n".join(out_lines)
+        elif in_block_comment:
+            if ch == "*" and nxt == "/":
+                in_block_comment = False
+                out.append("  ")
+                i += 2
+            else:
+                out.append("\n" if ch == "\n" else " ")
+                i += 1
+        elif in_str:
+            if ch == "\\" and i + 1 < n:
+                out.append("  ")
+                i += 2
+            elif ch == '"':
+                in_str = False
+                out.append(" ")
+                i += 1
+            elif ch == "\n":
+                in_str = False
+                out.append("\n")
+                i += 1
+            else:
+                out.append(" ")
+                i += 1
+        elif in_raw:
+            if ch == "`":
+                in_raw = False
+                out.append(" ")
+            else:
+                out.append("\n" if ch == "\n" else " ")
+            i += 1
+        else:
+            if ch == "/" and nxt == "/":
+                in_line_comment = True
+                i += 2
+            elif ch == "/" and nxt == "*":
+                in_block_comment = True
+                out.append("  ")
+                i += 2
+            elif ch == '"':
+                in_str = True
+                out.append(" ")
+                i += 1
+            elif ch == "`":
+                in_raw = True
+                out.append(" ")
+                i += 1
+            else:
+                out.append(ch)
+                i += 1
+    return "".join(out)
 
 
 def parse_functions(code: str) -> Dict[str, Tuple[str, str]]:
@@ -132,7 +173,7 @@ def classify_hy_source(name: str, raw_src: str, category: str = "corpus") -> Pro
     uses_conc = bool(re.search(r"\b(task|select|chan)\b|<-", code))
 
     # 1. Check `managed` or `sync/atomic` (HYB-E3505)
-    if tier0 == "ACCEPT-MANAGED" or re.search(r"\bmanaged\s*\(", code):
+    if tier0 == "ACCEPT-MANAGED" or re.search(r"\bmanaged\s*[\(\{]", code):
         diags.append(Diagnostic(
             "HYB-E3505",
             "KAHN-MANAGED",
@@ -192,7 +233,7 @@ def classify_hy_source(name: str, raw_src: str, category: str = "corpus") -> Pro
                 callee_info = fns.get(callee)
                 if callee_info:
                     c_params, c_body = callee_info
-                    if "<-chan" in c_params:
+                    if "<-chan" in c_params or re.search(r"<-\s*[A-Za-z_][A-Za-z0-9_]*", c_body):
                         diags.append(Diagnostic(
                             "HYB-E3502",
                             "KAHN-MULTI-CONSUMER",
@@ -213,13 +254,19 @@ def classify_hy_source(name: str, raw_src: str, category: str = "corpus") -> Pro
             args = [a.strip() for a in tm.group(2).split(",") if a.strip()]
             callee_info = fns.get(callee)
             if callee_info:
-                c_params_raw, _ = callee_info
+                c_params_raw, c_body = callee_info
                 c_params = [p.strip() for p in c_params_raw.split(",") if p.strip()]
                 for arg, p_decl in zip(args, c_params):
                     if "chan<-" in p_decl:
                         producer_counts[arg] = producer_counts.get(arg, 0) + 1
                     elif "<-chan" in p_decl:
                         consumer_counts[arg] = consumer_counts.get(arg, 0) + 1
+                    elif re.search(r"\bchan\b", p_decl):
+                        p_name = p_decl.split()[0]
+                        if re.search(rf"\b{re.escape(p_name)}\s*<-", c_body) or re.search(rf"\bclose\s*\(\s*{re.escape(p_name)}\s*\)", c_body):
+                            producer_counts[arg] = producer_counts.get(arg, 0) + 1
+                        if re.search(rf"<-\s*{re.escape(p_name)}\b", c_body) or re.search(rf"\bin\s+{re.escape(p_name)}\b", c_body):
+                            consumer_counts[arg] = consumer_counts.get(arg, 0) + 1
         for ch_arg, cnt in producer_counts.items():
             if cnt > 1:
                 diags.append(Diagnostic(
