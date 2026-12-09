@@ -6,6 +6,7 @@ import io
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
+import unittest.mock
 from unittest.mock import patch
 
 
@@ -145,6 +146,71 @@ class BoardTarget(unittest.TestCase):
         self.assertEqual(gh.reads, [])
         self.assertEqual(gh.writes, [])
 
+
+
+from tools import triage_bot as bot
+
+
+class TriageBotHardeningTests(unittest.TestCase):
+    def test_gh_req_rejects_non_api_urls_and_uses_unredirected_auth(self):
+        gh = bot.Gh("owner/repo", "secret-token")
+        for bad in ("http://api.github.com/repos/a/b", "https://evil.example/steal"):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    gh.req("GET", bad)
+
+        captured = {}
+
+        class FakeResp:
+            status = 200
+            headers = {}
+            def read(self):
+                return b"{}"
+            def __enter__(self):
+                return self
+            def __exit__(self, *a):
+                return False
+
+        def fake_urlopen(req, timeout=60):
+            captured["req"] = req
+            return FakeResp()
+
+        with unittest.mock.patch.object(bot, "urlopen", side_effect=fake_urlopen):
+            status, body = gh.req("GET", "/repos/owner/repo")
+        self.assertEqual((status, body), (200, {}))
+        self.assertIn("Authorization", captured["req"].unredirected_hdrs)
+        self.assertNotIn("Authorization", captured["req"].headers)
+
+    def test_merge_gate_handles_bytes_stderr_and_empty_merge_output(self):
+        import subprocess as sp
+        items = [
+            {"number": 11, "bucket": "LAND-CANDIDATE", "score": 10, "additions": 5},
+            {"number": 12, "bucket": "LAND-CANDIDATE", "score": 9, "additions": 5},
+        ]
+
+        def fake_run(cmd, **kwargs):
+            if "worktree" in cmd and "add" in cmd and any("tb-wt-11" in c for c in cmd):
+                raise sp.CalledProcessError(128, cmd, stderr=b"fatal: worktree collision")
+            if "merge" in cmd:
+                return sp.CompletedProcess(cmd, 2, stdout="", stderr="")
+            return sp.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+        with unittest.mock.patch.object(bot.subprocess, "run", side_effect=fake_run):
+            verdicts = bot.merge_gate(items, "deadbeef", 2)
+        self.assertIn("SETUP-FAIL: fatal: worktree collision", verdicts[11])
+        self.assertEqual(verdicts[12], "MERGE-ERROR: exit 2")
+
+    def test_main_rejects_invalid_numeric_flags(self):
+        for argv in (
+            ["scan", "--jobs", "0"],
+            ["scan", "--verify", "-1"],
+            ["approve", "--max", "-5"],
+            ["board", "--pareto", "0"],
+        ):
+            with self.subTest(argv=argv):
+                with self.assertRaises(SystemExit) as cm:
+                    bot.main(argv)
+                self.assertEqual(cm.exception.code, 2)
 
 if __name__ == "__main__":
     unittest.main()
