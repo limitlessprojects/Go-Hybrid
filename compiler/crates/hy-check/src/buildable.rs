@@ -4620,6 +4620,53 @@ impl<'a> Collector<'a> {
         }
     }
 
+    // Full `crypto/rand` call surface — every member the member table in
+    // foreign.rs blesses, with the arity of the Go name it lowers to
+    // (#4562). Before this, `rand` calls escaped with any arity and the
+    // package-level variable `Reader` was callable, blowing up at
+    // `go build` instead of failing closed here (Row 13 BUILDABLE,
+    // HYB-E1002).
+    fn check_rand_package_call(&mut self, member: &str, args: &[CallArg], span: Span) {
+        // Package-level variables are not callable.
+        if matches!(member, "reader") {
+            self.emit_e1002(
+                span,
+                format!(
+                    "`rand.{member}` is not a function — it is a package-level value/variable and cannot be called (HYB-E1002)"
+                ),
+                &format!("reference `rand.{member}` directly, do not call it"),
+            );
+            return;
+        }
+
+        let expected_arity = match member {
+            // 0 args: Text() (Go 1.24+)
+            "text" => Some(0),
+            // 1 arg: Read(b []byte)
+            "read" => Some(1),
+            // 2 args: Prime(rand, bits), Int(rand, max)
+            "prime" | "int" => Some(2),
+            _ => None,
+        };
+
+        if let Some(expected) = expected_arity {
+            if args.iter().any(|a| a.spread) {
+                self.emit_e1002(
+                    span,
+                    format!("cannot use `...` in call to non-variadic `rand.{member}` (HYB-E1002)"),
+                    &format!("`rand.{member}` does not accept variadic spread arguments"),
+                );
+            } else if args.len() != expected {
+                let noun = if expected == 1 { "argument" } else { "arguments" };
+                self.emit_e1002(
+                    span,
+                    format!("`rand.{member}` takes exactly {expected} {noun}, got {} (HYB-E1002)", args.len()),
+                    &format!("match the arity of the Go function this lowers to (`rand.{member}`)"),
+                );
+            }
+        }
+    }
+
     fn check_sort_package_call(&mut self, member: &str, args: &[CallArg], span: Span) {
         if matches!(member, "interface" | "int_slice" | "float64_slice" | "string_slice") {
             self.emit_e1002(
@@ -8442,6 +8489,9 @@ impl<'a> Collector<'a> {
                     }
                     if pkg == "strconv" && self.lookup_kind(pkg).is_none() {
                         self.check_strconv_package_call(name.as_str(), args, span);
+                    }
+                    if pkg == "rand" && self.lookup_kind(pkg).is_none() {
+                        self.check_rand_package_call(name.as_str(), args, span);
                     }
                     if pkg == "sync" && self.lookup_kind(pkg).is_none() {
                         self.check_sync_package_call(name.as_str(), args, span);
