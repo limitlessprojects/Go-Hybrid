@@ -68,13 +68,108 @@ def build_certificate(ir: CheckedEffectIR, go_source: str, effect_summaries: Dic
     )
 
 
+_MANAGED_COMMENT_RE = re.compile(r"(?://|/\*)\s*hy:managed\b")
+
+
+def _strip_comments_only(line: str) -> str:
+    """Strip // and /* */ comments outside Go string/rune literals, preserving literals."""
+    out: List[str] = []
+    i, n = 0, len(line)
+    while i < n:
+        ch = line[i]
+        if ch == "/" and i + 1 < n and line[i + 1] == "/":
+            break
+        if ch == "/" and i + 1 < n and line[i + 1] == "*":
+            end = line.find("*/", i + 2)
+            if end == -1:
+                break
+            i = end + 2
+            continue
+        if ch in ('"', "'"):
+            quote = ch
+            out.append(ch)
+            i += 1
+            while i < n:
+                out.append(line[i])
+                if line[i] == "\\" and i + 1 < n:
+                    i += 1
+                    out.append(line[i])
+                    i += 1
+                    continue
+                if line[i] == quote:
+                    i += 1
+                    break
+                i += 1
+            continue
+        if ch == "`":
+            out.append(ch)
+            i += 1
+            while i < n:
+                out.append(line[i])
+                if line[i] == "`":
+                    i += 1
+                    break
+                i += 1
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out).strip()
+
+
+def _strip_literals_and_comments(line: str) -> str:
+    """Return the line with Go string/rune literal contents masked and comments removed."""
+    out: List[str] = []
+    i, n = 0, len(line)
+    while i < n:
+        ch = line[i]
+        if ch == "/" and i + 1 < n and line[i + 1] == "/":
+            break
+        if ch == "/" and i + 1 < n and line[i + 1] == "*":
+            end = line.find("*/", i + 2)
+            if end == -1:
+                break
+            i = end + 2
+            continue
+        if ch in ('"', "'"):
+            quote = ch
+            out.append(quote)
+            i += 1
+            while i < n:
+                if line[i] == "\\" and i + 1 < n:
+                    i += 2
+                    continue
+                if line[i] == quote:
+                    out.append(quote)
+                    i += 1
+                    break
+                i += 1
+            continue
+        if ch == "`":
+            out.append("`")
+            i += 1
+            while i < n and line[i] != "`":
+                i += 1
+            if i < n:
+                out.append("`")
+                i += 1
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _count_braces(line: str) -> Tuple[int, int]:
+    cleaned = _strip_literals_and_comments(line)
+    return cleaned.count("{"), cleaned.count("}")
+
+
 def _extract_target_body(go_source: str, target_fn: Optional[str]) -> Tuple[Optional[List[str]], Optional[str]]:
     if not target_fn:
         return [l.strip() for l in go_source.splitlines()], None
     body, in_target, found, depth = [], False, False, 0
     for raw in go_source.splitlines():
         line = raw.strip()
-        if not line or line.startswith("package ") or (depth == 0 and line.startswith("//")):
+        if not line or line.startswith("package ") or (depth == 0 and (line.startswith("//") or (line.startswith("/*") and line.endswith("*/")))):
             continue
         if depth == 0:
             m_fn = re.match(r"^func\s+([a-zA-Z_]\w*)\s*\([^{]*\{(.*)$", line)
@@ -85,14 +180,30 @@ def _extract_target_body(go_source: str, target_fn: Optional[str]) -> Tuple[Opti
                 return None, f"Duplicate target function '{target_fn}'"
             in_target = fn_name == target_fn
             found = found or in_target
-            depth = 1 + tail.count("{") - tail.count("}")
-            if in_target and depth > 0 and tail:
-                body.append(tail)
+            t_opens, t_closes = _count_braces(tail)
+            depth = 1 + t_opens - t_closes
+            if depth < 0:
+                return None, f"Unbalanced braces in function '{fn_name}'"
+            if in_target and tail:
+                if depth == 0:
+                    cleaned_tail = _strip_literals_and_comments(tail).rstrip()
+                    if not cleaned_tail.endswith("}"):
+                        return None, f"Unsupported trailing tokens after closing brace: '{tail}'"
+                    inner = tail[: tail.rfind("}")].strip()
+                    if inner:
+                        body.append(inner)
+                else:
+                    body.append(tail)
             in_target = in_target and depth > 0
             continue
-        opens, closes = line.count("{"), line.count("}")
-        if depth + opens - closes <= 0:
-            rem = line[:-1].strip() if line.endswith("}") else line
+        opens, closes = _count_braces(line)
+        if depth + opens - closes < 0:
+            return None, f"Unbalanced closing brace: '{line}'"
+        if depth + opens - closes == 0:
+            cleaned = _strip_literals_and_comments(line).rstrip()
+            if not cleaned.endswith("}"):
+                return None, f"Unsupported trailing tokens after closing brace: '{line}'"
+            rem = line[: line.rfind("}")].strip()
             if in_target and rem:
                 body.append(rem)
             depth, in_target = 0, False
@@ -115,47 +226,61 @@ def parse_lowered_go_cfg(
     for line in lines:
         if not line or line in ("{", "}"):
             continue
-        if re.match(r"^(panic|defer|recover|goto)\b", line):
+        if _MANAGED_COMMENT_RE.search(line):
+            ops.append(IREffectOp("MANAGED_MARKER", "managed_block", line))
+            if line.startswith("//") or (line.startswith("/*") and line.endswith("*/")):
+                continue
+        if line.startswith("//") or (line.startswith("/*") and line.endswith("*/")):
+            continue
+        cleaned = _strip_literals_and_comments(line).strip()
+        if not cleaned or cleaned in ("{", "}"):
+            continue
+        if ";" in cleaned:
+            return None, f"Unmodeled multi-statement line in lowered output: '{line}'"
+        if re.match(r"^(panic|defer|recover|goto)\b", cleaned):
             return None, f"Unmodeled Go construct in lowered output: '{line}'"
-        if line.startswith("// hy:managed") or line.startswith("/* hy:managed"):
-            if not terminated:
-                ops.append(IREffectOp("MANAGED_MARKER", "managed_block", line))
-            continue
-        if line.startswith("//"):
-            continue
-        m_store = re.match(r"^([a-zA-Z_]\w*\[[^\]]+\])\s*=\s*([a-zA-Z_]\w*)$", line)
+        m_store = re.match(r"^([a-zA-Z_]\w*\[[^\]]+\])\s*=\s*([a-zA-Z_]\w*)$", cleaned)
         if m_store:
             if not terminated:
                 ops.append(IREffectOp("STORE_BACK", m_store.group(1), m_store.group(2)))
             continue
-        m_send = re.match(r"^([a-zA-Z_]\w*)\s*<-\s*(.+)$", line)
+        stmt = _strip_comments_only(line)
+        m_send = re.match(r"^([a-zA-Z_]\w*)\s*<-\s*(.+)$", stmt)
         if m_send:
+            cleaned_send = _strip_literals_and_comments(m_send.group(2)).strip()
+            if "(" in cleaned_send:
+                return None, f"Unmodeled call inside channel send: '{line}'"
             if not terminated:
                 ops.append(IREffectOp("MOVE_SEND", m_send.group(1), m_send.group(2).strip()))
             continue
-        m_rel = re.match(r"^__hy_release\(([a-zA-Z_]\w*)\)$", line)
+        m_rel = re.match(r"^__hy_release\(([a-zA-Z_]\w*)\)$", cleaned)
         if m_rel:
             if not terminated:
                 ops.append(IREffectOp("MATCH_RELEASE", m_rel.group(1), ""))
             continue
-        if line == "return" or line.startswith("return "):
+        if cleaned == "return" or cleaned.startswith("return "):
+            ret_val = cleaned[len("return"):].strip() or "void"
+            if "(" in ret_val:
+                return None, f"Unmodeled call inside return expression: '{line}'"
             if not terminated:
-                ret_val = line[len("return"):].strip() or "void"
                 ops.append(IREffectOp("EXIT", f"return:{ret_val}", ""))
                 terminated = True
             continue
-        if line in ("break", "continue"):
+        if cleaned in ("break", "continue"):
             if not terminated:
-                ops.append(IREffectOp("EXIT", line, ""))
+                ops.append(IREffectOp("EXIT", cleaned, ""))
                 terminated = True
             continue
-        m_call = re.match(r"^(?:[a-zA-Z_]\w*\s*:?=\s*)?([a-zA-Z_][\w.]*)\((.*)\)$", line)
+        m_call = re.match(r"^(?:[a-zA-Z_]\w*\s*:?=\s*)?([a-zA-Z_][\w.]*)\((.*)\)$", stmt)
         if m_call:
             callee, arg = m_call.group(1), m_call.group(2).strip()
+            cleaned_arg = _strip_literals_and_comments(arg)
+            if "(" in cleaned_arg or ")" in cleaned_arg:
+                return None, f"Unmodeled nested call in argument: '{line}'"
             if not terminated and effect_summaries.get(callee, "opaque_effect") != "pure":
                 ops.append(IREffectOp("EFFECT_CALL", callee, arg))
             continue
-        if re.match(r"^__hy_loan_\d+\s*:=\s*[a-zA-Z_]\w*\[[^\]]+\]$", line):
+        if re.match(r"^__hy_loan_\d+\s*:=\s*[a-zA-Z_]\w*\[[^\]]+\]$", cleaned):
             continue
         return None, f"Unsupported statement in lowered Go CFG: '{line}'"
     return ops, None
@@ -167,7 +292,8 @@ def validate_translation(
     t0 = time.perf_counter()
     summary_json = json.dumps(effect_summaries, sort_keys=True, separators=(",", ":"))
     if (
-        cert.validator_version != VALIDATOR_VERSION
+        cert.fn_name != ir.fn_name
+        or cert.validator_version != VALIDATOR_VERSION
         or cert.ir_digest != compute_sha256(ir.canonical_json())
         or cert.go_bytes_digest != compute_sha256(go_source)
         or cert.effect_summary_digest != compute_sha256(summary_json)
