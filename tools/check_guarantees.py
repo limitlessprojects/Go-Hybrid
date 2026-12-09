@@ -119,13 +119,15 @@ def fixture_verdict(path: Path) -> tuple[str | None, str | None]:
 def render_table(table: dict) -> str:
     lines = [BEGIN, HEADER, SEPARATOR]
     for row in table["rows"]:
+        if not isinstance(row, dict):
+            continue
         lines.append(
             "| {id} | {surface} | {does} | {claim} | {evidence} |".format(
-                id=row["id"],
-                surface=row["surface"],
-                does=row["does"],
-                claim=row["claim"],
-                evidence=row["evidence_md"],
+                id=row.get("id", ""),
+                surface=row.get("surface", ""),
+                does=row.get("does", ""),
+                claim=row.get("claim", ""),
+                evidence=row.get("evidence_md", ""),
             )
         )
     lines.append(END)
@@ -149,15 +151,24 @@ def check(root: Path, table_path: Path, doc_override: str | None = None) -> list
     claimed_codes: set[str] = set()
     seen_ids: set[int] = set()
 
-    for row in table["rows"]:
+    corpus_root = (root / corpus_rel).resolve()
+    repo_root = root.resolve()
+
+    for idx, row in enumerate(table["rows"]):
+        if not isinstance(row, dict):
+            problems.append(f"row[{idx}]: row entry must be an object")
+            continue
         rid = row.get("id")
         where = f"row {rid}"
+        if rid is None:
+            problems.append(f"row[{idx}]: missing `id`")
         for field in ("surface", "does", "claim", "strength", "evidence_md"):
             if not row.get(field):
                 problems.append(f"{where}: missing `{field}`")
-        if rid in seen_ids:
-            problems.append(f"{where}: duplicate row id")
-        seen_ids.add(rid)
+        if rid is not None:
+            if rid in seen_ids:
+                problems.append(f"{where}: duplicate row id")
+            seen_ids.add(rid)
 
         rules = row.get("rules", [])
         fixtures = row.get("fixtures", [])
@@ -178,6 +189,9 @@ def check(root: Path, table_path: Path, doc_override: str | None = None) -> list
 
         evidence_md = row.get("evidence_md", "")
         for entry in fixtures:
+            if not isinstance(entry, dict):
+                problems.append(f"{where}: fixture entry must be an object")
+                continue
             path_rel = entry.get("path", "")
             expect = entry.get("expect", "")
             if expect not in EXPECT_DIRECTION:
@@ -187,7 +201,7 @@ def check(root: Path, table_path: Path, doc_override: str | None = None) -> list
             if not fixture.is_file():
                 problems.append(f"{where}: fixture {path_rel} does not exist")
                 continue
-            if not str(path_rel).startswith(corpus_rel):
+            if not fixture.resolve().is_relative_to(corpus_root):
                 problems.append(f"{where}: fixture {path_rel} is outside {corpus_rel}")
             verdict, pinned = fixture_verdict(fixture)
             if verdict is None:
@@ -203,7 +217,7 @@ def check(root: Path, table_path: Path, doc_override: str | None = None) -> list
                     f"({', '.join(rules) or 'no rules'})"
                 )
 
-        declared = {e.get("path") for e in fixtures}
+        declared = {e.get("path") for e in fixtures if isinstance(e, dict)}
         for cited in sorted(set(CORPUS_PATH_RE.findall(evidence_md))):
             if cited not in declared:
                 problems.append(
@@ -213,7 +227,11 @@ def check(root: Path, table_path: Path, doc_override: str | None = None) -> list
         for target in LINK_RE.findall(evidence_md):
             if target.startswith(("http://", "https://", "#", "mailto:")):
                 continue
-            if not (root / target).exists():
+            rel_target = target.split("#", 1)[0].split("?", 1)[0]
+            if not rel_target:
+                continue
+            resolved_target = (root / rel_target).resolve()
+            if not resolved_target.is_relative_to(repo_root) or not resolved_target.exists():
                 problems.append(f"{where}: evidence link `{target}` does not exist")
 
     for code, entry in sorted(codes.items()):
@@ -239,13 +257,19 @@ def check(root: Path, table_path: Path, doc_override: str | None = None) -> list
         problems.append(f"doc: {doc_rel} does not exist")
     else:
         doc = doc_path.read_text(encoding="utf-8")
-        if BEGIN in doc and END in doc:
+        begin_count = doc.count(BEGIN)
+        end_count = doc.count(END)
+        if begin_count == 1 and end_count == 1 and doc.index(BEGIN) < doc.index(END):
             current = doc[doc.index(BEGIN) : doc.index(END) + len(END)] + "\n"
             if current != rendered:
                 problems.append(
                     f"doc: the table in {doc_rel} differs from the table rendered from "
                     f"{table_path.name} — run `python3 tools/check_guarantees.py --render`"
                 )
+        elif begin_count > 0 or end_count > 0:
+            problems.append(
+                f"doc: {doc_rel} has malformed, inverted, or duplicate generated-table markers"
+            )
         else:
             problems.append(
                 f"doc: {doc_rel} carries no generated-table markers — run --render once to adopt them"
@@ -260,8 +284,15 @@ def write_doc(root: Path, table_path: Path, doc_override: str | None = None) -> 
     if not doc_path.is_file():
         raise Misuse(f"doc: {doc_path} does not exist")
     doc = doc_path.read_text(encoding="utf-8")
-    if BEGIN in doc and END in doc:
-        updated = doc[: doc.index(BEGIN)] + rendered + doc[doc.index(END) + len(END) + 1 :]
+    begin_count = doc.count(BEGIN)
+    end_count = doc.count(END)
+    if begin_count > 0 or end_count > 0:
+        if begin_count != 1 or end_count != 1 or doc.index(BEGIN) >= doc.index(END):
+            raise Misuse(f"doc: {doc_path} has malformed, inverted, or duplicate generated-table markers")
+        after = doc[doc.index(END) + len(END) :]
+        if after.startswith("\n"):
+            after = after[1:]
+        updated = doc[: doc.index(BEGIN)] + rendered + after
     else:
         # first adoption: replace the contiguous table block that follows the header row
         lines = doc.splitlines(keepends=True)
