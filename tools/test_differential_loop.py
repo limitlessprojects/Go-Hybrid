@@ -1,3 +1,4 @@
+from pathlib import Path
 """Offline CLI regressions for the differential harness, using a fake builder.
 
 These exercise harness decisions, not Hybrid compiler correctness.
@@ -581,3 +582,54 @@ class RaceFlagPlumbingTests(unittest.TestCase):
         self.assertEqual(cmd[0], "hyb")
         self.assertEqual(cmd[1], "build")
         self.assertIn("case.hy", cmd)
+
+
+class DifferentialLoopCorpusSafetyTests(unittest.TestCase):
+    def _run_cli(self, corpus_dir, fake_bin):
+        return subprocess.run(
+            [sys.executable, str(Path(__file__).resolve().parent / "differential_loop.py"),
+             "--corpus", str(corpus_dir), "--bin", str(fake_bin)],
+            capture_output=True,
+            text=True,
+        )
+
+    def test_hy_directory_entry_fails_closed_with_exit_2(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            fake_bin = root / "hyb"
+            fake_bin.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            corpus = root / "corpus"
+            corpus.mkdir()
+            (corpus / "nested.hy").mkdir()
+            res = self._run_cli(corpus, fake_bin)
+            self.assertEqual(res.returncode, 2)
+            self.assertIn("not a regular file", res.stderr)
+
+    def test_non_utf8_corpus_file_fails_closed_with_exit_2(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            fake_bin = root / "hyb"
+            fake_bin.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            corpus = root / "corpus"
+            corpus.mkdir()
+            (corpus / "bad.hy").write_bytes(b"\xff\xfeinvalid-utf8")
+            res = self._run_cli(corpus, fake_bin)
+            self.assertEqual(res.returncode, 2)
+            self.assertIn("cannot read corpus file", res.stderr)
+
+    def test_unreadable_corpus_dir_fails_closed_with_exit_2(self):
+        if os.geteuid() == 0:
+            self.skipTest("root ignores chmod 000")
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            fake_bin = root / "hyb"
+            fake_bin.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            corpus = root / "corpus"
+            corpus.mkdir()
+            os.chmod(corpus, 0)
+            try:
+                res = self._run_cli(corpus, fake_bin)
+                self.assertEqual(res.returncode, 2)
+                self.assertIn("cannot read corpus directory", res.stderr)
+            finally:
+                os.chmod(corpus, 0o700)
