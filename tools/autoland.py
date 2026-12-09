@@ -175,7 +175,7 @@ def run_bundle(slug: str, live: bool, token_env: str) -> int:
     except ValueError as exc:
         return die("INVALID-META", slug, str(exc), 2)
     if meta.get("status") == "landed":
-        print(f"AUTOLAND-SKIP: {slug} already landed at {meta.get('landedSha', '?')[:9]}")
+        print(f"AUTOLAND-SKIP: {slug} already landed at {str(meta.get('landedSha') or '?')[:9]}")
         return 0
     issue = meta.get("issue")
     if type(issue) is not int or issue <= 0:
@@ -273,11 +273,17 @@ def main() -> int:
     live = mode == "live"
 
     if args.cmd == "list":
+        rc = 0
         for d in bundle_dirs():
-            m = read_meta(d)
+            try:
+                m = read_meta(d)
+            except ValueError as exc:
+                print(f"{d.name}: INVALID-META — {exc}")
+                rc = 2
+                continue
             state = m.get("status", "pending")
             print(f"{d.name}: issue={m.get('issue')} status={state} expected={m.get('expected_code')}")
-        return 0
+        return rc
 
     try:
         if args.all:
