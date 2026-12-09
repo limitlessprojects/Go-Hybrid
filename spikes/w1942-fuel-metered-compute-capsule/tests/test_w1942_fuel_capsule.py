@@ -58,5 +58,33 @@ class TestW1942FuelMeteredCapsule(unittest.TestCase):
         self.assertEqual(res.status, "W1942_ERR_UNBOUNDED_BYTE_VEC")
 
 
+
+    def test_06_unknown_op_rejected_at_closed_call_graph_admission(self):
+        res = run_fuel_capsule([CapsuleStep("unsafe_syscall")], initial_fuel=50)
+        self.assertFalse(res.admitted)
+        self.assertEqual(res.status, "W1942_ERR_UNKNOWN_OP")
+        self.assertEqual(res.transitions_executed, 0)
+
+    def test_07_negative_byte_len_rejected_at_admission(self):
+        res = run_fuel_capsule([CapsuleStep("byte_scan", byte_len=-16)], initial_fuel=50)
+        self.assertFalse(res.admitted)
+        self.assertEqual(res.status, "W1942_ERR_UNBOUNDED_BYTE_VEC")
+        self.assertIsNone(res.value)
+
+    def test_08_invalid_budget_config_and_unmatched_return_frame_rejected(self):
+        r_fuel = run_fuel_capsule([CapsuleStep("scalar_add")], initial_fuel=-1)
+        self.assertFalse(r_fuel.admitted)
+        self.assertEqual(r_fuel.status, "W1942_ERR_INVALID_BUDGET_CONFIG")
+
+        r_depth = run_fuel_capsule([CapsuleStep("scalar_add")], initial_fuel=10, max_frame_depth=0)
+        self.assertFalse(r_depth.admitted)
+        self.assertEqual(r_depth.status, "W1942_ERR_INVALID_BUDGET_CONFIG")
+
+        r_under = run_fuel_capsule([CapsuleStep("return_frame")], initial_fuel=10)
+        self.assertTrue(r_under.admitted)
+        self.assertEqual(r_under.status, "FrameUnderflow")
+        self.assertIsNone(r_under.value)
+
+
 if __name__ == "__main__":
     unittest.main()
