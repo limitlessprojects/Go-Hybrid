@@ -4,6 +4,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import List, Set, Tuple
 
+_VALID_KINDS = frozenset({"task_move", "defer_literal", "defer_close", "chan_send", "plain_recover"})
+
 
 @dataclass(frozen=True)
 class DeferStmt:
@@ -27,11 +29,25 @@ class DeferCheckResult:
 def check_defer_panic_safety(stmts: List[DeferStmt], simulated_panic: str | None = None) -> DeferCheckResult:
     """Validate the 6 same-goroutine defer/recover rules from #2009."""
     moved_bindings: Set[str] = set()
+    deferred_captures: Set[str] = set()
     defer_closed_channels: Set[str] = set()
     has_direct_recover_defer = False
 
     for st in stmts:
+        if st.kind not in _VALID_KINDS:
+            return DeferCheckResult(
+                False,
+                "W2009_ERR_UNKNOWN_STMT_KIND",
+                f"unknown defer/recover statement kind '{st.kind}'",
+            )
+
         if st.kind == "task_move":
+            if st.target in deferred_captures or st.target in defer_closed_channels:
+                return DeferCheckResult(
+                    False,
+                    "W2009_ERR_MOVE_AFTER_DEFER_CAPTURE",
+                    f"task move of '{st.target}' invalidates binding already captured by an earlier defer",
+                )
             moved_bindings.add(st.target)
             continue
 
@@ -73,9 +89,24 @@ def check_defer_panic_safety(stmts: List[DeferStmt], simulated_panic: str | None
                         recovered_panic_value=None,
                     )
                 has_direct_recover_defer = True
+            deferred_captures.update(st.captures)
 
         if st.kind == "defer_close":
+            if st.target in moved_bindings:
+                return DeferCheckResult(
+                    False,
+                    "W2009_ERR_DEFER_CAPTURES_MOVED_BINDING",
+                    f"defer close('{st.target}') targets channel already moved to a task",
+                )
+            if st.target in defer_closed_channels:
+                return DeferCheckResult(
+                    False,
+                    "W2009_ERR_DUPLICATE_DEFER_CLOSE",
+                    f"duplicate defer close('{st.target}') would panic on second close at function exit",
+                )
             defer_closed_channels.add(st.target)
+            deferred_captures.add(st.target)
+            deferred_captures.update(st.captures)
 
         if st.kind == "chan_send":
             if st.target in defer_closed_channels:
