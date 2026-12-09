@@ -77,20 +77,31 @@ def main():
     sha = job.get("sha")
     if sha is None or sha == "":
         sha = "HEAD"
-    if (not isinstance(repo, str) or not repo.strip() or repo.startswith("-")
-            or any(c in repo for c in "\r\n\x00")):
+    if (not isinstance(repo, str) or not repo.strip() or repo != repo.strip()
+            or any(c.isspace() or c == "\x00" for c in repo)
+            or not repo.startswith(("https://", "http://"))):
         print("FATAL: invalid repo in JOB_JSON: {!r}".format(repo), flush=True)
         sys.exit(2)
     if (not isinstance(sha, str) or not re.fullmatch(r"[A-Za-z0-9._-]+", sha)
             or sha.startswith("-") or ".." in sha):
         print("FATAL: invalid sha in JOB_JSON: {!r}".format(sha), flush=True)
         sys.exit(2)
-    rc, _ = sh("git clone --quiet {} repo 2>&1".format(shlex.quote(repo)), 300)
+    rc, _ = sh("git clone --quiet -- {} repo 2>&1".format(shlex.quote(repo)), 300)
     if rc == 0:
         rc, _ = sh("cd repo && git checkout --quiet {} 2>&1".format(shlex.quote(sha)), 60)
     if rc != 0:
-        # fall back to codeload tarball (sometimes git is restricted but https works)
-        rc, _ = sh("rm -rf repo && mkdir repo && curl -fsSL --max-time 240 https://codeload.github.com/limitlessprojects/Go-Hybrid/tar.gz/{} | tar xz --strip-components=1 -C repo".format(shlex.quote(sha)), 300)
+        # fall back to codeload tarball only for GitHub repos (respecting job["repo"])
+        gh_m = re.fullmatch(r"https?://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?", repo)
+        if not gh_m:
+            sys.exit(rc)
+        tar_url = "https://codeload.github.com/{}/tar.gz/{}".format(gh_m.group(1), sha)
+        rc, _ = sh(
+            "rm -rf repo repo.tar.gz && mkdir repo "
+            "&& curl -fsSL --max-time 240 -o repo.tar.gz {} "
+            "&& tar xzf repo.tar.gz --strip-components=1 -C repo "
+            "&& rm -f repo.tar.gz".format(shlex.quote(tar_url)),
+            300,
+        )
         if rc != 0:
             sys.exit(rc)
 
@@ -106,7 +117,8 @@ def main():
         if not isinstance(s, dict):
             raise ValueError("summary.json must be a JSON object")
         print("\n=== JOB SUMMARY (job={}, ok={}, wall={:.0f}s) ===".format(s.get("job"), s.get("ok"), s.get("wall_clock_s") or 0), flush=True)
-        for st in s.get("steps", []):
+        steps = s.get("steps")
+        for st in (steps if isinstance(steps, list) else []):
             if isinstance(st, dict):
                 print("  {} {} exit={} {:.1f}s".format(st.get("kind"), st.get("name"), st.get("exit"), st.get("dur_s") or 0), flush=True)
         if s.get("ok") is not True and rc == 0:
