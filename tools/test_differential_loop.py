@@ -371,6 +371,68 @@ class CheckerUtf8Tests(unittest.TestCase):
         self.assertNotIn("Traceback", result.stdout + result.stderr)
 
 
+
+class VerdictHeaderAndBoundaryHardeningTests(unittest.TestCase):
+    def _dummy_bin(self, root: pathlib.Path) -> pathlib.Path:
+        b = root / "hyb"
+        b.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        b.chmod(0o700)
+        return b
+
+    def test_missing_colon_verdict_header_fails_closed_instead_of_skipping(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = pathlib.Path(tmp) / "01-typo.hy"
+            p.write_text("// EXPECTED-VERDICT ACCEPT\nfn main() {}\n", encoding="utf-8")
+            with self.assertRaises(SystemExit):
+                HARNESS_MOD.read_expected(str(p))
+
+    def test_accept_with_unexpected_rule_fails_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = pathlib.Path(tmp) / "01-bad-accept.hy"
+            p.write_text("// EXPECTED-VERDICT: ACCEPT A1\nfn main() {}\n", encoding="utf-8")
+            with self.assertRaises(SystemExit):
+                HARNESS_MOD.read_expected(str(p))
+
+    def test_reject_with_only_parenthetical_note_fails_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = pathlib.Path(tmp) / "01-note-only.hy"
+            p.write_text("// EXPECTED-VERDICT: REJECT (note only)\nfn main() {}\n", encoding="utf-8")
+            with self.assertRaises(SystemExit):
+                HARNESS_MOD.read_expected(str(p))
+
+    def test_non_utf8_fixture_fails_closed_without_traceback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = pathlib.Path(tmp) / "01-nonutf8.hy"
+            p.write_bytes(b"// EXPECTED-VERDICT: ACCEPT\n\xff\xfe\n")
+            with self.assertRaises(SystemExit) as cm:
+                HARNESS_MOD.read_expected(str(p))
+            self.assertIn("corpus error:", str(cm.exception))
+
+    def test_escaping_symlink_and_dir_fixture_exit_two(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            checker = self._dummy_bin(root)
+            outside = root / "outside.hy"
+            outside.write_text("// EXPECTED-VERDICT: ACCEPT\nfn main() {}\n", encoding="utf-8")
+            corpus_sym = root / "corpus_sym"
+            corpus_sym.mkdir()
+            (corpus_sym / "01-esc.hy").symlink_to(outside)
+            res = subprocess.run(
+                [sys.executable, str(HARNESS), "--bin", str(checker), "--corpus", str(corpus_sym)],
+                capture_output=True, text=True, timeout=10,
+            )
+            self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
+            self.assertIn("escapes corpus directory", res.stderr)
+
+            corpus_dir = root / "corpus_dir"
+            (corpus_dir / "01-dir.hy").mkdir(parents=True)
+            res2 = subprocess.run(
+                [sys.executable, str(HARNESS), "--bin", str(checker), "--corpus", str(corpus_dir)],
+                capture_output=True, text=True, timeout=10,
+            )
+            self.assertEqual(res2.returncode, 2, res2.stdout + res2.stderr)
+            self.assertIn("not a regular file", res2.stderr)
+
 if __name__ == "__main__":
     unittest.main()
 

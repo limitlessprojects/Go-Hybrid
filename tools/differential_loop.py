@@ -42,8 +42,12 @@ DEFAULT_BIN = os.path.join(
 
 # Detect declarations before validating their value: a typo must not turn
 # a registered test into an unregistered helper. Keep parsing on one line.
+VERDICT_HEADER_RE = re.compile(
+    r"^[ \t]*//[ \t]*EXPECTED-VERDICT\b[^\r\n]*", re.M
+)
 VERDICT_RE = re.compile(
-    r"^//[ \t]*EXPECTED-VERDICT:[ \t]*([^\r\n]*)", re.M
+    r"^//[ \t]*EXPECTED-VERDICT:[ \t]*(ACCEPT-MANAGED|ACCEPT|REJECT)"
+    r"(?![-\w])(?:[ \t]+([^\s()]+))?(?:[ \t]+\([^)]*\))?[ \t]*$"
 )
 HAZARD_RE = re.compile(
     r"^//\s*RUNTIME-HAZARD:\s*(.+)$", re.M
@@ -52,25 +56,33 @@ OUTPUT_HEADER_RE = re.compile(r"^//[ \t]*EXPECTED-OUTPUT\b[^\r\n]*", re.M)
 OUTPUT_RE = re.compile(r"//[ \t]*EXPECTED-OUTPUT:[ \t]*(.*)")
 
 
+def _read_corpus_source(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+    except (OSError, UnicodeDecodeError) as exc:
+        raise SystemExit(f"corpus error: cannot read {path} as UTF-8: {exc}") from exc
+
+
 def read_expected(path):
     """(verdict, rule, hazards) — hazards are the program's pre-registered
     RUNTIME-HAZARD markers (corpus honesty notes made machine-readable): an
     accept-side run may legally die of the documented Go runtime fatal
     (e.g. corpus 02's deliberate concurrent map writes)."""
-    with open(path, encoding="utf-8") as f:
-        src = f.read()
-    markers = VERDICT_RE.findall(src)
-    if not markers:
+    src = _read_corpus_source(path)
+    headers = VERDICT_HEADER_RE.findall(src)
+    if not headers:
         return None
-    if len(markers) != 1:
+    if len(headers) != 1:
         raise SystemExit(f"corpus error: {path} has multiple EXPECTED-VERDICT markers")
-    fields = markers[0].split()
-    if not fields or fields[0] not in ("ACCEPT-MANAGED", "ACCEPT", "REJECT"):
-        raise SystemExit(f"corpus error: {path} has invalid EXPECTED-VERDICT: {markers[0]!r}")
-    verdict = fields[0]
-    rule = fields[1] if verdict == "REJECT" and len(fields) > 1 else None
+    m = VERDICT_RE.fullmatch(headers[0].strip())
+    if m is None:
+        raise SystemExit(f"corpus error: {path} has invalid EXPECTED-VERDICT: {headers[0]!r}")
+    verdict, rule = m.group(1), m.group(2)
     if verdict == "REJECT" and not rule:
         raise SystemExit(f"corpus error: {path} has REJECT without a rule id")
+    if verdict != "REJECT" and rule:
+        raise SystemExit(f"corpus error: {path} has unexpected rule after {verdict}")
     hazards = [h.strip().lower() for h in HAZARD_RE.findall(src)]
     return verdict, (rule or None), hazards
 
@@ -81,8 +93,7 @@ def read_expected_output(path, expected):
     Annotation padding is trimmed. Output may have one terminal newline
     (LF or CRLF); other whitespace and extra lines remain significant.
     """
-    with open(path, encoding="utf-8") as f:
-        headers = OUTPUT_HEADER_RE.findall(f.read())
+    headers = OUTPUT_HEADER_RE.findall(_read_corpus_source(path))
     if not headers:
         return None
     if len(headers) != 1:
@@ -369,7 +380,15 @@ def main():
     reject_pass = reject_total = 0
     failures = []
 
+    corpus_real = os.path.realpath(corpus_path)
     for path in files:
+        real_path = os.path.realpath(path)
+        if os.path.commonpath([corpus_real, real_path]) != corpus_real:
+            print(f"corpus error: {path} escapes corpus directory {corpus_path}", file=sys.stderr)
+            return 2
+        if not os.path.isfile(path):
+            print(f"corpus error: {path} is not a regular file", file=sys.stderr)
+            return 2
         expected = read_expected(path)
         expected_output = read_expected_output(path, expected)
         if expected is None:
