@@ -167,10 +167,14 @@ echo "== E6: CGO_ENABLED=0 (pure-Go vs Rust-calling packages) =="
 G6="$(cd zeroinstall/downer && env PATH="$CLEANPATH" CGO_ENABLED=0 go build -o app . 2>&1 || true)"
 echo "$G6" | grep -qiE "cgo|build constraints exclude" && ok "E6 Rust-calling pkg fails under CGO_ENABLED=0 (as registered)" || bad "E6 unexpected: $G6"
 # pure-Go emitted package (no .s) DOES cross-build:
-rm -rf puremod && mkdir -p puremod/hygen && python3 emit.py "$W/sample.hy" "$W/puremod/hygen/hello.hy.go" hygen
-printf 'module puremod\n\ngo 1.26\n' > puremod/go.mod
-(cd puremod && env CGO_ENABLED=0 GOARCH=arm64 go build ./... ) \
-  && ok "E6b pure-Go emitted pkg cross-builds (CGO=0, arm64)" || bad "E6b pure cross failed"
+rm -rf puremod && mkdir -p puremod/hygen
+if python3 emit.py "$W/sample.hy" "$W/puremod/hygen/hello.hy.go" hygen; then
+  printf 'module puremod\n\ngo 1.26\n' > puremod/go.mod
+  (cd puremod && env CGO_ENABLED=0 GOARCH=arm64 go build ./... ) \
+    && ok "E6b pure-Go emitted pkg cross-builds (CGO=0, arm64)" || bad "E6b pure cross failed"
+else
+  bad "E6b emit.py failed"
+fi
 # asm-bearing package on a foreign arch: expected to FAIL (per-arch asm gating is an emitter requirement)
 X6="$(cd emitted && env CGO_ENABLED=0 GOARCH=arm64 go build ./... 2>&1 || true)"
 echo "$X6" | grep -qiE "undefined|asmDouble|build|missing function body" && ok "E6c asm-bearing pkg fails on foreign arch (finding: gate per-arch asm)" || bad "E6c unexpected: $X6"
