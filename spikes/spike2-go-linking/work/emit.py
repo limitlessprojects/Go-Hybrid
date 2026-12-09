@@ -62,7 +62,7 @@ def validate_hy_path(hy_path: str) -> str:
 
 
 def validate_pkg(pkg: str) -> str:
-    if not isinstance(pkg, str) or not GO_IDENT_RE.match(pkg) or pkg in GO_KEYWORDS:
+    if not isinstance(pkg, str) or not GO_IDENT_RE.match(pkg) or pkg in GO_KEYWORDS or pkg == "_":
         raise ValueError(f"invalid Go package identifier: {pkg!r}")
     return pkg
 
