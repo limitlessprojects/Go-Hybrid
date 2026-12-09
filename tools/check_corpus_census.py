@@ -40,7 +40,8 @@ VERDICT_RE = re.compile(
     r"^//\s*EXPECTED-VERDICT:\s*(ACCEPT-MANAGED|ACCEPT|REJECT)\b", re.M
 )
 
-# (path, regex with capture group(s) holding the claimed total, what it is)
+# (path, regex capturing each claimed total, what it is)
+# Ratio surfaces restate the total twice; both sides must match the corpus.
 TOTAL_SURFACES: list[tuple[str, str, str]] = [
     (
         "compiler/crates/hy-syntax/tests/parse_all.rs",
@@ -112,13 +113,17 @@ def check_total_surfaces(root: Path, total: int) -> list[str]:
         for match in matches:
             groups = match if isinstance(match, tuple) else (match,)
             seen_in_match: set[int] = set()
+            stale: list[str] = []
             for claim in groups:
                 val = int(claim)
                 if val != total and val not in seen_in_match:
                     seen_in_match.add(val)
-                    problems.append(
-                        f"{rel}: says {claim}, corpus holds {total} ({label})"
-                    )
+                    stale.append(claim)
+            if stale:
+                shown = "/".join(groups) + ", says " + ", ".join(stale)
+                problems.append(
+                    f"{rel}: {shown}, corpus holds {total} ({label})"
+                )
     return problems
 
 
