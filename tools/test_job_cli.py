@@ -239,6 +239,35 @@ class ActionsWatchWorkflowTests(unittest.TestCase):
         self.assertEqual(output, "run 10 status=completed conclusion=success\n")
 
 
+    def test_actions_dispatch_rejects_traversal_workflow_and_bad_sha(self):
+        for wf, sha, jobname in (
+            ("../../pulls/1/merge#", "abcdef1", "demo"),
+            ("heavy/../../other", "abcdef1", "demo"),
+            ("..", "abcdef1", "demo"),
+            ("heavy", "bad sha", "demo"),
+            ("heavy", "abcdef1", "   "),
+        ):
+            with self.subTest(wf=wf, sha=sha, jobname=jobname):
+                with patch.object(JOB, "gh_api") as mock_api:
+                    with self.assertRaises(ValueError):
+                        JOB.actions_dispatch(wf, sha, jobname, 1, 1)
+                mock_api.assert_not_called()
+
+    def test_actions_fetch_rejects_non_http_and_missing_download_url(self):
+        for bad_url in ("file:///etc/passwd", "ftp://example.invalid/a.zip", "javascript:alert(1)", "", None):
+            with self.subTest(bad_url=bad_url), tempfile.TemporaryDirectory() as td:
+                artifact = {"name": "results", "size_in_bytes": 4}
+                if bad_url is not None:
+                    artifact["archive_download_url"] = bad_url
+                arts = {"artifacts": [artifact]}
+                with patch.object(JOB, "gh_token", return_value="fixture-token"), \
+                     patch.object(JOB, "gh_api", return_value=arts), \
+                     patch.object(JOB.urllib.request, "urlopen") as mock_open, \
+                     patch("sys.stderr", new=io.StringIO()):
+                    rc = JOB.actions_fetch(123, td)
+                self.assertEqual(rc, 1)
+                mock_open.assert_not_called()
+
 if __name__ == "__main__":
     unittest.main()
 
