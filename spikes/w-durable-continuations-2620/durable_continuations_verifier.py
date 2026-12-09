@@ -7,23 +7,33 @@ BUILD_ID, SCHEMA_VERSION = "hyb-w2620-build-v1", 1
 
 RULES = [
     (r"\b(os|net|http)\.[a-zA-Z_]", "HYB-E3620-IO", "external I/O or foreign call forbidden in @[durable_region]"),
-    (r"\b(time\.now|rand\.[a-zA-Z_])", "HYB-E3620-NONDET", "clocks/randomness forbidden in @[durable_region]"),
+    (r"\b(time\.(now|after|sleep|since)|rand\.[a-zA-Z_])", "HYB-E3620-NONDET", "clocks/randomness forbidden in @[durable_region]"),
     (r"\*[a-zA-Z_]", "HYB-E3620-PTR", "pointers/handles forbidden in @[durable_region]"),
     (r":=\s*fn\s*\(", "HYB-E3620-CLOSURE", "arbitrary closure forbidden in @[durable_region]"),
-    (r"\bmanaged\s*\(", "HYB-E3620-MANAGED", "managed block forbidden in @[durable_region]"),
+    (r"\bmanaged\s*[\(\{]", "HYB-E3620-MANAGED", "managed block forbidden in @[durable_region]"),
     (r"make\s*\(\s*chan\s+[^,)]+\)", "HYB-E3620-UNBOUNDED-CHAN", "durable region channels require bounded FIFO capacity"),
 ]
 
 def check_durable_region_admission(src: str):
-    diags, in_loop = [], 0
+    diags = []
+    brace_depth = 0
+    loop_depths = []
     for lineno, raw in enumerate(src.splitlines(), 1):
         code = raw.split("//", 1)[0].strip()
         if not code:
             continue
-        in_loop += 1 if re.match(r"^(for|while)\b", code) else 0
+        opens = code.count("{")
+        closes = code.count("}")
+        is_loop_hdr = bool(re.match(r"^(for|while|loop)\b", code))
+        if is_loop_hdr and opens > closes:
+            loop_depths.append(brace_depth + 1)
+        in_loop = bool(loop_depths) or (is_loop_hdr and opens == closes)
         diags.extend({"line": lineno, "code": dcode, "msg": msg} for pat, dcode, msg in RULES if re.search(pat, code))
-        if in_loop > 0 and re.search(r"\btask\s+[a-zA-Z_]", code):
+        if in_loop and re.search(r"\btask\s+[a-zA-Z_]", code):
             diags.append({"line": lineno, "code": "HYB-E3620-DYNAMIC-SPAWN", "msg": "dynamic task spawn in loop forbidden"})
+        brace_depth = max(0, brace_depth + opens - closes)
+        while loop_depths and brace_depth < loop_depths[-1]:
+            loop_depths.pop()
     return diags
 
 def compute_digest(snap: dict) -> str:
@@ -31,15 +41,29 @@ def compute_digest(snap: dict) -> str:
     return hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 def validate_snapshot(snap: dict) -> tuple[bool, str]:
+    if not isinstance(snap, dict):
+        return False, "ERR_INVALID_CONTINUATION"
     if snap.get("build_id") != BUILD_ID or snap.get("schema_version") != SCHEMA_VERSION:
         return False, "ERR_BUILD_IDENTITY_MISMATCH"
     if not snap.get("digest") or compute_digest(snap) != snap["digest"]:
         return False, "ERR_CORRUPT_CUT"
-    qmap = snap["queues"]
-    if any(t["pc"] < 0 or t["pc"] > 2 or (t["blocked_on"] and t["blocked_on"] not in qmap) for t in snap["tasks"]) or any(len(q["items"]) > q["cap"] for q in qmap.values()):
+    qmap = snap.get("queues")
+    tasks = snap.get("tasks")
+    if not isinstance(qmap, dict) or not isinstance(tasks, list):
         return False, "ERR_INVALID_CONTINUATION"
-    prod = sum(t["locals"]["emitted"] for t in snap["tasks"])
-    cons = sum(t["locals"]["consumed"] for t in snap["tasks"])
+    try:
+        if any(q["cap"] <= 0 or not isinstance(q["items"], list) or len(q["items"]) > q["cap"] for q in qmap.values()):
+            return False, "ERR_INVALID_CONTINUATION"
+        if any(t["pc"] < 0 or t["pc"] > 2 or (t["blocked_on"] and t["blocked_on"] not in qmap) for t in tasks):
+            return False, "ERR_INVALID_CONTINUATION"
+        emitted_vals = [t["locals"]["emitted"] for t in tasks]
+        consumed_vals = [t["locals"]["consumed"] for t in tasks]
+        if any(v < 0 for v in emitted_vals) or any(v < 0 for v in consumed_vals):
+            return False, "ERR_INVALID_CONTINUATION"
+    except (KeyError, TypeError):
+        return False, "ERR_INVALID_CONTINUATION"
+    prod = sum(emitted_vals)
+    cons = sum(consumed_vals)
     inflight = sum(len(q["items"]) for q in qmap.values())
     return (True, "OK") if prod == inflight + cons else (False, "ERR_TORN_CUT")
 
