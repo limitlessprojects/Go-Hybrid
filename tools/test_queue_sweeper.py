@@ -179,5 +179,105 @@ class ReviewWindowPolicyTests(unittest.TestCase):
                 self.assertNotIn("20 days", comment)
 
 
+
+class FailClosedHardeningTests(unittest.TestCase):
+    def test_negative_min_age_and_max_exit_two_before_api(self):
+        for flag in (("--min-age", "-5"), ("--max", "-1")):
+            with self.subTest(flag=flag):
+                called = []
+                with patch.object(SWEEPER, "TOK", "offline-fixture"), \
+                     patch.object(SWEEPER, "api", side_effect=lambda *a, **k: called.append(a)), \
+                     patch.object(sys, "argv", ["queue_sweeper", "--dry", *flag]), \
+                     contextlib.redirect_stderr(io.StringIO()):
+                    with self.assertRaises(SystemExit) as cm:
+                        SWEEPER.main()
+                self.assertEqual(cm.exception.code, 2)
+                self.assertEqual(called, [])
+
+    def test_unreadable_or_malformed_triage_config_fails_closed(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            missing = Path(td) / "missing.json"
+            with self.assertRaises(RuntimeError):
+                SWEEPER.config_protected_numbers(str(missing))
+            bad = Path(td) / "bad.json"
+            bad.write_text("{not-json", encoding="utf-8")
+            with self.assertRaises(RuntimeError):
+                SWEEPER.config_protected_numbers(str(bad))
+            wrong_type = Path(td) / "wrong.json"
+            wrong_type.write_text('{"wildcard_holds": ["not-an-int"]}', encoding="utf-8")
+            with self.assertRaises(RuntimeError):
+                SWEEPER.config_protected_numbers(str(wrong_type))
+
+    def test_pulls_api_error_fails_closed_with_exit_one(self):
+        with patch.object(SWEEPER, "TOK", "offline-fixture"), \
+             patch.object(SWEEPER, "REPO", "example/project"), \
+             patch.object(SWEEPER, "config_protected_numbers", return_value=set()), \
+             patch.object(SWEEPER, "api", return_value=(500, None)), \
+             patch.object(sys, "argv", ["queue_sweeper", "--dry"]), \
+             contextlib.redirect_stdout(io.StringIO()), \
+             contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit) as cm:
+                SWEEPER.main()
+        self.assertEqual(cm.exception.code, 1)
+
+    def test_deleted_user_and_null_labels_do_not_crash_dry_run(self):
+        pr = {
+            "number": 99,
+            "created_at": stamp(NOW - timedelta(days=20)),
+            "updated_at": stamp(NOW - timedelta(days=20)),
+            "labels": None,
+            "title": "Orphaned PR",
+            "user": None,
+        }
+        def offline_api(path, method="GET", body=None):
+            if path.startswith("/repos/example/project/pulls?"):
+                return 200, [pr]
+            raise AssertionError(f"unexpected path: {path}")
+
+        out = io.StringIO()
+        with patch.object(SWEEPER, "TOK", "offline-fixture"), \
+             patch.object(SWEEPER, "REPO", "example/project"), \
+             patch.object(SWEEPER, "datetime", FixedDateTime), \
+             patch.object(SWEEPER, "config_protected_numbers", return_value=set()), \
+             patch.object(SWEEPER, "api", side_effect=offline_api), \
+             patch.object(sys, "argv", ["queue_sweeper", "--dry"]), \
+             contextlib.redirect_stdout(out):
+            SWEEPER.main()
+        self.assertIn("due for close: 1", out.getvalue())
+        self.assertIn("[<deleted>]", out.getvalue())
+
+    def test_close_failure_exits_nonzero(self):
+        pr = {
+            "number": 77,
+            "created_at": stamp(NOW - timedelta(days=20)),
+            "updated_at": stamp(NOW - timedelta(days=20)),
+            "labels": [],
+            "title": "Stale PR",
+            "user": {"login": "u"},
+        }
+        def offline_api(path, method="GET", body=None):
+            if method == "GET" and path.startswith("/repos/example/project/pulls?"):
+                return 200, [pr]
+            if method == "PATCH":
+                return 500, None
+            if method == "GET" and path == "/repos/example/project":
+                return 200, {"open_issues_count": 1}
+            raise AssertionError(f"unexpected: {method} {path}")
+
+        out = io.StringIO()
+        with patch.object(SWEEPER, "TOK", "offline-fixture"), \
+             patch.object(SWEEPER, "REPO", "example/project"), \
+             patch.object(SWEEPER, "datetime", FixedDateTime), \
+             patch.object(SWEEPER, "config_protected_numbers", return_value=set()), \
+             patch.object(SWEEPER, "api", side_effect=offline_api), \
+             patch.object(SWEEPER.time, "sleep"), \
+             patch.object(sys, "argv", ["queue_sweeper"]), \
+             contextlib.redirect_stdout(out):
+            with self.assertRaises(SystemExit) as cm:
+                SWEEPER.main()
+        self.assertEqual(cm.exception.code, 1)
+        self.assertIn("DONE: closed=0 fails=1", out.getvalue())
+
 if __name__ == "__main__":
     unittest.main()

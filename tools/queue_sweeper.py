@@ -75,15 +75,23 @@ def api(path, method="GET", body=None):
             time.sleep(4)
     return 0, None
 
-def config_protected_numbers():
-    nums = set()
+CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "triage_config.json")
+
+def config_protected_numbers(config_path=None):
+    path = config_path if config_path is not None else CONFIG_PATH
     try:
-        with open("tools/triage_config.json") as f:
+        with open(path, encoding="utf-8") as f:
             cfg = json.load(f)
-        nums |= set(cfg.get("wildcard_holds", []))
-        nums |= set(cfg.get("drafts_parked", []))
-    except Exception as e:
-        print(f"  (triage_config.json unreadable: {e} — label protection only)")
+    except (OSError, json.JSONDecodeError) as e:
+        raise RuntimeError(f"triage_config.json unreadable ({path}): {e}") from e
+    if not isinstance(cfg, dict):
+        raise RuntimeError(f"triage_config.json invalid ({path}): expected JSON object")
+    nums = set()
+    for key in ("wildcard_holds", "drafts_parked"):
+        raw = cfg.get(key, [])
+        if not isinstance(raw, list) or any(type(v) is not int for v in raw):
+            raise RuntimeError(f"triage_config.json invalid ({path}): {key} must be a list of integers")
+        nums.update(raw)
     return nums
 
 def github_time(value):
@@ -141,18 +149,32 @@ def main():
     ap.add_argument("--max", type=int, default=200)
     ap.add_argument("--min-age", type=int, default=MIN_AGE)
     args = ap.parse_args()
+    if args.min_age < 0:
+        print(f"invalid --min-age: {args.min_age} (must be >= 0)", file=sys.stderr)
+        sys.exit(2)
+    if args.max < 0:
+        print(f"invalid --max: {args.max} (must be >= 0)", file=sys.stderr)
+        sys.exit(2)
     if not TOK:
         print("GITHUB_TOKEN not set"); sys.exit(1)
 
     cutoff = datetime.now(timezone.utc) - timedelta(days=args.min_age)
-    protected_nums = config_protected_numbers()
+    try:
+        protected_nums = config_protected_numbers()
+    except RuntimeError as e:
+        print(f"FATAL: {e}", file=sys.stderr)
+        sys.exit(1)
     print(f"repo={REPO} min_age={args.min_age}d cutoff={cutoff.date()} "
           f"config_protected={len(protected_nums)} dry={args.dry}")
 
     prs, page = [], 1
     while page <= 10:
         st, d = api(f"/repos/{REPO}/pulls?state=open&per_page=100&page={page}")
-        if st != 200 or not d: break
+        if st != 200 or not isinstance(d, list):
+            print(f"FATAL: failed to list open PRs (page={page} status={st})", file=sys.stderr)
+            sys.exit(1)
+        if not d:
+            break
         prs += d
         if len(d) < 100: break
         page += 1
@@ -160,7 +182,13 @@ def main():
 
     due = []
     for p in prs:
-        labels = {l["name"] for l in p.get("labels", [])}
+        if not isinstance(p, dict) or not isinstance(p.get("number"), int):
+            continue
+        raw_labels = p.get("labels") or []
+        if not isinstance(raw_labels, list):
+            print(f"  skipping #{p['number']}: malformed labels")
+            continue
+        labels = {l["name"] for l in raw_labels if isinstance(l, dict) and isinstance(l.get("name"), str)}
         if labels & PROTECTED_LABELS:
             continue
         if p["number"] in protected_nums:
@@ -179,7 +207,10 @@ def main():
     print(f"due for close: {len(due)}")
     if args.dry:
         for p in due[:25]:
-            print(f"  would close #{p['number']:5d} [{p['user']['login']}] {p['title'][:60]}")
+            user = p.get("user") if isinstance(p.get("user"), dict) else {}
+            login = user.get("login") or "<deleted>"
+            title = str(p.get("title") or "")
+            print(f"  would close #{p['number']:5d} [{login}] {title[:60]}")
         print("DRY RUN — nothing closed")
         return
 
@@ -200,8 +231,10 @@ def main():
         time.sleep(0.3)
     print(f"DONE: closed={n} fails={fails} elapsed={time.time()-t0:.0f}s")
     st, repo = api(f"/repos/{REPO}")
-    if st == 200:
+    if st == 200 and isinstance(repo, dict):
         print(f"open issues+PRs now: {repo.get('open_issues_count')}")
+    if fails > 0:
+        sys.exit(1)
 
 if __name__ == "__main__":
     main()
