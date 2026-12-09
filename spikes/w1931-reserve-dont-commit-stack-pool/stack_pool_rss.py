@@ -20,10 +20,19 @@ class StackPoolReport:
     stackless_future_state_bytes: int
 
 
+def _validate_int(name: str, value: object, *, min_value: int) -> None:
+    if isinstance(value, bool) or not isinstance(value, int) or value < min_value:
+        raise ValueError(f"{name} must be an integer >= {min_value}, got {value!r}")
+
+
 def evaluate_deep_stack_pool(
     concurrent_slots: int, recursion_depth: int, bytes_per_frame: int = 384
 ) -> StackPoolReport:
     """Compare eager 1 MiB commit vs reserve-only PROT_NONE + 4 KiB demand paging."""
+    _validate_int("concurrent_slots", concurrent_slots, min_value=0)
+    _validate_int("recursion_depth", recursion_depth, min_value=0)
+    _validate_int("bytes_per_frame", bytes_per_frame, min_value=1)
+
     usable_virtual = SLOT_VIRTUAL_BYTES - GUARD_PAGE_BYTES
     touched_bytes_per_slot = max(PAGE_BYTES, recursion_depth * bytes_per_frame)
     eager_rss = concurrent_slots * SLOT_VIRTUAL_BYTES
@@ -38,7 +47,7 @@ def evaluate_deep_stack_pool(
             concurrent_slots=concurrent_slots,
             eager_rss_bytes=eager_rss,
             demand_paged_rss_bytes=demand_rss,
-            rss_ratio=round(demand_rss / eager_rss, 4),
+            rss_ratio=round(demand_rss / eager_rss, 4) if eager_rss else 0.0,
             guard_page_faulted=True,
             status="W1931_ERR_GUARD_PAGE_FAULT",
             stackless_future_state_bytes=future_state_bytes,
