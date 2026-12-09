@@ -10,38 +10,80 @@ RULES = [
     (r"\b(time\.now|rand\.[a-zA-Z_])", "HYB-E3620-NONDET", "clocks/randomness forbidden in @[durable_region]"),
     (r"\*[a-zA-Z_]", "HYB-E3620-PTR", "pointers/handles forbidden in @[durable_region]"),
     (r":=\s*fn\s*\(", "HYB-E3620-CLOSURE", "arbitrary closure forbidden in @[durable_region]"),
-    (r"\bmanaged\s*\(", "HYB-E3620-MANAGED", "managed block forbidden in @[durable_region]"),
-    (r"make\s*\(\s*chan\s+[^,)]+\)", "HYB-E3620-UNBOUNDED-CHAN", "durable region channels require bounded FIFO capacity"),
+    (r"\bmanaged\s*[({]", "HYB-E3620-MANAGED", "managed block forbidden in @[durable_region]"),
+    (r"make\s*\(\s*chan\s+[^,)]+(?:,\s*0\s*)?\)", "HYB-E3620-UNBOUNDED-CHAN", "durable region channels require bounded FIFO capacity"),
 ]
 
+
+def _is_int(v: object) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
 def check_durable_region_admission(src: str):
-    diags, in_loop = [], 0
+    diags = []
+    brace_depth = 0
+    loop_entry_depths: list[int] = []
     for lineno, raw in enumerate(src.splitlines(), 1):
         code = raw.split("//", 1)[0].strip()
         if not code:
             continue
-        in_loop += 1 if re.match(r"^(for|while)\b", code) else 0
+        opens = code.count("{")
+        closes = code.count("}")
+        is_loop = bool(re.match(r"^(for|while)\b", code))
+        if is_loop:
+            loop_entry_depths.append(brace_depth)
         diags.extend({"line": lineno, "code": dcode, "msg": msg} for pat, dcode, msg in RULES if re.search(pat, code))
-        if in_loop > 0 and re.search(r"\btask\s+[a-zA-Z_]", code):
+        if loop_entry_depths and re.search(r"\btask\s+[a-zA-Z_]", code):
             diags.append({"line": lineno, "code": "HYB-E3620-DYNAMIC-SPAWN", "msg": "dynamic task spawn in loop forbidden"})
+        brace_depth = max(0, brace_depth + opens - closes)
+        while loop_entry_depths and brace_depth <= loop_entry_depths[-1]:
+            loop_entry_depths.pop()
     return diags
+
 
 def compute_digest(snap: dict) -> str:
     body = {**copy.deepcopy(snap), "digest": ""}
     return hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
+
 def validate_snapshot(snap: dict) -> tuple[bool, str]:
+    if not isinstance(snap, dict):
+        return False, "ERR_INVALID_CONTINUATION"
     if snap.get("build_id") != BUILD_ID or snap.get("schema_version") != SCHEMA_VERSION:
         return False, "ERR_BUILD_IDENTITY_MISMATCH"
-    if not snap.get("digest") or compute_digest(snap) != snap["digest"]:
+    if not isinstance(snap.get("digest"), str) or not snap["digest"] or compute_digest(snap) != snap["digest"]:
         return False, "ERR_CORRUPT_CUT"
-    qmap = snap["queues"]
-    if any(t["pc"] < 0 or t["pc"] > 2 or (t["blocked_on"] and t["blocked_on"] not in qmap) for t in snap["tasks"]) or any(len(q["items"]) > q["cap"] for q in qmap.values()):
+    qmap = snap.get("queues")
+    tasks = snap.get("tasks")
+    if not isinstance(qmap, dict) or not isinstance(tasks, list):
         return False, "ERR_INVALID_CONTINUATION"
-    prod = sum(t["locals"]["emitted"] for t in snap["tasks"])
-    cons = sum(t["locals"]["consumed"] for t in snap["tasks"])
+    for q in qmap.values():
+        if not isinstance(q, dict):
+            return False, "ERR_INVALID_CONTINUATION"
+        cap, items = q.get("cap"), q.get("items")
+        if not _is_int(cap) or cap <= 0 or not isinstance(items, list) or len(items) > cap:
+            return False, "ERR_INVALID_CONTINUATION"
+    prod = cons = 0
+    for t in tasks:
+        if not isinstance(t, dict):
+            return False, "ERR_INVALID_CONTINUATION"
+        pc = t.get("pc")
+        blocked_on = t.get("blocked_on")
+        locals_map = t.get("locals")
+        if (
+            not _is_int(pc) or pc < 0 or pc > 2
+            or (blocked_on and (not isinstance(blocked_on, str) or blocked_on not in qmap))
+            or not isinstance(locals_map, dict)
+        ):
+            return False, "ERR_INVALID_CONTINUATION"
+        emitted, consumed = locals_map.get("emitted"), locals_map.get("consumed")
+        if not _is_int(emitted) or emitted < 0 or not _is_int(consumed) or consumed < 0:
+            return False, "ERR_INVALID_CONTINUATION"
+        prod += emitted
+        cons += consumed
     inflight = sum(len(q["items"]) for q in qmap.values())
     return (True, "OK") if prod == inflight + cons else (False, "ERR_TORN_CUT")
+
 
 def new_ptr_region(n: int = 10, q_cap: int = 3) -> dict:
     snap = {
@@ -55,6 +97,7 @@ def new_ptr_region(n: int = 10, q_cap: int = 3) -> dict:
     }
     snap["digest"] = compute_digest(snap)
     return snap
+
 
 def step_once(snap: dict) -> bool:
     if snap["completed"]:
@@ -102,6 +145,7 @@ def step_once(snap: dict) -> bool:
             return True
     return False
 
+
 def verify_pure_python_gates():
     hy = [f.read_text(encoding="utf-8") for f in sorted(HY_DIR.glob("*.hy"))]
     codes03 = {d["code"] for d in check_durable_region_admission(hy[2])}
@@ -135,16 +179,19 @@ def verify_pure_python_gates():
     negs_ok = (validate_snapshot(f1) == (False, "ERR_TORN_CUT") and validate_snapshot(f2) == (False, "ERR_TORN_CUT") and validate_snapshot(f3) == (False, "ERR_INVALID_CONTINUATION") and validate_snapshot(f4) == (False, "ERR_BUILD_IDENTITY_MISMATCH") and validate_snapshot(f5) == (False, "ERR_CORRUPT_CUT"))
     return p1_ok, p2_ok and saved_75 > 0, negs_ok, {"total_steps": total_steps, "saved_steps_75pct": saved_75, "snapshot_bytes": len(json.dumps(base, separators=(",", ":")).encode())}
 
+
 def run_live_go_checks():
     if not shutil.which("go"):
         return True, "skipped (go not in PATH)"
     r = subprocess.run(["go", "test", "./..."], cwd=str(WORK_DIR), capture_output=True, text=True, timeout=60)
     return (r.returncode == 0), ("go test passed" if r.returncode == 0 else r.stderr or r.stdout)
 
+
 def check_all(live_go: bool = False):
     p1_ok, p2_ok, negs_ok, metrics = verify_pure_python_gates()
     go_ok, go_msg = run_live_go_checks() if live_go else (True, "live-go not requested")
     return {"verified": all([p1_ok, p2_ok, negs_ok, go_ok]), "P1_admission": p1_ok, "P2_recovery_parity": p2_ok, "P3_negative_controls": negs_ok, "go": go_ok, "metrics": metrics, "detail": go_msg}
+
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(); ap.add_argument("--check", action="store_true"); ap.add_argument("--json", action="store_true"); ap.add_argument("--live-go", action="store_true")
