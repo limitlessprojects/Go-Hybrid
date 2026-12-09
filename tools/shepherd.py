@@ -85,6 +85,8 @@ def current_mode():
 
 def mode_allows(mode, require):
     """Pure kill-switch logic — does `mode` satisfy `require`?"""
+    if require not in REQUIRE:
+        return False
     return MODES.get(mode, MODES["dry-run"]) >= REQUIRE[require]
 
 
@@ -419,6 +421,10 @@ def cmd_docs_resolve(args):
         print("REAL-CONFLICTS: %s" % ", ".join(real))
         step_summary("W5: **real conflicts** need a human: %s" % ", ".join(real))
         sys.exit(2)
+    if args.docs_side not in ("ours", "theirs"):
+        print("USAGE-ERROR: --docs-side must be 'ours' or 'theirs' (got %r)" % args.docs_side,
+              file=sys.stderr)
+        sys.exit(2)
     for p in docs:
         subprocess.run(["git", "checkout", "--%s" % args.docs_side, "--", p],
                        check=True)
@@ -436,6 +442,9 @@ def cmd_verify_assert(args):
     """Push-and-assert (plan §3 principle 3): nothing is 'landed' until the PR
     head is a confirmed ancestor of origin/main. Exit 0 => label bot:landed;
     exit 1 => label bot:human-needed and get loud."""
+    if not args.head or args.head.startswith("-") or not re.fullmatch(r"[0-9a-fA-F]{7,40}", args.head):
+        print("ASSERT-FAIL: invalid --head commit SHA: %r" % (args.head,))
+        sys.exit(1)
     repo = args.repo or "."
     r = subprocess.run(["git", "-C", repo, "ls-remote", "origin",
                         "refs/heads/main"], capture_output=True, text=True)
@@ -469,7 +478,7 @@ def cmd_merge_msg(args):
     _, pr = gh.req("GET", "/repos/%s/pulls/%d" % (gh.repo, args.pr))
     if not pr:
         sys.exit("PR #%d not found" % args.pr)
-    title = (pr.get("title") or "")[:120]
+    title = re.sub(r"[\r\n]+", " ", (pr.get("title") or "")).strip()[:120]
     author = (pr.get("user") or {}).get("login", "unknown")
     body = pr.get("body") or ""
     fixes = re.findall(r"[fF]ix(?:e[sd]?|ing)?\s+#(\d+)", body)
