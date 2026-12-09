@@ -15,7 +15,11 @@ def bench_medians(path):
     rows = {}
     if not path.exists():
         return rows
-    text = path.read_text()
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        print(f"error: failed to read {path}: {exc}", file=sys.stderr)
+        return rows
     for line in text.splitlines():
         m = re.match(r"(Benchmark\w+)-\d+\s+(\d+)\s+([\d.]+) ns/op(?:\s+(\d+) B/op\s+(\d+) allocs/op)?", line)
         if m:
@@ -32,13 +36,21 @@ def load_cells(path):
     cells = []
     if not path.exists():
         return cells
-    for line in path.read_text().splitlines():
+    try:
+        raw_lines = path.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError) as exc:
+        raise RuntimeError(f"failed to read {path}: {exc}") from exc
+    for lineno, line in enumerate(raw_lines, start=1):
         line = line.strip()
-        if line:
-            try:
-                cells.append(json.loads(line))
-            except json.JSONDecodeError:
-                pass
+        if not line:
+            continue
+        try:
+            obj = json.loads(line)
+        except json.JSONDecodeError as exc:
+            raise RuntimeError(f"malformed JSON in {path}:{lineno}: {exc}") from exc
+        if not isinstance(obj, dict):
+            raise RuntimeError(f"expected JSON object in {path}:{lineno}, got {type(obj).__name__}")
+        cells.append(obj)
     return cells
 
 
@@ -52,7 +64,8 @@ def load_cells_any(*names):
 
 def find(cells, mech, n, f, d):
     for c in cells:
-        if c["mech"] == mech and c["n"] == n and c["frac_pct"] == f and c["d_ms"] == d:
+        if (isinstance(c, dict) and c.get("mech") == mech and c.get("n") == n
+                and c.get("frac_pct") == f and c.get("d_ms") == d):
             return c
     return None
 
@@ -75,8 +88,12 @@ def main():
         ns, by, al = bm[k]
         print(f"  {k:28s} {ns:10.2f} ns/op  {int(by):4d} B/op  {int(al):2d} allocs/op")
 
-    cells, cells_path = load_cells_any("go/matrix.sandbox.jsonl", "matrix.sandbox.jsonl")
-    worker, _ = load_cells_any("go/matrix.worker.jsonl", "matrix.worker.jsonl")
+    try:
+        cells, cells_path = load_cells_any("go/matrix.sandbox.jsonl", "matrix.sandbox.jsonl")
+        worker, _ = load_cells_any("go/matrix.worker.jsonl", "matrix.worker.jsonl")
+    except RuntimeError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
     print(f"\n== cells loaded: {cells_path}: {len(cells)}; worker={len(worker)} ==")
 
     # ---- S1: M1 starvation at (10k, 50%, 100ms)
@@ -85,13 +102,17 @@ def main():
     m1 = find(cells, "M1", 10000, 50, 100)
     print(f"  M0: {cell_display(m0)}")
     print(f"  M1: {cell_display(m1)}")
-    if m0 and m1 and not m0.get("capped") and m1.get("wall_s"):
+    if m0 and m1 and not m0.get("capped") and m0.get("wall_s", 0) > 0 and m1.get("wall_s", 0) > 0:
         ratio = m1["wall_s"] / m0["wall_s"]
         verdict = "PASS" if ratio >= 5 else "FAIL"
         print(f"  ratio M1/M0 = {ratio:.1f}x -> S1 {verdict} (>=5x pre-registered)")
         # expected floor: N*f*d / GOMAXPROCS
-        exp = (10000 * 0.5 * 0.1) / m1.get("gomaxprocs", 2)
-        print(f"  expected floor N*f*d/GOMAXPROCS = {exp:.0f}s; measured {m1['wall_s']:.1f}s")
+        gomax = m1.get("gomaxprocs", 2)
+        if isinstance(gomax, (int, float)) and not isinstance(gomax, bool) and gomax > 0:
+            exp = (10000 * 0.5 * 0.1) / gomax
+            print(f"  expected floor N*f*d/GOMAXPROCS = {exp:.0f}s; measured {m1['wall_s']:.1f}s")
+        else:
+            print(f"  invalid gomaxprocs={gomax!r}; measured {m1['wall_s']:.1f}s")
 
     # ---- S2: M2b vs M0 across all shared uncapped cells
     print("\n== S2: M2b wall <= 1.5x M0 on every uncapped shared cell ==")
@@ -100,7 +121,7 @@ def main():
         if c["mech"] != "M2b" or c.get("capped") or c.get("note", "").startswith("SKIPPED"):
             continue
         b = find(cells, "M0", c["n"], c["frac_pct"], c["d_ms"])
-        if not b or b.get("capped"):
+        if not b or b.get("capped") or not b.get("wall_s") or b["wall_s"] <= 0:
             continue
         r = c["wall_s"] / b["wall_s"]
         if r > 1.5:
@@ -119,13 +140,13 @@ def main():
     for d in (100,):
         a = find(cells, "M2a", 10000, 50, d)
         b = find(cells, "M0", 10000, 50, d)
-        if a and b:
+        if a and b and b.get("wall_s", 0) > 0:
             r = a["wall_s"] / b["wall_s"]
             print(f"  (10k,50%,{d}ms) M2a/M0 = {r:.2f}x -> {'PASS' if r <= 1.5 else 'FAIL'} (<=1.5x)")
     for d in (1,):
         a = find(cells, "M2a", 10000, 50, d)
         b = find(cells, "M0", 10000, 50, d)
-        if a and b:
+        if a and b and b.get("wall_s", 0) > 0:
             r = a["wall_s"] / b["wall_s"]
             print(f"  (10k,50%,{d}ms) M2a/M0 = {r:.2f}x (characterization; sysmon ~20ms retake)")
 
@@ -144,7 +165,7 @@ def main():
     for d in (1, 100):
         c = find(cells, "M3", 1000, 1, d)
         if c and not c.get("capped"):
-            lat99 = (c.get("p99_us", 0) / 1000.0) - d / 1000.0
+            lat99 = (c.get("p99_us", 0) / 1000.0) - float(d)
             print(f"  (1k,1%,{d}ms) p99 latency overhead: {lat99:.2f} ms (<=5ms) -> {'PASS' if lat99 <= 5.0 else 'FAIL'}")
     # zero ticket loss at full drain on any uncapped M3 cell
     lost = [c for c in cells if c["mech"] == "M3" and not c.get("capped")
@@ -178,7 +199,11 @@ def main():
         if m3:
             print(f"  M3 (100k,50%,100ms): {cell_display(m3)}")
 
+    if not cells and not bm:
+        print("error: no benchmark or matrix data found", file=sys.stderr)
+        return 1
     print("\n(analysis complete — S6 synthesis is written by the lead into RESULTS.md)")
+    return 0
 
 
 if __name__ == "__main__":
