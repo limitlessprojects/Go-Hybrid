@@ -65,11 +65,15 @@ impl Span {
         }
     }
 
-    /// Merge two spans into one covering both.
+    /// Merge two spans into one covering both, normalizing inverted inputs.
     pub fn to(self, other: Span) -> Span {
+        let a_start = self.start.min(self.end);
+        let a_end = self.start.max(self.end);
+        let b_start = other.start.min(other.end);
+        let b_end = other.start.max(other.end);
         Span {
-            start: self.start.min(other.start),
-            end: self.end.max(other.end),
+            start: a_start.min(b_start),
+            end: a_end.max(b_end),
         }
     }
 }
@@ -426,14 +430,21 @@ impl Registry {
 /// Constructor discipline: an `E8nnn` (lint) code can never be constructed as
 /// an error, and a non-`E8nnn` code can never be constructed as a warning.
 /// Runs as a debug assert AND is unit-tested in release (`#[test]`).
+fn is_lint_code(canonical: &str) -> bool {
+    let rest = canonical.strip_prefix("HYB-").unwrap_or(canonical);
+    let digits = rest
+        .strip_prefix("E-")
+        .or_else(|| rest.strip_prefix('E'))
+        .unwrap_or(rest);
+    let bytes = digits.as_bytes();
+    bytes.len() == 4 && bytes[0] == b'8' && bytes[1..].iter().all(|b| b.is_ascii_digit())
+}
+
 pub fn assert_severity_code_coherence(code: &str, severity: Severity) {
     let canonical = Registry::global().lookup(code).map(|e| e.code.clone()).unwrap_or_else(|| {
         trim_code_query(code).replace('_', "-").to_ascii_uppercase()
     });
-    let is_lint = canonical.contains("-E8")
-        || canonical.contains("-8")
-        || canonical.starts_with("E8")
-        || canonical.starts_with("8");
+    let is_lint = is_lint_code(&canonical);
     let is_err = severity == Severity::Error;
     debug_assert!(
         !(is_lint && is_err),
