@@ -68,6 +68,46 @@ def build_certificate(ir: CheckedEffectIR, go_source: str, effect_summaries: Dic
     )
 
 
+def _count_braces_outside_literals(text: str) -> Tuple[int, int]:
+    """Count '{' and '}' outside Go string/raw-string/rune literals and // comments."""
+    opens = closes = 0
+    i, n = 0, len(text)
+    while i < n:
+        ch = text[i]
+        if ch == "/" and i + 1 < n and text[i + 1] == "/":
+            break
+        if ch == '"':
+            i += 1
+            while i < n and text[i] != '"':
+                if text[i] == "\\" and i + 1 < n:
+                    i += 2
+                    continue
+                i += 1
+            i += 1
+            continue
+        if ch == "`":
+            i += 1
+            while i < n and text[i] != "`":
+                i += 1
+            i += 1
+            continue
+        if ch == "'":
+            i += 1
+            while i < n and text[i] != "'":
+                if text[i] == "\\" and i + 1 < n:
+                    i += 2
+                    continue
+                i += 1
+            i += 1
+            continue
+        if ch == "{":
+            opens += 1
+        elif ch == "}":
+            closes += 1
+        i += 1
+    return opens, closes
+
+
 def _extract_target_body(go_source: str, target_fn: Optional[str]) -> Tuple[Optional[List[str]], Optional[str]]:
     if not target_fn:
         return [l.strip() for l in go_source.splitlines()], None
@@ -85,12 +125,20 @@ def _extract_target_body(go_source: str, target_fn: Optional[str]) -> Tuple[Opti
                 return None, f"Duplicate target function '{target_fn}'"
             in_target = fn_name == target_fn
             found = found or in_target
-            depth = 1 + tail.count("{") - tail.count("}")
-            if in_target and depth > 0 and tail:
-                body.append(tail)
+            opens, closes = _count_braces_outside_literals(tail)
+            depth = 1 + opens - closes
+            if depth < 0:
+                return None, f"Unbalanced closing brace in function '{fn_name}'"
+            if in_target and tail:
+                if depth == 0:
+                    rem = tail[:-1].strip() if tail.endswith("}") else tail
+                    if rem:
+                        body.append(rem)
+                else:
+                    body.append(tail)
             in_target = in_target and depth > 0
             continue
-        opens, closes = line.count("{"), line.count("}")
+        opens, closes = _count_braces_outside_literals(line)
         if depth + opens - closes <= 0:
             rem = line[:-1].strip() if line.endswith("}") else line
             if in_target and rem:
@@ -138,9 +186,10 @@ def parse_lowered_go_cfg(
             if not terminated:
                 ops.append(IREffectOp("MATCH_RELEASE", m_rel.group(1), ""))
             continue
-        if line == "return" or line.startswith("return "):
+        m_ret = re.match(r"^return(?:\s+(.*))?$", line)
+        if m_ret:
             if not terminated:
-                ret_val = line[len("return"):].strip() or "void"
+                ret_val = (m_ret.group(1) or "").strip() or "void"
                 ops.append(IREffectOp("EXIT", f"return:{ret_val}", ""))
                 terminated = True
             continue
@@ -167,7 +216,8 @@ def validate_translation(
     t0 = time.perf_counter()
     summary_json = json.dumps(effect_summaries, sort_keys=True, separators=(",", ":"))
     if (
-        cert.validator_version != VALIDATOR_VERSION
+        cert.fn_name != ir.fn_name
+        or cert.validator_version != VALIDATOR_VERSION
         or cert.ir_digest != compute_sha256(ir.canonical_json())
         or cert.go_bytes_digest != compute_sha256(go_source)
         or cert.effect_summary_digest != compute_sha256(summary_json)

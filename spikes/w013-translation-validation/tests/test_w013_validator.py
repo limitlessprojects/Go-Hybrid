@@ -75,6 +75,37 @@ class TestW013TranslationValidator(unittest.TestCase):
                 self.assertEqual(verdict.certified, want_certified)
                 self.assertEqual(verdict.code, want_code)
 
+    def test_single_line_function_body_is_parsed_not_dropped(self):
+        ir_ok = CheckedEffectIR("f", (IREffectOp("EXIT", "return:ok"),), expected_exit="return:ok")
+        src_ok = "func f() string { return ok }"
+        v_ok = validate_translation(ir_ok, src_ok, build_certificate(ir_ok, src_ok, {}), {})
+        self.assertTrue(v_ok.certified)
+        self.assertEqual(v_ok.code, "CERTIFIED")
+
+        src_panic = 'func f() string { panic("abort") }'
+        v_panic = validate_translation(ir_ok, src_panic, build_certificate(ir_ok, src_panic, {}), {})
+        self.assertFalse(v_panic.certified)
+        self.assertEqual(v_panic.code, "TV-E002_UNSUPPORTED_CONSTRUCT")
+
+    def test_braces_in_string_literals_and_comments_do_not_corrupt_depth(self):
+        summaries = {"audit.Log": "io_effect"}
+        ir = CheckedEffectIR(
+            "f",
+            (IREffectOp("EFFECT_CALL", "audit.Log", '"}"'), IREffectOp("EXIT", "return:ok")),
+            expected_exit="return:ok",
+        )
+        src = 'func f() string {\n  audit.Log("}")\n  // } stray brace in comment\n  return ok\n}'
+        v = validate_translation(ir, src, build_certificate(ir, src, summaries), summaries)
+        self.assertTrue(v.certified)
+        self.assertEqual(v.code, "CERTIFIED")
+
+    def test_tab_separated_return_recognized(self):
+        ir = CheckedEffectIR("f", (IREffectOp("EXIT", "return:ok"),), expected_exit="return:ok")
+        src = "func f() string {\n  return\tok\n}"
+        v = validate_translation(ir, src, build_certificate(ir, src, {}), {})
+        self.assertTrue(v.certified)
+        self.assertEqual(v.code, "CERTIFIED")
+
 
 if __name__ == "__main__":
     unittest.main()
