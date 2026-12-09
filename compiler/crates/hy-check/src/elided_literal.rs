@@ -287,7 +287,13 @@ impl<'a> Checker<'a> {
         if is_non_struct_foreign_type(head) {
             return false;
         }
-        self.structs.contains_key(head) || head.contains('.')
+        // Zero-field structs (`struct empty {}`) live only in
+        // `struct_type_params` — the `structs` insert skips them (issue
+        // #4872) — yet `[]empty{{}}` is exactly as elidable as any other
+        // struct slot.
+        self.structs.contains_key(head)
+            || self.struct_type_params.contains_key(head)
+            || head.contains('.')
     }
 
     fn check_elided_struct_fields(&mut self, exp: Option<&TypeExpr>, fields: &[FieldInit]) {
@@ -301,10 +307,6 @@ impl<'a> Checker<'a> {
         }
         let TypeExpr::Named { name, .. } = &r else { return };
         let head = name.split('[').next().unwrap_or(name.as_str());
-        let Some(declared) = self.structs.get(head).cloned() else {
-            return;
-        };
-
         let mut seen: HashMap<String, usize> = HashMap::new();
         for f in fields {
             let n = seen.entry(f.name.clone()).or_insert(0);
@@ -326,6 +328,20 @@ impl<'a> Checker<'a> {
                 );
             }
         }
+        // Duplicate field names are illegal in one literal regardless of
+        // where the head resolves — foreign types (`http.server`) and
+        // zero-field structs (registered in `struct_type_params` only,
+        // issue #4872) have no local field table to look up, so the
+        // duplicate check runs BEFORE the declared-field lookup and the
+        // unknown-field check stays gated on a declared table.
+        let Some(declared) = self
+            .structs
+            .get(head)
+            .cloned()
+            .or_else(|| Some(Vec::new()).filter(|_| self.struct_type_params.contains_key(head)))
+        else {
+            return;
+        };
 
         for f in fields {
             if !declared.iter().any(|(n, _)| n == &f.name) {
