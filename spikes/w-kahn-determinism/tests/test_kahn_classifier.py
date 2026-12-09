@@ -43,5 +43,27 @@ class TestKahnClassifier(unittest.TestCase):
         self.assertEqual(rc, 0)
 
 
+    def test_bare_managed_block_rejected_and_comments_strings_ignored(self):
+        # Bare managed { ... } block must be rejected with HYB-E3505
+        res_managed = kahn_classifier.classify_hy_source(
+            "bare_managed.hy",
+            "fn main() {\n  managed {\n    x := 1\n  }\n}\n",
+        )
+        self.assertFalse(res_managed.kahn_deterministic)
+        self.assertTrue(any(d.code == "HYB-E3505" for d in res_managed.diagnostics))
+
+        # Escaped quotes, block comments, and multiline raw strings containing select/time.now must not trigger false positives
+        res_clean = kahn_classifier.classify_hy_source(
+            "comments_and_strings.hy",
+            'fn main() {\n'
+            '  /* select { default: time.now() } */\n'
+            '  s := "escaped \\" select { time.now() }"\n'
+            '  r := `multiline\nselect {\ntime.sleep(1)\n}`\n'
+            '  _ = s\n  _ = r\n'
+            '}\n',
+        )
+        self.assertTrue(res_clean.kahn_deterministic, f"unexpected diags: {res_clean.diagnostics}")
+
+
 if __name__ == "__main__":
     unittest.main()
