@@ -460,6 +460,23 @@
       "tier0_rule_id": "A5"
     },
     {
+      "code": "HYB-E3014",
+      "name": "go-escape-read-freeze",
+      "category": "ownership-sendability",
+      "severity": "error",
+      "title": "post-escape write to a value frozen by a read-only foreign-callback capture",
+      "summary": "The read-only mirror of HYB-E3013 (O5.3, Dual-Polarity Foreign Escape Freeze, issue #4565): when a closure that only READS a captured `may_share` binding is passed to a foreign Go call (`http.handle_func(...)`, `time.after_func(...)`), the Go runtime may run that closure on a goroutine the checker never sees, forever. A LATER write to the captured binding (or any alias/may-share peer, or a struct-field projection through it) in the enclosing Hybrid scope is then a real Go Read/Write data race — the fatal concurrent map read/write panic class — with no Hybrid diagnostic under the old Row-9 half-guarantee. Writes BEFORE the escape (setup tables) are the accepted idiom; `managed(\"...\", \"interop\")` at the call site remains the declared hatch.",
+      "fixits": [
+        "move the write before the foreign call site (setup-then-serve: populate the table first, then register the handler)",
+        "wrap the foreign call site in `managed(\"why\", \"interop\")` so the escape is an auditable decision",
+        "freeze the read into a local copy before the escape (`v := m[k]` then register a closure over `v`)",
+        "make the captured binding `const` (or non-`may_share`) so no write can race the reader"
+      ],
+      "example": "fn main() {\n    routes := map[string]int{\"/\": 1}\n    http.handle_func(\"/\", fn() { _ = routes[\"/\"] })\n    routes[\"/\"] = 2\n}   // reject: HYB-E3014 — write to `routes` after the read-only capture escaped",
+      "rule": "A5",
+      "tier0_rule_id": "A5"
+    },
+    {
       "code": "HYB-E3101",
       "name": "handle-loan-conflict",
       "category": "ownership-loans",

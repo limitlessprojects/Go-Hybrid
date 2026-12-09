@@ -1029,6 +1029,12 @@ impl<'a> Checker<'a> {
                 self.check_same_stmt_consumes(&replay_st, &uses, &stmt_consumes);
             }
 
+            // O5.3 (issue #4565): the backedge replay re-walks the loop body
+            // as iteration N+1 — a write to a root frozen by an escape in an
+            // earlier iteration (or inside the body itself) is HYB-E3014, and
+            // the replayed escape re-records its witnesses.
+            self.check_stmt_escape_freeze(&mut replay_st, stmt, managed);
+
             match stmt {
                 hy_syntax::Stmt::Local(l) => {
                     self.process_local(&mut replay_st, l, idx, managed);

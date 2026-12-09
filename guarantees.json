@@ -232,11 +232,12 @@
     {
       "id": 9,
       "surface": "Values escaping into Go APIs (net/http handlers, callbacks)",
-      "does": "A closure that writes a captured mutable binding and is passed to a foreign (package-qualified) Go call is a fourth check-site: rejects with HYB-E3013 unless the call site takes `managed(\"...\", \"interop\")` or the capture is const/non-`may_share`; read-only captures stay outside the checker",
-      "claim": "**Guaranteed** (HYB-E3013) for captured-write escapes; read-only captures are **outside** — Go's DRF-SC with `-race` as the backstop",
+      "does": "A closure that writes a captured mutable binding and is passed to a foreign (package-qualified) Go call is a fourth check-site: rejects with HYB-E3013 unless the call site takes `managed(\"...\", \"interop\")` or the capture is const/non-`may_share`; additionally, a closure that only READS a captured `may_share` binding and escapes into a foreign Go call freezes that storage (the Dual-Polarity Foreign Escape Freeze, O5.3): a later write to the root, an alias/may-share peer, or a loop backedge rejects with HYB-E3014; pre-escape setup writes, primitive value captures, the `managed` hatch, and disjoint-storage mutation stay accepted",
+      "claim": "**Guaranteed** (HYB-E3013) for captured-write escapes and **guaranteed** (HYB-E3014) for the read-escape/post-write race class — Go's DRF-SC with `-race` remains the backstop for anything else",
       "strength": "guaranteed",
       "rules": [
-        "HYB-E3013"
+        "HYB-E3013",
+        "HYB-E3014"
       ],
       "fixtures": [
         {
@@ -244,7 +245,7 @@
           "expect": "reject"
         }
       ],
-      "evidence_md": "§8.5 (A5 promoted to a fourth check-site, W-016 M2/M3); §9.2; corpus [10](tests/checker-corpus/10-a5-http-handler-capture.hy) pins the reject"
+      "evidence_md": "§8.5 (A5 promoted to a fourth check-site, W-016 M2/M3); §8.5 C9 dual polarity (O5.3, issue #4565); §9.2; corpus [10](tests/checker-corpus/10-a5-http-handler-capture.hy) pins the reject; tests/escape_freeze_row9_o53.rs pins the 12-case R/A conformance suite"
     },
     {
       "id": 10,
