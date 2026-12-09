@@ -132,6 +132,20 @@ def render_table(table: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _within_boundary(root: Path, base: Path, raw_path: str):
+    """Resolve raw_path relative to root and verify it stays strictly within base."""
+    if not raw_path or Path(raw_path).is_absolute():
+        return None, "absolute or empty path escapes the repository boundary"
+    candidate = root / raw_path
+    try:
+        resolved = candidate.resolve(strict=False)
+        base_resolved = base.resolve(strict=False)
+        resolved.relative_to(base_resolved)
+    except ValueError:
+        return None, "resolved path escapes " + str(base_resolved)
+    return resolved, None
+
+
 def check(root: Path, table_path: Path, doc_override: str | None = None) -> list[str]:
     table = load_table(table_path)
     problems: list[str] = []
@@ -183,12 +197,17 @@ def check(root: Path, table_path: Path, doc_override: str | None = None) -> list
             if expect not in EXPECT_DIRECTION:
                 problems.append(f"{where}: fixture {path_rel} has unknown expect `{expect}`")
                 continue
-            fixture = root / path_rel
+            corpus_root = (root / corpus_rel).resolve(strict=False)
+            fixture, boundary_err = _within_boundary(root, corpus_root, str(path_rel))
+            if boundary_err is not None or not str(path_rel).startswith(corpus_rel):
+                problems.append(
+                    f"{where}: fixture {path_rel} escapes {corpus_rel}"
+                    + (f" ({boundary_err})" if boundary_err else "")
+                )
+                continue
             if not fixture.is_file():
                 problems.append(f"{where}: fixture {path_rel} does not exist")
                 continue
-            if not str(path_rel).startswith(corpus_rel):
-                problems.append(f"{where}: fixture {path_rel} is outside {corpus_rel}")
             verdict, pinned = fixture_verdict(fixture)
             if verdict is None:
                 problems.append(f"{where}: fixture {path_rel} carries no `// EXPECTED-VERDICT:` line")
@@ -213,7 +232,14 @@ def check(root: Path, table_path: Path, doc_override: str | None = None) -> list
         for target in LINK_RE.findall(evidence_md):
             if target.startswith(("http://", "https://", "#", "mailto:")):
                 continue
-            if not (root / target).exists():
+            target_path = target.split("#", 1)[0]
+            if not target_path:
+                continue
+            resolved_target, boundary_err = _within_boundary(root, root, target_path)
+            if boundary_err is not None:
+                problems.append(f"{where}: evidence link `{target}` escapes the repository root ({boundary_err})")
+                continue
+            if not resolved_target.exists():
                 problems.append(f"{where}: evidence link `{target}` does not exist")
 
     for code, entry in sorted(codes.items()):
@@ -255,7 +281,10 @@ def check(root: Path, table_path: Path, doc_override: str | None = None) -> list
 
 def write_doc(root: Path, table_path: Path, doc_override: str | None = None) -> None:
     table = load_table(table_path)
-    doc_path = root / (doc_override or table.get("doc", "GUARANTEES.md"))
+    doc_rel_out = doc_override or table.get("doc", "GUARANTEES.md")
+    doc_path, doc_err = _within_boundary(root, root, str(doc_rel_out))
+    if doc_err is not None or doc_path is None:
+        raise Misuse("doc: " + str(doc_rel_out) + " escapes the repository root (" + str(doc_err) + ")")
     rendered = render_table(table)
     if not doc_path.is_file():
         raise Misuse(f"doc: {doc_path} does not exist")
