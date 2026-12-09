@@ -36,8 +36,9 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CORPUS_REL = Path("tests") / "checker-corpus"
 
+VERDICT_HEADER_RE = re.compile(r"^//\s*EXPECTED-VERDICT:\s*(.*)$", re.M)
 VERDICT_RE = re.compile(
-    r"^//\s*EXPECTED-VERDICT:\s*(ACCEPT-MANAGED|ACCEPT|REJECT)\b", re.M
+    r"^(?:(ACCEPT-MANAGED|ACCEPT)\s*$|(REJECT)\s+([A-Za-z0-9][A-Za-z0-9._-]*)(?:\s|$))"
 )
 
 # (path, regex with capture group(s) holding the claimed total, what it is)
@@ -83,14 +84,44 @@ README_BREAKDOWN = (
 )
 
 
+def _parse_verdict(text: str) -> str:
+    """Parse strict EXPECTED-VERDICT header(s) matching tools/corpus_harness.py."""
+    headers = VERDICT_HEADER_RE.findall(text)
+    if not headers:
+        return "NO-VERDICT"
+    if len(headers) > 1:
+        return "INVALID-VERDICT"
+    m = VERDICT_RE.match(headers[0].strip())
+    if not m:
+        return "INVALID-VERDICT"
+    return m.group(1) or m.group(2)
+
+
 def census(corpus_dir: Path) -> tuple[int, Counter]:
     """The truth: derived from the corpus files, never from another claim."""
+    resolved_dir = corpus_dir.resolve()
     files = sorted(corpus_dir.glob("*.hy"))
     counts: Counter = Counter()
     for path in files:
-        text = path.read_text(encoding="utf-8")
-        match = VERDICT_RE.search(text)
-        counts[match.group(1) if match else "NO-VERDICT"] += 1
+        try:
+            resolved = path.resolve(strict=True)
+        except OSError:
+            counts["INVALID-ENTRY"] += 1
+            continue
+        try:
+            resolved.relative_to(resolved_dir)
+        except ValueError:
+            counts["INVALID-ENTRY"] += 1
+            continue
+        if not resolved.is_file():
+            counts["INVALID-ENTRY"] += 1
+            continue
+        try:
+            text = resolved.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            counts["INVALID-ENTRY"] += 1
+            continue
+        counts[_parse_verdict(text)] += 1
     return len(files), counts
 
 
@@ -171,6 +202,18 @@ def collect_problems(root: Path) -> tuple[list[str], int, Counter]:
         problems.append(
             f"{no_verdict} corpus file(s) carry no EXPECTED-VERDICT line, so the "
             f"breakdown cannot be trusted"
+        )
+    invalid_verdict = counts.get("INVALID-VERDICT", 0)
+    if invalid_verdict:
+        problems.append(
+            f"{invalid_verdict} corpus file(s) carry a malformed or duplicate "
+            f"EXPECTED-VERDICT header, so the breakdown cannot be trusted"
+        )
+    invalid_entry = counts.get("INVALID-ENTRY", 0)
+    if invalid_entry:
+        problems.append(
+            f"{invalid_entry} corpus *.hy entry/entries are non-files, escaping/broken "
+            f"symlinks, or unreadable non-UTF-8 files"
         )
     return problems, total, counts
 

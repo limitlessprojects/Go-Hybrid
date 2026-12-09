@@ -239,5 +239,45 @@ class MultipleCurrentBreakdownTests(_ProblemsMixin, unittest.TestCase):
         self.assertTrue(all("line " in hit for hit in hits))
 
 
+
+
+class StrictCorpusCensusTests(unittest.TestCase):
+    def test_malformed_and_duplicate_verdicts_rejected(self):
+        with tempfile.TemporaryDirectory() as td:
+            cdir = Path(td) / "corpus"
+            cdir.mkdir()
+            (cdir / "01-bad-hyphen.hy").write_text("// EXPECTED-VERDICT: ACCEPT-UNKNOWN\nfn main() {}\n", encoding="utf-8")
+            (cdir / "02-reject-norule.hy").write_text("// EXPECTED-VERDICT: REJECT\nfn main() {}\n", encoding="utf-8")
+            (cdir / "03-duplicate.hy").write_text("// EXPECTED-VERDICT: ACCEPT\n// EXPECTED-VERDICT: REJECT A1c\nfn main() {}\n", encoding="utf-8")
+            (cdir / "04-extra-tok.hy").write_text("// EXPECTED-VERDICT: ACCEPT bogus\nfn main() {}\n", encoding="utf-8")
+            (cdir / "05-valid-accept.hy").write_text("// EXPECTED-VERDICT: ACCEPT\nfn main() {}\n", encoding="utf-8")
+            (cdir / "06-valid-managed.hy").write_text("// EXPECTED-VERDICT: ACCEPT-MANAGED\nfn main() {}\n", encoding="utf-8")
+            (cdir / "07-valid-reject.hy").write_text("// EXPECTED-VERDICT: REJECT HYB-E1001\nfn main() {}\n", encoding="utf-8")
+            import tools.check_corpus_census as _cc
+            total, counts = _cc.census(cdir)
+            self.assertEqual(total, 7)
+            self.assertEqual(counts["INVALID-VERDICT"], 4)
+            self.assertEqual(counts["ACCEPT"], 1)
+            self.assertEqual(counts["ACCEPT-MANAGED"], 1)
+            self.assertEqual(counts["REJECT"], 1)
+
+    def test_escaping_symlink_directory_broken_symlink_and_non_utf8_fail_closed(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            outside = root / "outside.hy"
+            outside.write_text("// EXPECTED-VERDICT: ACCEPT\nfn main() {}\n", encoding="utf-8")
+            cdir = root / "corpus"
+            cdir.mkdir()
+            (cdir / "escape.hy").symlink_to(outside)
+            (cdir / "broken.hy").symlink_to(root / "does-not-exist.hy")
+            (cdir / "dir.hy").mkdir()
+            (cdir / "bad-utf8.hy").write_bytes(b"// EXPECTED-VERDICT: ACCEPT\n\xff\xfe\n")
+            import tools.check_corpus_census as _cc
+            total, counts = _cc.census(cdir)
+            self.assertEqual(total, 4)
+            self.assertEqual(counts["INVALID-ENTRY"], 4)
+            self.assertEqual(counts["ACCEPT"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()
