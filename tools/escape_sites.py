@@ -100,19 +100,141 @@ def mask_comments_and_strings(src: str) -> str:
 def _qualified_callee_before_paren(clean_src: str, open_idx: int):
     """Return the dotted callee name immediately before clean_src[open_idx]=='('.
 
-    Returns e.g. 'mux.handle' for `mux.handle(`; None when the token before
-    the paren is not a dotted name (local fns, bare builtins, expressions).
+    Returns e.g. 'mux.handle' for `mux.handle(`, or 'srv.mux().handle' for
+    chained calls `srv.mux().handle(`; None when the token before the paren
+    is not a dotted/qualified callee (local fns, bare builtins, expressions).
     """
     k = open_idx - 1
-    while k >= 0 and clean_src[k] in ' \t\n':
+    while k >= 0 and clean_src[k] in ' \t\n\r':
         k -= 1
     end = k
-    while k >= 0 and (clean_src[k].isalnum() or clean_src[k] in '._'):
-        k -= 1
+    while k >= 0:
+        c = clean_src[k]
+        if c.isalnum() or c in '._':
+            k -= 1
+        elif c in (')', ']'):
+            close_ch = c
+            open_ch = '(' if c == ')' else '['
+            depth = 1
+            k -= 1
+            while k >= 0 and depth > 0:
+                if clean_src[k] == close_ch:
+                    depth += 1
+                elif clean_src[k] == open_ch:
+                    depth -= 1
+                k -= 1
+            if depth != 0:
+                return None
+        else:
+            break
     callee = clean_src[k + 1:end + 1].strip()
-    if re.fullmatch(r'[a-zA-Z_]\w*(\.[a-zA-Z_]\w*)+', callee):
+    if not callee or '.' not in callee:
+        return None
+    # Collapse balanced (...) / [...] segments only for validation so chains
+    # like `srv.mux().handle` and `routers[0].handle` validate as dotted callees.
+    simplified = re.sub(r'\([^()]*\)|\[[^\[\]]*\]', '', callee)
+    while simplified != re.sub(r'\([^()]*\)|\[[^\[\]]*\]', '', simplified):
+        simplified = re.sub(r'\([^()]*\)|\[[^\[\]]*\]', '', simplified)
+    if re.fullmatch(r'[a-zA-Z_]\w*(\.[a-zA-Z_]\w*)+', simplified):
         return callee
     return None
+
+
+def _extract_param_names(params_str: str) -> set:
+    """Extract parameter binding names from a closure parameter list."""
+    names = set()
+    # Split top-level commas only (ignore commas inside nested parens/brackets)
+    parts = []
+    depth = 0
+    start = 0
+    for idx, ch in enumerate(params_str):
+        if ch in '([{':
+            depth += 1
+        elif ch in ')]}':
+            depth -= 1
+        elif ch == ',' and depth == 0:
+            parts.append(params_str[start:idx])
+            start = idx + 1
+    parts.append(params_str[start:])
+    for part in parts:
+        tokens = part.strip().split()
+        if not tokens:
+            continue
+        if tokens[0] in ('mut', 'let', 'var') and len(tokens) >= 2:
+            tok = tokens[1]
+        else:
+            tok = tokens[0]
+        # Strip trailing ':' (e.g. `x: int`) or '...'
+        tok = tok.rstrip(':')
+        if re.fullmatch(r'[a-zA-Z_]\w*', tok) and tok != '_':
+            names.add(tok)
+    return names
+
+
+def _extract_local_decls(body: str) -> set:
+    """Extract local variable names declared inside a closure body."""
+    locals_set = set()
+    # Short variable declarations: `a := ...` or `a, b := ...` (incl. `for k, v :=`)
+    for m in re.finditer(
+        r'(?:^|[;\n{]|\bfor\s+)\s*([a-zA-Z_]\w*(?:\s*,\s*[a-zA-Z_]\w*)*)\s*:=',
+        body,
+    ):
+        for ident in m.group(1).split(','):
+            name = ident.strip()
+            if name and name != '_':
+                locals_set.add(name)
+    # Explicit `var name` / `let [mut] name` declarations
+    for m in re.finditer(r'\b(?:var|let(?:\s+mut)?)\s+([a-zA-Z_]\w*)\b', body):
+        if m.group(1) != '_':
+            locals_set.add(m.group(1))
+    return locals_set
+
+
+def _find_closure_body_start(clean_src: str, after_params: int) -> int:
+    """Advance past optional return-type annotations between `)` and `{`.
+
+    Handles plain `fn(...) {`, single return `fn(...) error {`, arrow return
+    `fn(...) -> int {`, and tuple return `fn(...) (int, error) {`.
+    Returns index of `{` or -1 if no closure body immediately follows.
+    """
+    pos = after_params
+    n = len(clean_src)
+    while pos < n:
+        ch = clean_src[pos]
+        if ch == '{':
+            return pos
+        if ch == '(':
+            depth = 1
+            pos += 1
+            while pos < n and depth > 0:
+                if clean_src[pos] == '(':
+                    depth += 1
+                elif clean_src[pos] == ')':
+                    depth -= 1
+                pos += 1
+            if depth != 0:
+                return -1
+            continue
+        if ch == '[':
+            depth = 1
+            pos += 1
+            while pos < n and depth > 0:
+                if clean_src[pos] == '[':
+                    depth += 1
+                elif clean_src[pos] == ']':
+                    depth -= 1
+                pos += 1
+            if depth != 0:
+                return -1
+            continue
+        if ch in ' \t\n\r.*&' or ch.isalnum() or ch == '_':
+            pos += 1
+            continue
+        if ch == '-' and pos + 1 < n and clean_src[pos + 1] == '>':
+            pos += 2
+            continue
+        return -1
+    return -1
 
 
 def find_escape_sites(src: str) -> list:
@@ -143,14 +265,17 @@ def find_escape_sites(src: str) -> list:
         if fn_idx > 0 and (clean_src[fn_idx - 1].isalnum() or clean_src[fn_idx - 1] == '_'):
             i = fn_idx + 2
             continue
-        # Check next char is '('
-        if fn_idx + 2 >= len(clean_src) or clean_src[fn_idx + 2] != '(':
+        # Allow optional whitespace between `fn` and `(` (e.g. `fn (x int)`)
+        paren_idx = fn_idx + 2
+        while paren_idx < len(clean_src) and clean_src[paren_idx] in ' \t\n\r':
+            paren_idx += 1
+        if paren_idx >= len(clean_src) or clean_src[paren_idx] != '(':
             i = fn_idx + 2
             continue
 
         # Match parens from after 'fn('
         depth = 1
-        j = fn_idx + 3
+        j = paren_idx + 1
         while j < len(clean_src) and depth > 0:
             c = clean_src[j]
             if c == '(':
@@ -162,12 +287,11 @@ def find_escape_sites(src: str) -> list:
             i = fn_idx + 2
             continue
 
+        params_str = clean_src[paren_idx + 1:j - 1]
         # Now we have fn(...) from fn_idx to j (exclusive of closing paren at j-1)
-        # Find the body: after the parameter list parens, there should be '{'
-        body_start = j
-        while body_start < len(clean_src) and clean_src[body_start] in ' \t\n':
-            body_start += 1
-        if body_start >= len(clean_src) or clean_src[body_start] != '{':
+        # Find the body: allow optional return-type annotations between `)` and `{`
+        body_start = _find_closure_body_start(clean_src, j)
+        if body_start == -1:
             i = j
             continue
 
@@ -194,18 +318,24 @@ def find_escape_sites(src: str) -> list:
         #   x++       / x--
         # `x :=` is a short DEFINE — it declares a new local inside the
         # closure and is deliberately not treated as a capture-write.
+        local_names = _extract_param_names(params_str) | _extract_local_decls(body)
+        local_names.add('_')
         captures = set()
 
-        for m in re.finditer(r'\b([a-zA-Z_]\w*)\s*\+=', body):
-            captures.add(m.group(1))
-        for m in re.finditer(r'\b([a-zA-Z_]\w*)\s*-=(?!=)', body):
-            captures.add(m.group(1))
-        for m in re.finditer(r'\b([a-zA-Z_]\w*)\s*\+\+', body):
-            captures.add(m.group(1))
-        for m in re.finditer(r'\b([a-zA-Z_]\w*)\s*--', body):
-            captures.add(m.group(1))
-        for m in re.finditer(r'\b([a-zA-Z_]\w*)\s*=\s*(?!=)', body):
-            captures.add(m.group(1))
+        # Match root binding of direct, field, or index mutations:
+        #   x = ..., x += ..., x -= ..., x *= ..., x /= ..., x %= ...,
+        #   x &= ..., x |= ..., x ^= ..., x <<= ..., x >>= ...,
+        #   x++, x--, s.field = ..., arr[i] = ...
+        # Anchor left with (?<![.\w]) so `state.count = 5` attributes the
+        # mutation to captured binding `state`, not field name `count`.
+        lhs = r'(?<![.\w])([a-zA-Z_]\w*)(?:\s*(?:\.[a-zA-Z_]\w*|\[[^\[\]]*\]))*'
+        compound_op = r'(?:\+=|-=|\*=|/=|%=|&=|\|=|\^=|<<=|>>=|\+\+|--)'
+        for m in re.finditer(lhs + r'\s*' + compound_op, body):
+            if m.group(1) not in local_names:
+                captures.add(m.group(1))
+        for m in re.finditer(lhs + r'\s*(?<![!<>:=+\-*/%&|^])=(?!=)', body):
+            if m.group(1) not in local_names:
+                captures.add(m.group(1))
 
         # Check if this closure is passed to a foreign call.
         # Walk the enclosing-paren chain outward; the OUTERMOST qualified
@@ -257,8 +387,12 @@ def main():
         sys.exit(1)
 
     filepath = sys.argv[1]
-    with open(filepath, 'r') as f:
-        src = f.read()
+    try:
+        with open(filepath, 'r', encoding='utf-8') as f:
+            src = f.read()
+    except (OSError, UnicodeDecodeError) as e:
+        print(f"Error reading {filepath}: {e}", file=sys.stderr)
+        sys.exit(2)
 
     triples = find_escape_sites(src)
 
