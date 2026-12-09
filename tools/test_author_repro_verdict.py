@@ -415,5 +415,67 @@ class AutolandReproVerdictTests(unittest.TestCase):
         self.assertEqual(logs[0][-2:], ["--pr", "123"])
 
 
+
+class AuthorScopeAndBoundaryTests(unittest.TestCase):
+    def test_rename_and_copy_headers_cannot_escape_scope(self):
+        rename_diff = (
+            "diff --git a/compiler/a.rs b/.github/workflows/ci.yml\n"
+            "similarity index 100%\n"
+            "rename from compiler/a.rs\n"
+            "rename to .github/workflows/ci.yml\n"
+        )
+        self.assertFalse(AUTHOR.scope_ok(rename_diff))
+
+        copy_diff = (
+            "diff --git a/compiler/a.rs b/tools/evil.py\n"
+            "copy from compiler/a.rs\n"
+            "copy to tools/evil.py\n"
+        )
+        self.assertFalse(AUTHOR.scope_ok(copy_diff))
+
+    def test_backslash_traversal_and_quoted_paths_rejected(self):
+        backslash_diff = (
+            "--- a/compiler/foo\\..\\..\\.github\\workflows\\ci.yml\n"
+            "+++ b/compiler/foo\\..\\..\\.github\\workflows\\ci.yml\n"
+        )
+        self.assertFalse(AUTHOR.scope_ok(backslash_diff))
+
+        quoted_diff = '--- "a/compiler/ok.rs"\n+++ "b/../../outside.rs"\n'
+        self.assertFalse(AUTHOR.scope_ok(quoted_diff))
+
+    def test_valid_in_scope_diff_with_timestamp_still_passes(self):
+        good_diff = (
+            "diff --git a/compiler/crates/hy-check/src/lib.rs b/compiler/crates/hy-check/src/lib.rs\n"
+            "--- a/compiler/crates/hy-check/src/lib.rs\t2026-10-01\n"
+            "+++ b/compiler/crates/hy-check/src/lib.rs\t2026-10-01\n"
+        )
+        self.assertTrue(AUTHOR.scope_ok(good_diff))
+
+    def test_out_sibling_prefix_and_parent_traversal_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "repo"
+            root.mkdir()
+            sibling = Path(tmp) / "repo-evil" / "out"
+            traversal = root / ".." / "outside"
+            with patch.object(AUTHOR, "ROOT", root), \
+                 patch.object(AUTHOR, "QUEUE", root / "automation" / "land-queue"), \
+                 patch.object(AUTHOR, "dirty", return_value=False), \
+                 contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(AUTHOR.run_author(1, sibling, 1), 2)
+                self.assertEqual(AUTHOR.run_author(1, traversal, 1), 2)
+
+    def test_non_positive_issue_or_max_rounds_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "repo"
+            root.mkdir()
+            out = root / "automation" / "land-queue" / "x"
+            with patch.object(AUTHOR, "ROOT", root), \
+                 patch.object(AUTHOR, "QUEUE", root / "automation" / "land-queue"), \
+                 contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(AUTHOR.run_author(0, out, 1), 2)
+                self.assertEqual(AUTHOR.run_author(-5, out, 1), 2)
+                self.assertEqual(AUTHOR.run_author(1, out, 0), 2)
+                self.assertEqual(AUTHOR.run_author(1, out, -2), 2)
+
 if __name__ == "__main__":
     unittest.main()
