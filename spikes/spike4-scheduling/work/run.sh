@@ -3,18 +3,22 @@
 # with SPIKE4_WORKER=1). No ripgrep dependency (the Kaggle image has no rg).
 # INFRA LESSON (session 2): never pipe live producers into head/tail — SIGPIPE
 # silently kills suites and masks exit codes. Write files, then display.
-set -e
+set -euo pipefail
 cd "$(dirname "$0")"
+WORK_DIR="$(pwd)"
 
-# 1. Rust staticlib (respects CARGO_TARGET_DIR; symlink the conventional path)
+# 1. Rust staticlib (respects CARGO_TARGET_DIR; symlink only when redirected)
 (cd rust && cargo build --release -j2)
-if [ -n "$CARGO_TARGET_DIR" ]; then
-  LIBDIR="$CARGO_TARGET_DIR/release"
-else
-  LIBDIR="$(pwd)/rust/target/release"
+if [ -n "${CARGO_TARGET_DIR:-}" ]; then
+  case "$CARGO_TARGET_DIR" in
+    /*) LIBDIR="$CARGO_TARGET_DIR/release" ;;
+    *)  LIBDIR="$WORK_DIR/rust/$CARGO_TARGET_DIR/release" ;;
+  esac
+  mkdir -p rust/target
+  if [ "$LIBDIR" != "$WORK_DIR/rust/target/release" ]; then
+    ln -sfn "$LIBDIR" rust/target/release
+  fi
 fi
-mkdir -p rust/target
-ln -sfn "$LIBDIR" rust/target/release
 ls -la rust/target/release/libhyblock.a
 
 cd go
