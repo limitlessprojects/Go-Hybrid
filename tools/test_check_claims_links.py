@@ -145,6 +145,55 @@ class CheckClaimsLinksTest(unittest.TestCase):
         report = json.loads(result.stdout)
         self.assertEqual(report["issues"][0]["kind"], "missing-claims-file")
 
+    def test_rejects_parent_traversal_escape(self):
+        claims = CLAIMS + (
+            "\n| 3 | escape | escapes the repo | **Bogus** | "
+            "[escape](../outside_secret.hy) (accept) |\n"
+        )
+        (self.root / "GUARANTEES.md").write_text(claims, encoding="utf-8")
+        outside = self.root.parent / "outside_secret.hy"
+        outside.write_text("// EXPECTED-VERDICT: ACCEPT\n", encoding="utf-8")
+        try:
+            result = self.run_tool()
+            self.assertEqual(result.returncode, 1)
+            report = json.loads(result.stdout)
+            kinds = [i["kind"] for i in report["issues"]]
+            self.assertIn("escapes-repo", kinds)
+            self.assertIn("outside_secret.hy", report["issues"][0]["target"])
+        finally:
+            outside.unlink()
+
+    def test_rejects_absolute_path_escape(self):
+        claims = CLAIMS + (
+            "\n| 3 | abs | absolute path | **Bogus** | "
+            "[abs](/etc/hosts) |\n"
+        )
+        (self.root / "GUARANTEES.md").write_text(claims, encoding="utf-8")
+        result = self.run_tool()
+        self.assertEqual(result.returncode, 1)
+        report = json.loads(result.stdout)
+        self.assertEqual([i["kind"] for i in report["issues"]], ["escapes-repo"])
+        self.assertEqual(report["issues"][0]["target"], "/etc/hosts")
+
+    def test_rejects_symlink_escape(self):
+        claims = CLAIMS + (
+            "\n| 3 | sym | symlink out | **Bogus** | "
+            "[sym](link.hy) (accept) |\n"
+        )
+        (self.root / "GUARANTEES.md").write_text(claims, encoding="utf-8")
+        outside = self.root.parent / "outside_link.hy"
+        outside.write_text("// EXPECTED-VERDICT: ACCEPT\n", encoding="utf-8")
+        link = self.root / "link.hy"
+        try:
+            link.symlink_to(outside)
+            result = self.run_tool()
+            self.assertEqual(result.returncode, 1)
+            report = json.loads(result.stdout)
+            kinds = [i["kind"] for i in report["issues"]]
+            self.assertIn("escapes-repo", kinds)
+        finally:
+            outside.unlink()
+
     def test_empty_or_unrecognized_table_fails_closed(self):
         for text in ("", "# GUARANTEES\n", CLAIMS.replace(
                 "## The claims table", "## The evidence table"),
