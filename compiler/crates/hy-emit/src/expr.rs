@@ -487,6 +487,7 @@ impl Emitter {
                 };
                 let saved_err_returns =
                     std::mem::replace(&mut self.cur_fn_error_returns, closure_err_returns);
+                self.fnlit_depth += 1;
                 let mut closure_opt = None;
                 let mut closure_conv = None;
                 if results.len() == 1 && results[0].name.is_none() {
@@ -526,6 +527,7 @@ impl Emitter {
                 self.loop_labels = saved_loop_labels;
                 let closure_body = std::mem::take(&mut self.body);
                 self.body = main_body;
+                self.fnlit_depth -= 1;
                 self.in_main_closure = saved_main_closure;
                 self.cur_fn_error_returns = saved_err_returns;
                 self.cur_option_result = saved_opt;
@@ -877,7 +879,13 @@ impl Emitter {
                     Expr::Field { base, name, .. } => {
                         let (head, _) = split_type_args(name);
                         if let Some(recv_sn) = self.user_struct_name_of(base) {
-                            if let Some((_, _, Some(BindingKind::ForeignTy(t)), _)) = self.fn_shapes.get(&format!("{recv_sn}.{head}")) { return Some(t); }
+                            if let Some((_, _, Some(BindingKind::ForeignTy(t)), _)) = self
+                                .fn_shapes
+                                .get(&format!("{recv_sn}.{head}"))
+                                .or_else(|| self.fn_shapes.get(&format!("{recv_sn}::{head}")))
+                            {
+                                return Some(t);
+                            }
                         }
                         if let Expr::Ident { name: pkg, .. } = Self::unwrap_parens(base) {
                             if self.is_unshadowed_pkg_root(pkg) {
@@ -901,7 +909,13 @@ impl Emitter {
                                     _ => None,
                                 };
                             } else if !self.local_vars.contains(pkg) && !self.bindings.contains_key(pkg) {
-                                if let Some((_, _, Some(BindingKind::ForeignTy(t)), _)) = self.fn_shapes.get(&format!("{pkg}.{head}")) { return Some(t); }
+                                if let Some((_, _, Some(BindingKind::ForeignTy(t)), _)) = self
+                                    .fn_shapes
+                                    .get(&format!("{pkg}.{head}"))
+                                    .or_else(|| self.fn_shapes.get(&format!("{pkg}::{head}")))
+                                {
+                                    return Some(t);
+                                }
                             }
                         }
                         None
