@@ -63,6 +63,21 @@ impl Emitter {
         expected: Option<&TypeExpr>,
     ) -> Result<String, EmitError> {
         if let Some(exp) = expected {
+            // `none` in a typed `option[T]` slot IS the zero value (issue
+            // #4793): the prelude's zero value of `option[T]` is exactly
+            // `none`, so an expected-type slot spells it `option[T]{}`
+            // instead of the bare `none` identifier Go refuses. Parentheses
+            // are transparent, matching the checker's slot acceptance.
+            let mut probe = e;
+            while let Expr::Paren { inner, .. } = probe {
+                probe = inner;
+            }
+            if matches!(probe, Expr::Ident { name, .. } if name == "none") {
+                let resolved = self.n5_resolve_alias(exp);
+                if matches!(resolved, TypeExpr::Option { .. }) {
+                    return Ok(format!("{}{{}}", self.type_text(&resolved)));
+                }
+            }
             // `Paren` is semantically transparent: `({replicas: 2})` in a
             // map-value or slice-elem slot still has to inherit the expected
             // type's head, or the elided literal falls through to the

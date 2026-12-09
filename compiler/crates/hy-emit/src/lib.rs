@@ -675,6 +675,11 @@ pub struct Emitter {
     /// var → (shape-known dotted type, is_pointer): `var hits atomic.int64`
     /// / `hits *atomic.int64` — the MethodFunc receiver's address-of form.
     var_ty: BTreeMap<String, (String, bool)>,
+    /// var → rendered declared type for `var o option[int]` / `var m
+    /// map[string]option[int]` (issue #4793): `none` assigned to such a
+    /// slot lowers to the zero value instead of bare `none`. `var_ty`
+    /// cannot serve — it keeps only shape-table (dotted foreign) types.
+    var_type_names: BTreeMap<String, String>,
     /// Variables known to hold a pointer type in the current function frame.
     pointer_vars: BTreeSet<String>,
     /// Active O8 slot-loan variable → local alias names holding a pointer to that loan.
@@ -703,6 +708,7 @@ pub(crate) struct ScopeSnapshot {
     bindings: BTreeMap<String, BindingKind>,
     var_ty: BTreeMap<String, (String, bool)>,
     var_struct: BTreeMap<String, String>,
+    var_type_names: BTreeMap<String, String>,
     pointer_vars: BTreeSet<String>,
     loan_aliases: BTreeMap<String, BTreeSet<String>>,
 }
@@ -739,6 +745,7 @@ impl Emitter {
             struct_fields: BTreeMap::new(),
             var_struct: BTreeMap::new(),
             var_ty: BTreeMap::new(),
+            var_type_names: BTreeMap::new(),
             pointer_vars: BTreeSet::new(),
             loan_aliases: BTreeMap::new(),
             local_vars: BTreeSet::new(),
@@ -762,6 +769,7 @@ impl Emitter {
             bindings: self.bindings.clone(),
             var_ty: self.var_ty.clone(),
             var_struct: self.var_struct.clone(),
+            var_type_names: self.var_type_names.clone(),
             pointer_vars: self.pointer_vars.clone(),
             loan_aliases: self.loan_aliases.clone(),
         }
@@ -772,6 +780,7 @@ impl Emitter {
         self.bindings = saved.bindings;
         self.var_ty = saved.var_ty;
         self.var_struct = saved.var_struct;
+        self.var_type_names = saved.var_type_names;
         self.pointer_vars = saved.pointer_vars;
         self.loan_aliases = saved.loan_aliases;
     }
@@ -782,6 +791,7 @@ impl Emitter {
             self.bindings.remove(name);
             self.var_ty.remove(name);
             self.var_struct.remove(name);
+            self.var_type_names.remove(name);
             self.pointer_vars.remove(name);
             self.loan_aliases.remove(name);
             for aliases in self.loan_aliases.values_mut() {
@@ -1458,6 +1468,7 @@ impl Emitter {
         self.var_struct.clear();
         self.closure_shapes.clear();
         self.var_ty.clear();
+        self.var_type_names.clear();
         self.pointer_vars.clear();
         self.loan_aliases.clear();
         self.local_vars.clear();
@@ -1793,6 +1804,7 @@ impl Emitter {
             TypeExpr::Pointer { to, .. } => (base_ty_name(self.resolve_type_alias(to)), true),
             t => (base_ty_name(t), false),
         };
+        self.var_type_names.insert(name.to_string(), ty.render());
         let Some(base) = base else { return };
         if base.is_empty() {
             return;

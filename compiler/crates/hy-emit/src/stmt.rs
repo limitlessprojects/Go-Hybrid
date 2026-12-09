@@ -478,7 +478,14 @@ impl Emitter {
                     },
                     (Some(t), Some(v)) => {
                         self.hoist_tries_expr(v)?;
-                        let mut e = self.emit_expr(v, 0)?;
+                        // `var o option[T] = none` — the declared type IS the
+                        // expected type, so the zero-value lowering (issue
+                        // #4793) sees `option[T]{}` instead of bare `none`.
+                        let mut e = if matches!(Self::peel_parens(v), Expr::Ident { name, .. } if name == "none") {
+                            self.emit_expr_exp(v, 0, l.ty.as_ref())?
+                        } else {
+                            self.emit_expr(v, 0)?
+                        };
                         if matches!(alias, Some((_, true))) {
                             e = format!("&{}", e);
                         }
@@ -1654,7 +1661,17 @@ impl Emitter {
             .collect::<Result<Vec<_>, _>>()?;
         let mut vs = Vec::with_capacity(values.len());
         for (idx, v) in values.iter().enumerate() {
-            let e = self.emit_expr(v, 0)?;
+            // `m["a"] = none` / `o = none` — the target's declared type is
+            // the expected type, so the zero-value lowering (issue #4793)
+            // sees it instead of the bare `none` identifier Go refuses.
+            let e = if matches!(Self::peel_parens(v), Expr::Ident { name, .. } if name == "none") {
+                match self.assign_target_type(&targets[idx]) {
+                    Some(t) => self.emit_expr_exp(v, 0, Some(&t))?,
+                    None => self.emit_expr(v, 0)?,
+                }
+            } else {
+                self.emit_expr(v, 0)?
+            };
             if matches!(alias_assigns.get(idx), Some(Some((_, true)))) {
                 vs.push(format!("&{}", e));
             } else {
@@ -1663,6 +1680,59 @@ impl Emitter {
         }
         self.push(&format!("{} {} {}", ts.join(", "), op_text, vs.join(", ")));
         Ok(())
+    }
+
+    /// The declared type of an assignment target, when statically known:
+    /// a typed variable's declared type (`var o option[int]`,
+    /// `var m map[string]option[int]`), a user struct's declared field
+    /// type, or an ident-typed container's element/value type. Powers the
+    /// `none`-in-typed-slot lowering (issue #4793). The re-parse goes
+    /// through the parser because `register_var_ty` records the Go-spelled
+    /// shape; for the `none` slot question only the HYBRID spelling of the
+    /// container heads (`map[`, `[]`, `option[`) matters.
+    fn assign_target_type(&self, p: &Place) -> Option<TypeExpr> {
+        match &p.kind {
+            PlaceKind::Ident(name) => {
+                let declared = self.var_type_names.get(name)?;
+                let ty = Self::parse_hybrid_type(declared)?;
+                Some(ty)
+            }
+            PlaceKind::Index { base, .. } => {
+                let name = match &base.kind {
+                    PlaceKind::Ident(n) => n,
+                    _ => return None,
+                };
+                let declared = self.var_type_names.get(name)?;
+                let ty = Self::parse_hybrid_type(declared)?;
+                match self.n5_resolve_alias(&ty) {
+                    TypeExpr::Map { value, .. } | TypeExpr::Slice { elem: value, .. } => {
+                        Some(*value)
+                    }
+                    other => Some(other),
+                }
+            }
+            PlaceKind::Field { base, name } => {
+                let sn = self.user_struct_name_of_place(base)?;
+                let fields = self.n5_structs.get(sn)?;
+                let field = fields.iter().find(|f| f.name == *name)?;
+                Some(field.ty.clone())
+            }
+            PlaceKind::AddrOf { base } => self.assign_target_type(base),
+        }
+    }
+
+    /// Parse a recorded type spelling back to a TypeExpr. `register_var_ty`
+    /// stores the hy spelling verbatim when the type is Hybrid's own
+    /// (`option[T]`, `map[string]option[T]`); Go-normalized dotted names
+    /// re-parse too (the checker's names are already Hy-spelled).
+    fn parse_hybrid_type(s: &str) -> Option<TypeExpr> {
+        let src = format!("fn _hy_type_probe(_p {}) {{}}", s);
+        let file = hy_syntax::parse_file("hy_type_probe.hy", &src).ok()?;
+        let decl = file.decls.into_iter().next()?;
+        match decl {
+            hy_syntax::Decl::Fn(f) => f.params.into_iter().next().map(|p| p.ty),
+            _ => None,
+        }
     }
 
     /// A place in Go spelling. Field members on Foreign bindings normalize
@@ -2402,10 +2472,24 @@ impl Emitter {
                 self.push("return");
                 return Ok(());
             }
-            let vs = values
-                .iter()
-                .map(|v| self.emit_expr(v, 0))
-                .collect::<Result<Vec<_>, _>>()?;
+            let mut vs = Vec::with_capacity(values.len());
+            for v in values {
+                // The wrapper's `return` shares the plain path's lowering:
+                // `none` → the declared option result's zero value (issue
+                // #4793), not the bare identifier Go refuses.
+                if matches!(Self::peel_parens(v), Expr::Ident { name, .. } if name == "none") {
+                    match &self.cur_option_result {
+                        Some(opt) => vs.push(format!("{}{{}}", opt)),
+                        None => {
+                            return Err(EmitError::unsupported(
+                                "`return none` in a function whose result is not option[T]",
+                            ));
+                        }
+                    }
+                } else {
+                    vs.push(self.emit_expr(v, 0)?);
+                }
+            }
             self.push(&format!("return {}, nil", vs.join(", ")));
             return Ok(());
         }
@@ -2430,7 +2514,9 @@ impl Emitter {
         // fns whose error-returns shape is known (E3-capable fns).
         let mut vs = Vec::new();
         for (i, v) in values.iter().enumerate() {
-            if matches!(v, Expr::Ident { name, .. } if name == "none") {
+            // Parentheses are transparent here: `return (none)` is `return
+            // none` (issue #4793).
+            if matches!(Self::peel_parens(v), Expr::Ident { name, .. } if name == "none") {
                 match &self.cur_option_result {
                     Some(opt) => vs.push(format!("{}{{}}", opt)),
                     None => {
@@ -2439,7 +2525,7 @@ impl Emitter {
                         ));
                     }
                 }
-            } else if matches!(v, Expr::Ident { name, .. } if name == "_") {
+            } else if matches!(Self::peel_parens(v), Expr::Ident { name, .. } if name == "_") {
                 match &self.cur_fn_error_returns {
                     Some(zeros) if i < zeros.len() => {
                         let z = &zeros[i];
