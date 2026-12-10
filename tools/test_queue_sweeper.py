@@ -8,6 +8,8 @@ import contextlib
 from datetime import datetime, timedelta, timezone
 import importlib.util
 import io
+import json
+import tempfile
 from pathlib import Path
 import sys
 import unittest
@@ -178,6 +180,58 @@ class ReviewWindowPolicyTests(unittest.TestCase):
                 self.assertIn(f"review window ({window} days)", comment)
                 self.assertNotIn("20 days", comment)
 
+
+
+class FailClosedHardeningTests(unittest.TestCase):
+    def test_config_protected_numbers_fails_closed_on_missing_or_malformed(self):
+        with tempfile.TemporaryDirectory() as td:
+            missing = Path(td, "missing.json")
+            with self.assertRaises(OSError):
+                SWEEPER.config_protected_numbers(str(missing))
+
+            bad_json = Path(td, "bad.json")
+            bad_json.write_text("{not json", encoding="utf-8")
+            with self.assertRaises(json.JSONDecodeError):
+                SWEEPER.config_protected_numbers(str(bad_json))
+
+            bad_type = Path(td, "bad_type.json")
+            bad_type.write_text('{"wildcard_holds": ["123"]}', encoding="utf-8")
+            with self.assertRaises(ValueError):
+                SWEEPER.config_protected_numbers(str(bad_type))
+
+            good = Path(td, "good.json")
+            good.write_text('{"wildcard_holds": [10, 20], "drafts_parked": [30]}', encoding="utf-8")
+            self.assertEqual(SWEEPER.config_protected_numbers(str(good)), {10, 20, 30})
+
+    def test_non_positive_min_age_exits_2(self):
+        with patch.object(sys, "argv", ["queue_sweeper.py", "--min-age", "0"]):
+            with self.assertRaises(SystemExit) as cm:
+                SWEEPER.main()
+            self.assertEqual(cm.exception.code, 2)
+
+    def test_dry_run_handles_deleted_author_without_crash(self):
+        old_pr = {
+            "number": 999,
+            "title": "stale pr",
+            "user": None,
+            "labels": [],
+            "created_at": "2020-01-01T00:00:00Z",
+            "updated_at": "2020-01-01T00:00:00Z",
+        }
+        with patch.object(SWEEPER, "TOK", "tok"), \
+             patch.object(SWEEPER, "config_protected_numbers", return_value=set()), \
+             patch.object(SWEEPER, "api", return_value=(200, [old_pr])), \
+             patch.object(sys, "argv", ["queue_sweeper.py", "--dry"]):
+            SWEEPER.main()
+
+    def test_api_list_error_aborts_nonzero(self):
+        with patch.object(SWEEPER, "TOK", "tok"), \
+             patch.object(SWEEPER, "config_protected_numbers", return_value=set()), \
+             patch.object(SWEEPER, "api", return_value=(502, None)), \
+             patch.object(sys, "argv", ["queue_sweeper.py"]):
+            with self.assertRaises(SystemExit) as cm:
+                SWEEPER.main()
+            self.assertEqual(cm.exception.code, 1)
 
 if __name__ == "__main__":
     unittest.main()
