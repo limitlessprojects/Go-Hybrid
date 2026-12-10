@@ -759,7 +759,11 @@ impl Parser {
                 let params = self.parse_params()?;
                 self.expect_punct(")")?;
                 let mut results = Vec::new();
-                while self.is_type_start() && self.same_line_as_prev() {
+                if self.same_line_as_prev() && self.at_punct("(") {
+                    for r in self.parse_results()? {
+                        results.push(r.ty);
+                    }
+                } else if self.same_line_as_prev() && self.is_type_start() {
                     results.push(self.parse_type()?);
                 }
                 TypeExpr::Fn {
@@ -4596,3 +4600,36 @@ fn main() {
     }
 }
 
+
+#[cfg(test)]
+mod fn_type_multi_return_tests {
+    use super::*;
+
+    #[test]
+    fn parse_fn_type_with_parenthesized_multi_results() {
+        let src = "fn run(cb fn(x int) (int, error)) (int, error) { return cb(1) }\n";
+        let file = parse_file("t.hy", src).expect("fn type with parenthesized multi-results should parse");
+        let Decl::Fn(f) = &file.decls[0] else { panic!("expected fn decl") };
+        assert_eq!(f.params.len(), 1);
+        let TypeExpr::Fn { params, results, .. } = &f.params[0].ty else {
+            panic!("expected TypeExpr::Fn, got {:?}", f.params[0].ty);
+        };
+        assert_eq!(params.len(), 1);
+        assert_eq!(results.len(), 2);
+        assert_eq!(results[0].render(), "int");
+        assert_eq!(results[1].render(), "error");
+    }
+
+    #[test]
+    fn parse_struct_field_fn_type_with_parenthesized_results() {
+        let src = "struct handler {\n    decode fn(raw []byte) (string, error)\n}\n";
+        let file = parse_file("t.hy", src).expect("struct field fn type with multi-results should parse");
+        let Decl::Struct(s) = &file.decls[0] else { panic!("expected struct decl") };
+        let TypeExpr::Fn { results, .. } = &s.fields[0].ty else {
+            panic!("expected TypeExpr::Fn");
+        };
+        assert_eq!(results.len(), 2);
+        assert_eq!(results[0].render(), "string");
+        assert_eq!(results[1].render(), "error");
+    }
+}
