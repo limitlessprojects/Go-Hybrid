@@ -18,6 +18,11 @@
 # Idempotent: re-running upgrades in place.
 set -eu
 
+if [ "$#" -gt 0 ]; then
+    echo "install.sh: unexpected argument(s): $*" >&2
+    exit 2
+fi
+
 REPO="limitlessprojects/Go-Hybrid"
 VERSION="${HYB_VERSION:-}"           # pin a version, else latest
 INSTALL_DIR="${HYB_INSTALL_DIR:-$HOME/.hybrid}"
@@ -28,6 +33,12 @@ case "$INSTALL_DIR" in
     *) INSTALL_DIR="$PWD/$INSTALL_DIR" ;;
 esac
 case "$BIN_DIR" in /*) ;; *) BIN_DIR="$PWD/$BIN_DIR" ;; esac
+case "$INSTALL_DIR" in
+    /|//|///*) echo "install.sh: refusing to install into root directory '$INSTALL_DIR'" >&2; exit 2 ;;
+esac
+case "$BIN_DIR" in
+    /|//|///*) echo "install.sh: refusing to write launcher into root directory '$BIN_DIR'" >&2; exit 2 ;;
+esac
 
 # --- platform ---
 OS="$(uname -s)"
@@ -70,20 +81,26 @@ if [ -n "$VERSION" ]; then
     TAG="$VERSION"
 else
     echo "==> resolving latest release"
-    TAG="$(curl -fsSI "https://github.com/$REPO/releases/latest" 2>/dev/null \
-        | sed -n 's/^location:.*\/tag\/\(v[0-9A-Za-z._+-]*\).*/\1/ip' | head -1)"
+    TAG=""
+    if command -v curl >/dev/null 2>&1; then
+        TAG="$(curl -fsSI "https://github.com/$REPO/releases/latest" 2>/dev/null \
+            | sed -n 's/^location:.*\/tag\/\(v[0-9A-Za-z._+-]*\).*/\1/ip' | head -1 || true)"
+    fi
     if [ -z "$TAG" ]; then
         API_JSON="$(mktemp)"
+        trap 'rm -f "$API_JSON"' EXIT HUP INT TERM
         if fetch "https://api.github.com/repos/$REPO/releases/latest" "$API_JSON" 2>/dev/null; then
-            TAG="$(sed -n 's/.*"tag_name":[[:space:]]*"\([^"]*\)".*/\1/p' "$API_JSON" | head -1)"
+            TAG="$(sed -n 's/.*"tag_name":[[:space:]]*"\([^"]*\)".*/\1/p' "$API_JSON" | head -1 || true)"
         fi
         rm -f "$API_JSON"
+        trap - EXIT HUP INT TERM
     fi
     if [ -z "$TAG" ]; then
         echo "install.sh: could not resolve the latest release (network? rate limit?)" >&2
         echo "Pin one manually: HYB_VERSION=v0.1.0 sh install.sh" >&2
         exit 1
     fi
+    case "$TAG" in *[!a-zA-Z0-9._+-]* | .* | -* | *..*) echo "install.sh: invalid resolved release tag '$TAG'" >&2; exit 2 ;; esac
 fi
 echo "==> release: $TAG"
 
@@ -151,9 +168,16 @@ if [ "${#EXPECTED_SHA}" -ne 64 ] || [ "${EXPECTED_ASSET#\*}" != "$ASSET" ]; then
     echo "install.sh: invalid checksum record for $ASSET — aborting before installation" >&2
     exit 1
 fi
-( cd "$TMP" && sha256sum -c "$ASSET.sha256" >/dev/null 2>&1 ) \
-    || ( cd "$TMP" && shasum -a 256 -c "$ASSET.sha256" >/dev/null 2>&1 ) \
-    || { echo "install.sh: sha256 MISMATCH — aborting (do not use the download)" >&2; exit 1; }
+if command -v sha256sum >/dev/null 2>&1; then
+    ( cd "$TMP" && sha256sum -c "$ASSET.sha256" >/dev/null 2>&1 ) \
+        || { echo "install.sh: sha256 MISMATCH — aborting (do not use the download)" >&2; exit 1; }
+elif command -v shasum >/dev/null 2>&1; then
+    ( cd "$TMP" && shasum -a 256 -c "$ASSET.sha256" >/dev/null 2>&1 ) \
+        || { echo "install.sh: sha256 MISMATCH — aborting (do not use the download)" >&2; exit 1; }
+else
+    echo "install.sh: need sha256sum or shasum to verify release checksum" >&2
+    exit 1
+fi
 echo "==> sha256 verified"
 
 # --- extract ---
