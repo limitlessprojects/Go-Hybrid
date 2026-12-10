@@ -32,7 +32,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.error import HTTPError
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 from urllib.request import Request, urlopen
 
 CONFIG_PATH = Path(__file__).resolve().parent / "triage_config.json"
@@ -62,12 +62,18 @@ class Gh:
 
     def req(self, method, path, body=None):
         """Returns (status, parsed_json_or_None). Raises RateGuard on low quota."""
-        url = path if path.startswith("http") else API + path
+        if path.startswith("http"):
+            parsed = urlparse(path)
+            if parsed.scheme != "https" or parsed.hostname != "api.github.com":
+                raise ValueError("refusing to send GitHub token to non-API URL: %r" % (path,))
+            url = path
+        else:
+            url = API + path
         data = json.dumps(body).encode() if body is not None else None
         last_err = None
         for attempt in range(4):
             r = Request(url, data=data, method=method)
-            r.add_header("Authorization", "Bearer " + self.token)
+            r.add_unredirected_header("Authorization", "Bearer " + self.token)
             r.add_header("Accept", "application/vnd.github+json")
             r.add_header("X-GitHub-Api-Version", "2022-11-28")
             r.add_header("User-Agent", "go-hybrid-triage-bot")
@@ -384,9 +390,16 @@ def merge_gate(items, main_sha, top_k):
             elif "CONFLICT" in out or "Automatic merging failed" in out:
                 verdicts[n] = "MERGE-CONFLICT"
             else:
-                verdicts[n] = "MERGE-ERROR: " + out.strip().splitlines()[-1][:120]
+                lines = out.strip().splitlines()
+                tail = lines[-1][:120] if lines else ("exit %d" % r.returncode)
+                verdicts[n] = "MERGE-ERROR: " + tail
         except subprocess.CalledProcessError as e:
-            verdicts[n] = "SETUP-FAIL: " + (e.stderr or "")[-160:]
+            raw_err = e.stderr or b""
+            if isinstance(raw_err, bytes):
+                err_txt = raw_err.decode("utf-8", "replace")
+            else:
+                err_txt = str(raw_err)
+            verdicts[n] = "SETUP-FAIL: " + err_txt.strip()[-160:]
         finally:
             subprocess.run(["git", "-C", str(repo), "worktree", "remove", "--force", wt],
                            capture_output=True, timeout=60)
@@ -634,7 +647,7 @@ def cmd_board(args):
 
 # ---------------------------------------------------------------- main
 
-def main():
+def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--token-file", default=None)
@@ -666,9 +679,18 @@ def main():
     p.add_argument("--from-scan", default=None, help="reuse TRIAGE.json instead of re-fetching")
     p.set_defaults(fn=cmd_board)
 
-    args = ap.parse_args()
-    if args.cmd == "approve" and args.max is None:
-        args.max = load_cfg()["approve_max_per_run"]
+    args = ap.parse_args(argv)
+    if getattr(args, "jobs", 1) <= 0:
+        ap.error("--jobs must be >= 1")
+    if args.cmd == "scan" and args.verify < 0:
+        ap.error("--verify must be >= 0")
+    if args.cmd == "approve":
+        if args.max is None:
+            args.max = load_cfg()["approve_max_per_run"]
+        if args.max < 0:
+            ap.error("--max must be >= 0")
+    if args.cmd == "board" and args.pareto is not None and args.pareto <= 0:
+        ap.error("--pareto must be >= 1")
     if args.cmd == "labels":
         args.dry = not args.apply
     args.fn(args)
