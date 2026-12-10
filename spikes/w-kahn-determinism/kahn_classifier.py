@@ -56,31 +56,68 @@ class ProgramClassification:
 
 
 def strip_comments_and_strings(src: str) -> str:
-    """Strip line comments while preserving line structure and blanking string literals."""
-    out_lines = []
-    for line in src.splitlines():
-        in_str = False
-        in_raw = False
-        cleaned = []
-        i = 0
-        while i < len(line):
-            ch = line[i]
-            if ch == '`' and not in_str:
-                in_raw = not in_raw
-                cleaned.append(' ')
-            elif ch == '"' and not in_raw:
-                in_str = not in_str
-                cleaned.append(' ')
-            elif not in_str and not in_raw and line[i:i+2] == '//':
-                break
-            else:
-                if in_str or in_raw:
-                    cleaned.append(' ')
-                else:
-                    cleaned.append(ch)
+    """Strip line/block comments and blank string/raw-string literals while preserving newlines."""
+    out = []
+    in_str = False
+    in_raw = False
+    in_block = False
+    in_line = False
+    i = 0
+    n = len(src)
+    while i < n:
+        ch = src[i]
+        nxt = src[i + 1] if i + 1 < n else ""
+        if in_line:
+            if ch == "\n":
+                in_line = False
+                out.append("\n")
             i += 1
-        out_lines.append("".join(cleaned))
-    return "\n".join(out_lines)
+        elif in_block:
+            if ch == "*" and nxt == "/":
+                in_block = False
+                out.append("  ")
+                i += 2
+            else:
+                out.append("\n" if ch == "\n" else " ")
+                i += 1
+        elif in_raw:
+            if ch == "`":
+                in_raw = False
+                out.append(" ")
+            else:
+                out.append("\n" if ch == "\n" else " ")
+            i += 1
+        elif in_str:
+            if ch == "\\" and i + 1 < n:
+                out.append("  ")
+                i += 2
+            elif ch == '"':
+                in_str = False
+                out.append(" ")
+                i += 1
+            else:
+                out.append("\n" if ch == "\n" else " ")
+                i += 1
+        else:
+            if ch == "/" and nxt == "/":
+                in_line = True
+                i += 2
+            elif ch == "/" and nxt == "*":
+                in_block = True
+                out.append("  ")
+                i += 2
+            elif ch == "`":
+                in_raw = True
+                out.append(" ")
+                i += 1
+            elif ch == '"':
+                in_str = True
+                out.append(" ")
+                i += 1
+            else:
+                out.append(ch)
+                i += 1
+    return "".join(out)
 
 
 def parse_functions(code: str) -> Dict[str, Tuple[str, str]]:
@@ -132,7 +169,7 @@ def classify_hy_source(name: str, raw_src: str, category: str = "corpus") -> Pro
     uses_conc = bool(re.search(r"\b(task|select|chan)\b|<-", code))
 
     # 1. Check `managed` or `sync/atomic` (HYB-E3505)
-    if tier0 == "ACCEPT-MANAGED" or re.search(r"\bmanaged\s*\(", code):
+    if tier0 == "ACCEPT-MANAGED" or re.search(r"\bmanaged\s*(?:\(|\{)", code):
         diags.append(Diagnostic(
             "HYB-E3505",
             "KAHN-MANAGED",
