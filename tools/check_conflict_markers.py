@@ -77,10 +77,16 @@ def scan_file(path):
     hits = []
     open_start = None
     try:
-        with open(path, encoding="utf-8") as f:
+        # Use errors="replace" so a stray non-UTF-8 byte in a tracked text
+        # file cannot mask a real conflict block in the same file.
+        with open(path, encoding="utf-8", errors="replace") as f:
             for n, line in enumerate(f, 1):
-                stripped = line.rstrip("\n")
+                stripped = line.rstrip("\r\n")
+                if n == 1 and stripped.startswith("\ufeff"):
+                    stripped = stripped[1:]
                 if START_RE.match(stripped):
+                    if open_start is not None:
+                        hits.append(open_start)
                     open_start = (n, stripped)
                 elif END_RE.match(stripped) and open_start is not None:
                     hits.append(open_start)
@@ -88,7 +94,7 @@ def scan_file(path):
         # An unterminated `<<<<<<<` is still a marker that must not ship.
         if open_start is not None:
             hits.append(open_start)
-    except (UnicodeDecodeError, OSError):
+    except OSError:
         return []
     return hits
 
@@ -99,17 +105,23 @@ def scan_workflow_file(path):
     A workflow's top level is a mapping, so a non-blank line with zero
     indentation is only legal if it opens a key, is a comment, or is a
     document marker. Anything else — most often a shell line that fell out of
-    a `run: |` block — makes the whole workflow unparseable, which is the
+    a `run: |` block, a leading tab (forbidden for YAML indentation), or
+    non-UTF-8 bytes — makes the whole workflow unparseable, which is the
     failure this check exists to catch.
     """
     hits = []
     try:
         with open(path, encoding="utf-8") as f:
             for n, line in enumerate(f, 1):
-                stripped = line.rstrip("\n")
+                stripped = line.rstrip("\r\n")
+                if n == 1 and stripped.startswith("\ufeff"):
+                    stripped = stripped[1:]
                 if not stripped.strip():
                     continue
-                if stripped[0] in " \t":
+                if stripped[0] == " ":
+                    continue
+                if stripped[0] == "\t":
+                    hits.append((n, stripped))
                     continue
                 if (
                     stripped.startswith("#")
@@ -121,7 +133,9 @@ def scan_workflow_file(path):
                 if TOP_LEVEL_KEY_RE.match(stripped):
                     continue
                 hits.append((n, stripped))
-    except (UnicodeDecodeError, OSError):
+    except UnicodeDecodeError:
+        return [(1, "<non-UTF-8 workflow file>")]
+    except OSError:
         return []
     return hits
 
