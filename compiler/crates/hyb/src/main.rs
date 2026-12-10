@@ -1562,7 +1562,42 @@ pub(crate) fn extract_go_package_name(src: &str) -> Option<String> {
             break;
         }
     }
-    Some(after_sep[..end].to_string())
+    let name = &after_sep[..end];
+    // Go spec: PackageName must be a valid identifier and must not be the blank
+    // identifier `_` or a Go language keyword.
+    if name == "_"
+        || matches!(
+            name,
+            "break"
+                | "case"
+                | "chan"
+                | "const"
+                | "continue"
+                | "default"
+                | "defer"
+                | "else"
+                | "fallthrough"
+                | "for"
+                | "func"
+                | "go"
+                | "goto"
+                | "if"
+                | "import"
+                | "interface"
+                | "map"
+                | "package"
+                | "range"
+                | "return"
+                | "select"
+                | "struct"
+                | "switch"
+                | "type"
+                | "var"
+        )
+    {
+        return None;
+    }
+    Some(name.to_string())
 }
 
 /// Lay the chosen staticlib into a target lib/ directory under the name the
@@ -2376,6 +2411,33 @@ mod tests {
         assert_eq!(
             extract_go_package_name("package_not_keyword\n"),
             None
+        );
+    }
+
+    #[test]
+    fn extract_go_package_name_rejects_blank_identifier_and_go_keywords() {
+        assert_eq!(extract_go_package_name("package _\n"), None);
+        assert_eq!(extract_go_package_name("package /* c */ _\n"), None);
+        for kw in [
+            "break", "case", "chan", "const", "continue", "default", "defer", "else",
+            "fallthrough", "for", "func", "go", "goto", "if", "import", "interface", "map",
+            "package", "range", "return", "select", "struct", "switch", "type", "var",
+        ] {
+            let src = format!("package {kw}\n");
+            assert_eq!(
+                extract_go_package_name(&src),
+                None,
+                "Go keyword `{kw}` must not be accepted as a package name"
+            );
+        }
+        // Identifiers that merely start with `_` or a keyword remain valid.
+        assert_eq!(
+            extract_go_package_name("package _helper\n"),
+            Some("_helper".to_string())
+        );
+        assert_eq!(
+            extract_go_package_name("package funcutil\n"),
+            Some("funcutil".to_string())
         );
     }
 
