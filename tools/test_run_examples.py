@@ -203,5 +203,55 @@ class PackageModeExampleExitTests(unittest.TestCase):
         self.assertIn("FAIL 09-go-imports-hybrid (package build)", result.stdout)
 
 
+
+
+class ExampleValidationTests(unittest.TestCase):
+    run_example = ExampleExitTests.run_example
+    assert_result = ExampleExitTests.assert_result
+
+    def test_traversal_and_empty_example_names_fail_closed(self):
+        for bad in ("", ".", "..", "../examples/01-hello", "01-hello/.."):
+            with self.subTest(bad=bad):
+                res = self.run_example(example=bad)
+                self.assert_result(res, 1)
+                self.assertIn("invalid example name", res.stdout)
+
+    def test_unknown_emittable_example_fails_closed_without_building(self):
+        # Create a temporary example directory outside the emittable allowlist?
+        # Instead test against a nonexistent/unlisted name or symlink check:
+        # verify a missing/unknown name fails closed and never prints ALL PASS.
+        res = self.run_example(example="99-not-in-allowlist")
+        self.assert_result(res, 1)
+        self.assertNotIn("examples: ALL PASS", res.stdout)
+
+    def test_unlisted_example_with_program_hy_fails_without_invoking_hyb(self):
+        with tempfile.TemporaryDirectory(prefix="hybrid-unlisted-ex-") as td:
+            ex_dir = ROOT / "examples" / "_tmp_unlisted_410b"
+            try:
+                ex_dir.mkdir(exist_ok=False)
+                (ex_dir / "program.hy").write_text("fn main() {}\n", encoding="utf-8")
+                marker = Path(td) / "hyb-called"
+                hyb = Path(td) / "hyb"
+                hyb.write_text(
+                    f"#!{sys.executable}\nfrom pathlib import Path\n"
+                    f"Path({str(marker)!r}).write_text('called')\n",
+                    encoding="utf-8",
+                )
+                hyb.chmod(0o755)
+                res = subprocess.run(
+                    ["bash", str(ROOT / "tools" / "run_examples.sh"), "_tmp_unlisted_410b"],
+                    env={**os.environ, "HYB_BIN": str(hyb)},
+                    capture_output=True, text=True, encoding="utf-8", timeout=15,
+                )
+                self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+                self.assertIn("not in the MVP-0 emittable set", res.stdout)
+                self.assertFalse(marker.exists(), "hyb build must not be invoked for unlisted examples")
+            finally:
+                if ex_dir.exists():
+                    for child in ex_dir.iterdir():
+                        child.unlink()
+                    ex_dir.rmdir()
+
+
 if __name__ == "__main__":
     unittest.main()
