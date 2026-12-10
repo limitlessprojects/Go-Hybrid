@@ -510,5 +510,58 @@ class GuardMisuseTests(unittest.TestCase):
     def test_start_directory_escaping_repo_root_is_rejected(self):
         self.assertEqual(self.run_main("python3 -m unittest discover -s .. -p 'test_*.py'\n", ["tools/test_x.py"]), 1)
 
+
+
+class HardeningTests(unittest.TestCase):
+    def test_missing_workflow_exits_two(self):
+        with tempfile.TemporaryDirectory() as td:
+            original = guard.sys.argv
+            guard.sys.argv = [
+                "check_test_registration.py",
+                "--workflow", str(Path(td) / "missing.yml"),
+                "--root", td,
+            ]
+            try:
+                with contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(guard.main(), 2)
+            finally:
+                guard.sys.argv = original
+
+    def test_non_utf8_workflow_exits_two(self):
+        with tempfile.TemporaryDirectory() as td:
+            wf = Path(td) / "ci.yml"
+            wf.write_bytes(b"\xff\xfeinvalid")
+            original = guard.sys.argv
+            guard.sys.argv = ["check_test_registration.py", "--workflow", str(wf), "--root", td]
+            try:
+                with contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(guard.main(), 2)
+            finally:
+                guard.sys.argv = original
+
+    def test_comment_mentioning_tests_does_not_bypass_empty_workflow_guard(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "tools").mkdir()
+            (root / "tools" / "test_x.py").write_text("", encoding="utf-8")
+            wf = root / "ci.yml"
+            wf.write_text("# tests will be added later\npython3 -m py_compile tools/job.py\n", encoding="utf-8")
+            original = guard.sys.argv
+            guard.sys.argv = ["check_test_registration.py", "--workflow", str(wf), "--root", td]
+            try:
+                with contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(guard.main(), 2)
+            finally:
+                guard.sys.argv = original
+
+    def test_attached_short_flags_parsed_in_discover(self):
+        disc = guard.registered_discoveries("python3 -m unittest discover -stools -ptest_x.py\n")
+        self.assertEqual(disc, [("tools", "test_x.py")])
+
+    def test_flag_value_not_reinterpreted_as_option(self):
+        disc = guard.registered_discoveries("python3 -m unittest discover -s -p -p test_x.py\n")
+        self.assertEqual(disc, [("-p", "test_x.py")])
+
+
 if __name__ == "__main__":
     unittest.main()

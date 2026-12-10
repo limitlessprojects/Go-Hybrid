@@ -227,15 +227,29 @@ def registered_discoveries(workflow_text):
         if arguments[:3] != ["-m", "unittest", "discover"]:
             continue
         start, pattern = ".", None
-        for index, argument in enumerate(arguments[3:], 3):
+        index = 3
+        while index < len(arguments):
+            argument = arguments[index]
             if argument in ("-s", "--start-directory") and index + 1 < len(arguments):
                 start = arguments[index + 1]
+                index += 2
             elif argument in ("-p", "--pattern") and index + 1 < len(arguments):
                 pattern = arguments[index + 1]
+                index += 2
             elif argument.startswith("--start-directory="):
                 start = argument.split("=", 1)[1]
+                index += 1
             elif argument.startswith("--pattern="):
                 pattern = argument.split("=", 1)[1]
+                index += 1
+            elif argument.startswith("-s") and len(argument) > 2:
+                start = argument[2:]
+                index += 1
+            elif argument.startswith("-p") and len(argument) > 2:
+                pattern = argument[2:]
+                index += 1
+            else:
+                index += 1
         if pattern is not None:
             discoveries.append((start, pattern))
     return discoveries
@@ -279,7 +293,11 @@ def find_test_files(root, directory):
     """Repo-relative paths of every test_*.py under root/directory."""
     found = []
     base_dir = os.path.join(root, directory)
-    for base, _dirs, files in os.walk(base_dir):
+    if not os.path.exists(base_dir):
+        return found
+    def _raise_walk_error(err):
+        raise err
+    for base, _dirs, files in os.walk(base_dir, onerror=_raise_walk_error):
         for filename in files:
             if filename.startswith("test_") and filename.endswith(".py"):
                 rel = os.path.relpath(os.path.join(base, filename), root)
@@ -311,18 +329,34 @@ def main():
                     help="repository root holding the test directories")
     args = ap.parse_args()
 
-    with open(args.workflow, encoding="utf-8") as handle:
-        workflow_text = handle.read()
+    try:
+        with open(args.workflow, encoding="utf-8") as handle:
+            workflow_text = handle.read()
+    except (OSError, UnicodeDecodeError) as exc:
+        print(f"REGISTRATION CHECK ERROR: cannot read workflow {args.workflow}: {exc}",
+              file=sys.stderr)
+        return 2
 
     patterns = registered_patterns(workflow_text)
-    found = (find_test_files(args.root, DISCOVER_DIR)
-             + [t for d in DIRECT_DIRS for t in find_test_files(args.root, d)])
+    try:
+        found = (find_test_files(args.root, DISCOVER_DIR)
+                 + [t for d in DIRECT_DIRS for t in find_test_files(args.root, d)])
+    except OSError as exc:
+        print(f"REGISTRATION CHECK ERROR: cannot scan test directories under {args.root}: {exc}",
+              file=sys.stderr)
+        return 2
     if not found:
         print(f"REGISTRATION CHECK ERROR: no test_*.py found under "
               f"{args.root} ({DISCOVER_DIR}/ or {', '.join(DIRECT_DIRS)}/)",
               file=sys.stderr)
         return 2
-    if not patterns and not any(d in workflow_text for d in DIRECT_DIRS):
+    has_direct_cmd = any(
+        arguments and any(
+            arguments[0].startswith((d + "/", "./" + d + "/")) for d in DIRECT_DIRS
+        )
+        for arguments in python_commands(workflow_text)
+    )
+    if not patterns and not has_direct_cmd:
         print(f"REGISTRATION CHECK ERROR: {args.workflow} references no test at "
               "all; the guard cannot verify anything", file=sys.stderr)
         return 2
