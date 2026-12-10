@@ -1190,11 +1190,11 @@ impl<'a> Checker<'a> {
         reported_backedge: &mut HashSet<String>,
         in_managed: &dyn Fn(usize) -> bool,
     ) {
-        if matches!(
+        let tail_exits = matches!(
             loop_body.stmts.last(),
             Some(hy_syntax::Stmt::Break { .. } | hy_syntax::Stmt::Return { .. })
-        ) && !Self::has_continue_after_loop_move(loop_body, st, pre_moved, outer_depth)
-        {
+        );
+        if tail_exits && !block_has_continue_for_loop(loop_body) {
             return;
         }
 
@@ -1208,6 +1208,10 @@ impl<'a> Checker<'a> {
         }
 
         self.check_loop_backedge_replay(&iter_st, loop_stmts, events, in_managed);
+
+        if tail_exits && !Self::has_continue_after_loop_move(loop_body, st, pre_moved, outer_depth) {
+            return;
+        }
 
         let popped_st = iter_st.clone();
         let mut any_loop_carried = false;
