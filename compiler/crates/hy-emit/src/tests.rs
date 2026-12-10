@@ -3119,3 +3119,20 @@ fn utf8_byte_escapes_emit_exact_utf8_strings_issue_1199() {
         go
     );
 }
+
+#[test]
+fn generic_struct_lit_with_nested_multi_arg_type_propagates_expected_field_types() {
+    let go = emit(
+        "struct pair[a any, b any] {\n    first a\n    second b\n}\nstruct box[k any, v any] {\n    meta k\n    val v\n}\nfn main() {\n    b := box[pair[int, string], pair[string, int]]{\n        meta: {first: 1, second: \"ok\"},\n        val: {first: \"two\", second: 2},\n    }\n    _ = b\n}\n",
+    );
+    assert!(
+        go.contains("meta: pair[int, string]{first: 1, second: \"ok\"}"),
+        "expected elided struct literal to inherit substituted nested generic type:\n{}",
+        go
+    );
+    assert!(
+        go.contains("val: pair[string, int]{first: \"two\", second: 2}"),
+        "expected second elided struct literal to inherit substituted nested generic type:\n{}",
+        go
+    );
+}

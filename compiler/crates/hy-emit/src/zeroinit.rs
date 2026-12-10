@@ -138,7 +138,16 @@ impl Emitter {
         }
         let (params, fields) = self.n5_generic_structs.get(head)?;
         let args_str = name.strip_prefix(head)?.strip_prefix('[')?.strip_suffix(']')?;
-        let src = format!("fn _f({}) {{}}\n", args_str.split(',').enumerate().map(|(idx, a)| format!("_p{idx} {}", a.trim())).collect::<Vec<_>>().join(", "));
+        let type_args = split_top_level_type_args(args_str);
+        let src = format!(
+            "fn _f({}) {{}}\n",
+            type_args
+                .iter()
+                .enumerate()
+                .map(|(idx, a)| format!("_p{idx} {}", a.trim()))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
         let Decl::Fn(func) = parse_file("n5.hy", &src).ok()?.decls.into_iter().next()? else { return None };
         (func.params.len() == params.len()).then(|| {
             let arg_tys: Vec<TypeExpr> = func.params.into_iter().map(|p| p.ty).collect();
@@ -206,4 +215,31 @@ impl Emitter {
         }
         cur
     }
+}
+
+fn split_top_level_type_args(s: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut depth_bracket = 0usize;
+    let mut depth_paren = 0usize;
+    let mut depth_brace = 0usize;
+    let mut start = 0usize;
+    for (idx, ch) in s.char_indices() {
+        match ch {
+            '[' => depth_bracket += 1,
+            ']' => depth_bracket = depth_bracket.saturating_sub(1),
+            '(' => depth_paren += 1,
+            ')' => depth_paren = depth_paren.saturating_sub(1),
+            '{' => depth_brace += 1,
+            '}' => depth_brace = depth_brace.saturating_sub(1),
+            ',' if depth_bracket == 0 && depth_paren == 0 && depth_brace == 0 => {
+                parts.push(&s[start..idx]);
+                start = idx + 1;
+            }
+            _ => {}
+        }
+    }
+    if start <= s.len() {
+        parts.push(&s[start..]);
+    }
+    parts
 }
