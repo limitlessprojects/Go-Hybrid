@@ -32,7 +32,7 @@ import sys
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_CORPUS = os.path.join(REPO_ROOT, "tests", "checker-corpus")
-DEFAULT_BIN = os.path.join(os.environ.get("CARGO_TARGET_DIR", "/home/z/go-hybrid-target"), "debug", "hyb")
+DEFAULT_BIN = os.path.join(os.environ.get("CARGO_TARGET_DIR") or "/home/z/go-hybrid-target", "debug", "hyb")
 
 VERDICT_RE = re.compile(
     r"^//[ \t]*EXPECTED-VERDICT:[ \t]*(ACCEPT-MANAGED|ACCEPT|REJECT)"
@@ -250,9 +250,23 @@ def main():
     # FileNotFoundError when PATH carries no such binary at all.
     args.bin = os.path.abspath(args.bin)
 
-    files = sorted(
-        f for f in os.listdir(args.corpus) if f.endswith(".hy")
-    )
+    if not os.path.isdir(args.corpus):
+        print(f"error: corpus directory not found: {args.corpus}", file=sys.stderr)
+        return 2
+    try:
+        entries = sorted(os.listdir(args.corpus))
+    except OSError as e:
+        print(f"error: cannot read corpus directory {args.corpus}: {e}", file=sys.stderr)
+        return 2
+    files = []
+    for f in entries:
+        if not f.endswith(".hy"):
+            continue
+        full = os.path.join(args.corpus, f)
+        if not os.path.isfile(full):
+            print(f"error: corpus entry is not a regular file: {full}", file=sys.stderr)
+            return 2
+        files.append(f)
     if not files:
         print(f"error: no .hy files in {args.corpus}", file=sys.stderr)
         return 2
@@ -272,8 +286,8 @@ def main():
         try:
             expected = read_expected(path)
             expected_code = read_expected_diagnostic(path, expected)
-        except ValueError as e:
-            print(str(e), file=sys.stderr)
+        except (ValueError, OSError, UnicodeDecodeError) as e:
+            print(f"corpus error: cannot read {path}: {e}", file=sys.stderr)
             return 2
         expected_diagnostics[fname] = expected_code
         if expected is None:
