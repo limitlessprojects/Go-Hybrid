@@ -19,6 +19,8 @@ class BoundedShardArena:
     """Explicit bounded borrow/release arena with per-P shards and generation-counter safety."""
 
     def __init__(self, num_shards: int = 4, slots_per_class: int = 8) -> None:
+        if num_shards < 1 or slots_per_class < 1:
+            raise ValueError("num_shards and slots_per_class must be >= 1")
         self.num_shards = num_shards
         self.slots_per_class = slots_per_class
         self.generations: Dict[Tuple[int, int, int], int] = {}
@@ -32,12 +34,18 @@ class BoundedShardArena:
                     self.in_use[(s, c, idx)] = False
 
     def select_class(self, requested_bytes: int) -> int | None:
+        if requested_bytes <= 0:
+            return None
         for c in SIZE_CLASSES:
             if requested_bytes <= c:
                 return c
         return None
 
     def borrow(self, shard_id: int, requested_bytes: int) -> Tuple[bool, str, ArenaHandle | None]:
+        if shard_id < 0:
+            return False, "W1937_ERR_INVALID_SHARD", None
+        if requested_bytes <= 0:
+            return False, "W1937_ERR_INVALID_SIZE", None
         sc = self.select_class(requested_bytes)
         if sc is None:
             return False, "W1937_ERR_OVERSIZED_ALLOC", None
