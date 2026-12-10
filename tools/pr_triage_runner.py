@@ -38,8 +38,21 @@ from datetime import datetime, timezone
 
 REPO = "limitlessprojects/Go-Hybrid"
 TOKEN = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
-if not TOKEN:
-    sys.exit("GH_TOKEN missing")
+
+def _require_token():
+    tok = TOKEN or os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
+    if not tok:
+        raise SystemExit("GH_TOKEN missing")
+    return tok
+
+def _parse_reset_wait(reset, default_wait, max_wait):
+    if reset is None:
+        return min(default_wait, max_wait)
+    try:
+        reset_ts = int(str(reset).strip())
+    except ValueError:
+        return min(default_wait, max_wait)
+    return min(max(20, reset_ts - int(time.time()) + 2), max_wait)
 
 PROTECTED_LABELS = {"triage:wildcard-hold", "triage:pareto", "triage:keep"}
 MIN_AGE = float(os.environ.get("TRIAGE_MIN_AGE_DAYS", "5"))
@@ -63,15 +76,27 @@ def _config_file():
 def config_protected():
     global _config
     if _config is None:
-        _config = set()
         path = _config_file()
+        if not path:
+            _config = set()
+            return _config
         try:
-            if path:
-                with open(path) as f:
-                    cfg = json.load(f)
-                _config = set(cfg.get("wildcard_holds", [])) | set(cfg.get("drafts_parked", []))
-        except Exception as e:
-            print(f"  (config unreadable: {e})")
+            with open(path, encoding="utf-8") as f:
+                cfg = json.load(f)
+        except (OSError, json.JSONDecodeError) as e:
+            raise RuntimeError(f"triage_config.json unreadable or invalid ({path}): {e}") from e
+        if not isinstance(cfg, dict):
+            raise RuntimeError(f"triage_config.json must be a JSON object ({path})")
+        protected = set()
+        for key in ("wildcard_holds", "drafts_parked"):
+            vals = cfg.get(key, [])
+            if not isinstance(vals, list):
+                raise RuntimeError(f"triage_config.json field {key!r} must be a list ({path})")
+            for item in vals:
+                if type(item) is not int or item <= 0:
+                    raise RuntimeError(f"triage_config.json field {key!r} has invalid PR number: {item!r}")
+                protected.add(item)
+        _config = protected
     return _config
 
 rest_used = 0
@@ -81,8 +106,9 @@ def rest(path, method="GET", body=None):
     if rest_used >= MAX_REST_BUDGET:
         raise SystemExit("REST budget exhausted — stopping to stay safe")
     data = json.dumps(body).encode() if body is not None else None
+    tok = _require_token()
     req = urllib.request.Request(f"https://api.github.com{path}", method=method, data=data,
-        headers={"Authorization": f"token {TOKEN}", "User-Agent": "pr-triage-runner",
+        headers={"Authorization": f"token {tok}", "User-Agent": "pr-triage-runner",
                  "Accept": "application/vnd.github+json"})
     for i in range(4):
         try:
@@ -93,10 +119,10 @@ def rest(path, method="GET", body=None):
         except urllib.error.HTTPError as e:
             rest_used += 1
             if e.code in (403, 429):
-                reset = e.headers.get("X-RateLimit-Reset")
-                wait = max(20, int(reset) - int(time.time()) + 2) if reset else 300
-                print(f"  rate-limited on {path}, sleeping {min(wait, 900)}s", flush=True)
-                time.sleep(min(wait, 900)); continue
+                reset = e.headers.get("X-RateLimit-Reset") if e.headers else None
+                wait = _parse_reset_wait(reset, 300, 900)
+                print(f"  rate-limited on {path}, sleeping {wait}s", flush=True)
+                time.sleep(wait); continue
             if e.code >= 500:
                 time.sleep(8 * (i + 1)); continue
             return e.code, None
@@ -115,9 +141,9 @@ def gql(query, variables):
                 return json.loads(r.read())
         except urllib.error.HTTPError as e:
             if e.code in (403, 429, 502, 503):
-                reset = e.headers.get("X-RateLimit-Reset")
-                wait = max(20, int(reset) - int(time.time()) + 2) if reset else 120
-                time.sleep(min(wait, 600)); continue
+                reset = e.headers.get("X-RateLimit-Reset") if e.headers else None
+                wait = _parse_reset_wait(reset, 120, 600)
+                time.sleep(wait); continue
             raise
         except Exception:
             time.sleep(10 * (i + 1))
@@ -215,7 +241,8 @@ def main():
     ap.add_argument("--label-only", action="store_true", help="skip closes even if evidence exists")
     args = ap.parse_args()
 
-    with open(args.survey) as f: prs = json.load(f)
+    _require_token()
+    with open(args.survey, encoding="utf-8") as f: prs = json.load(f)
     now = datetime.now(timezone.utc)
     for p in prs:
         p["_age_days"] = round((now - datetime.fromisoformat(p["createdAt"].replace("Z", "+00:00"))).total_seconds()/86400, 1)
@@ -258,6 +285,10 @@ def main():
         if live.get("state") != "open":
             print(f"  #{num} already {live.get('state')} -> skip (idempotent)")
             continue
+        live_labels = {lbl.get("name") for lbl in (live.get("labels") or []) if isinstance(lbl, dict)}
+        if live_labels & PROTECTED_LABELS:
+            print(f"  #{num} protected label added live ({sorted(live_labels & PROTECTED_LABELS)}) -> skip")
+            continue
         if reopened_recently(num):
             print(f"  #{num} reopened within window -> survive"); continue
         author = (p.get("author") or {}).get("login") or ""
@@ -266,12 +297,16 @@ def main():
             summary["closes"].append({"number": num, "evidence": ev, "skipped": "author-active"}); continue
         body = reply_for(p, ev)
         print(f"  #{num} CLOSE not_planned ev={ev} age={p['_age_days']}d idle={p['_idle_days']}d ci={p['_ci_rollup']} | {p['title'][:55]}")
-        if args.dry:
-            summary["closes"].append({"number": num, "evidence": ev, "dry": True}); acted += 1; continue
+        if args.dry or args.label_only:
+            summary["closes"].append({"number": num, "evidence": ev, "dry": True, "label_only": args.label_only}); acted += 1; continue
         st, _ = rest(f"/repos/{REPO}/issues/{num}/comments", "POST", {"body": body})
+        if st != 201:
+            print(f"     comment failed (http={st}) -> aborting close (hard rule 4: no silent closes)")
+            summary["closes"].append({"number": num, "evidence": ev, "ok": False, "http": (st, None)})
+            continue
         # state_reason lives on the Issues API, not the pulls API
         st2, _ = rest(f"/repos/{REPO}/issues/{num}", "PATCH", {"state": "closed", "state_reason": "not_planned"})
-        ok = st == 201 and st2 == 200
+        ok = st2 == 200
         if ok: acted += 1
         summary["closes"].append({"number": num, "evidence": ev, "ok": ok, "http": (st, st2)})
         print(f"     reply={st} close={st2}")
