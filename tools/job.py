@@ -26,6 +26,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.parse
 import urllib.request
 
 REPO_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -77,9 +78,32 @@ def resolve_head():
     return out.strip()
 
 
+_WORKFLOW_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+_SHA_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
+_LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
+
+
+def _validate_slug(slug):
+    if not isinstance(slug, str) or not slug or slug.startswith("-"):
+        print("invalid kaggle kernel slug: {!r}".format(slug), file=sys.stderr)
+        sys.exit(2)
+    return slug
+
+
+def _is_safe_archive_url(url):
+    if not isinstance(url, str) or not url:
+        return False
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme == "https" and parsed.hostname:
+        return True
+    if parsed.scheme == "http" and parsed.hostname in _LOOPBACK_HOSTS:
+        return True
+    return False
+
+
 def kaggle_slug():
     with open(META) as f:
-        return json.load(f)["id"]
+        return _validate_slug(json.load(f)["id"])
 
 
 # ---------------------------------------------------------------- kaggle tier
@@ -139,7 +163,7 @@ def kaggle_submit(jobdir):
 
 
 def kaggle_status(slug=None):
-    slug = slug or kaggle_slug()
+    slug = _validate_slug(slug) if slug is not None else kaggle_slug()
     rc, out = sh("{} kernels status {}".format(shlex.quote(KAGGLE_CLI), shlex.quote(slug)), timeout=60)
     print(out)
     if rc != 0:
@@ -162,7 +186,7 @@ def kaggle_wait(minutes, slug=None):
 
     Exit codes: 0 = COMPLETE, 1 = kernel error/cancel, 2 = timeout.
     """
-    slug = slug or kaggle_slug()
+    slug = _validate_slug(slug) if slug is not None else kaggle_slug()
     deadline = time.time() + minutes * 60
     saw_active = False
     state, polls = "?", 0
@@ -206,7 +230,7 @@ def kaggle_fetch(jobdir, slug=None):
     Returns 0 on success, 1 when nothing was promoted (the documented
     exit-code contract; the raw CLI status is reported in the message).
     """
-    slug = slug or kaggle_slug()
+    slug = _validate_slug(slug) if slug is not None else kaggle_slug()
     raw = os.path.join(jobdir, "result", "raw")
     os.makedirs(raw, exist_ok=True)
     try:
@@ -305,6 +329,15 @@ def kaggle_fetch(jobdir, slug=None):
 
 # --------------------------------------------------------------- actions tier
 def actions_dispatch(workflow, sha, jobname, shards, maxparallel):
+    if not isinstance(workflow, str) or not _WORKFLOW_RE.match(workflow) or ".." in workflow:
+        print("actions dispatch requires a safe workflow name", file=sys.stderr)
+        sys.exit(2)
+    if not isinstance(sha, str) or not _SHA_RE.match(sha):
+        print("actions dispatch requires a valid hex commit sha", file=sys.stderr)
+        sys.exit(2)
+    if not isinstance(jobname, str) or not jobname.strip() or any(c.isspace() for c in jobname):
+        print("actions dispatch requires a non-empty job name without whitespace", file=sys.stderr)
+        sys.exit(2)
     data = {"ref": "main", "inputs": {"sha": sha, "job": jobname,
                                        "shards": str(shards), "max-parallel": str(maxparallel)}}
     gh_api("/repos/limitlessprojects/Go-Hybrid/actions/workflows/{}.yml/dispatches".format(workflow), data, method="POST")
@@ -365,9 +398,12 @@ def actions_fetch(run_id, jobdir):
         if not isinstance(name, str) or not name or "/" in name or "\\" in name or name in (".", ".."):
             print("actions fetch: refusing unsafe artifact name {!r}".format(name), file=sys.stderr)
             return 1
-        url = a["archive_download_url"]
+        url = a.get("archive_download_url")
+        if not _is_safe_archive_url(url):
+            print("actions fetch: refusing unsafe archive_download_url {!r}".format(url), file=sys.stderr)
+            return 1
         dest = os.path.abspath(os.path.join(result_dir, name + ".zip"))
-        if os.path.dirname(dest) != result_dir:
+        if os.path.dirname(dest) != result_dir or os.path.islink(dest):
             print("actions fetch: refusing unsafe artifact destination {!r}".format(dest), file=sys.stderr)
             return 1
         req = urllib.request.Request(url)
@@ -388,7 +424,7 @@ def actions_fetch(run_id, jobdir):
         finally:
             if temporary is not None and os.path.exists(temporary):
                 os.remove(temporary)
-        print("artifact {} ({} bytes) -> {}".format(a["name"], a["size_in_bytes"], dest))
+        print("artifact {} ({} bytes) -> {}".format(a["name"], a.get("size_in_bytes", len(data)), dest))
     return 0
 
 
