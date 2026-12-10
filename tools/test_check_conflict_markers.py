@@ -256,5 +256,60 @@ class CliTests(unittest.TestCase):
             self.assertIn("conflict marker", res.stderr.lower())
 
 
+    def test_nested_start_markers_report_both(self):
+        with tempfile.TemporaryDirectory() as td:
+            f = Path(td, "nested.rs")
+            f.write_text(
+                "<<<<<<< HEAD\na\n<<<<<<< other\nb\n>>>>>>> main\n",
+                encoding="utf-8",
+            )
+            hits = list(MOD.scan(td))
+            self.assertEqual(len(hits), 2)
+            self.assertEqual([h[1] for h in hits], [1, 3])
+
+    def test_non_utf8_text_file_fails_closed(self):
+        with tempfile.TemporaryDirectory() as td:
+            Path(td, "bad.py").write_bytes(b"\xff\xfeinvalid utf8\n")
+            res = self._run(td)
+            self.assertEqual(res.returncode, 1)
+            self.assertIn("bad.py", res.stderr)
+            self.assertIn("unreadable", res.stderr.lower())
+
+    def test_non_utf8_workflow_file_fails_closed(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td, ".github", "workflows")
+            d.mkdir(parents=True)
+            Path(d, "ci.yml").write_bytes(b"name: ci\n\xff\xfe\n")
+            res = self._run(td)
+            self.assertEqual(res.returncode, 1)
+            self.assertIn("ci.yml", res.stderr)
+
+    def test_invalid_yaml_document_marker_prefix_is_rejected(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td, ".github", "workflows")
+            d.mkdir(parents=True)
+            Path(d, "ci.yml").write_text(
+                "---not-a-doc-marker\nname: ci\non: push\njobs: {}\n",
+                encoding="utf-8",
+            )
+            res = self._run(td)
+            self.assertEqual(res.returncode, 1)
+            self.assertIn("ci.yml", res.stderr)
+
+    def test_unreadable_directory_fails_closed(self):
+        if os.geteuid() == 0:
+            self.skipTest("root bypasses chmod 000")
+        with tempfile.TemporaryDirectory() as td:
+            sub = Path(td, "locked")
+            sub.mkdir()
+            Path(sub, "a.py").write_text("<<<<<<< HEAD\n", encoding="utf-8")
+            os.chmod(sub, 0o000)
+            try:
+                res = self._run(td)
+                self.assertEqual(res.returncode, 1)
+                self.assertIn("locked", res.stderr)
+            finally:
+                os.chmod(sub, 0o700)
+
 if __name__ == "__main__":
     unittest.main()

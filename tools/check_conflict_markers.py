@@ -59,6 +59,7 @@ WORKFLOW_EXT = ".yml"
 TOP_LEVEL_KEY_RE = re.compile(
     r"^(?:[A-Za-z_][A-Za-z0-9_.\-]*|'[^'\n]+'|\"[^\"\n]+\")\s*:"
 )
+DOC_MARKER_RE = re.compile(r"^(?:---|\.\.\.)(?:\s|$)")
 
 
 def is_text_candidate(path):
@@ -72,24 +73,24 @@ def scan_file(path):
     """Return [(line_no, line)] for conflict blocks in one file.
 
     A block is a `<<<<<<<` line and the first following `>>>>>>>` line; the
-    start line is reported (the block itself is the evidence).
+    start line is reported (the block itself is the evidence). Raises
+    OSError or UnicodeDecodeError if the file cannot be read as UTF-8.
     """
     hits = []
     open_start = None
-    try:
-        with open(path, encoding="utf-8") as f:
-            for n, line in enumerate(f, 1):
-                stripped = line.rstrip("\n")
-                if START_RE.match(stripped):
-                    open_start = (n, stripped)
-                elif END_RE.match(stripped) and open_start is not None:
+    with open(path, encoding="utf-8") as f:
+        for n, line in enumerate(f, 1):
+            stripped = line.rstrip("\r\n")
+            if START_RE.match(stripped):
+                if open_start is not None:
                     hits.append(open_start)
-                    open_start = None
-        # An unterminated `<<<<<<<` is still a marker that must not ship.
-        if open_start is not None:
-            hits.append(open_start)
-    except (UnicodeDecodeError, OSError):
-        return []
+                open_start = (n, stripped)
+            elif END_RE.match(stripped) and open_start is not None:
+                hits.append(open_start)
+                open_start = None
+    # An unterminated `<<<<<<<` is still a marker that must not ship.
+    if open_start is not None:
+        hits.append(open_start)
     return hits
 
 
@@ -100,29 +101,26 @@ def scan_workflow_file(path):
     indentation is only legal if it opens a key, is a comment, or is a
     document marker. Anything else — most often a shell line that fell out of
     a `run: |` block — makes the whole workflow unparseable, which is the
-    failure this check exists to catch.
+    failure this check exists to catch. Raises OSError or UnicodeDecodeError
+    if the workflow file cannot be read as UTF-8.
     """
     hits = []
-    try:
-        with open(path, encoding="utf-8") as f:
-            for n, line in enumerate(f, 1):
-                stripped = line.rstrip("\n")
-                if not stripped.strip():
-                    continue
-                if stripped[0] in " \t":
-                    continue
-                if (
-                    stripped.startswith("#")
-                    or stripped.startswith("---")
-                    or stripped.startswith("...")
-                    or stripped.startswith("%")
-                ):
-                    continue
-                if TOP_LEVEL_KEY_RE.match(stripped):
-                    continue
-                hits.append((n, stripped))
-    except (UnicodeDecodeError, OSError):
-        return []
+    with open(path, encoding="utf-8") as f:
+        for n, line in enumerate(f, 1):
+            stripped = line.rstrip("\r\n")
+            if not stripped.strip():
+                continue
+            if stripped[0] in " \t":
+                continue
+            if (
+                stripped.startswith("#")
+                or DOC_MARKER_RE.match(stripped)
+                or stripped.startswith("%")
+            ):
+                continue
+            if TOP_LEVEL_KEY_RE.match(stripped):
+                continue
+            hits.append((n, stripped))
     return hits
 
 
@@ -137,19 +135,38 @@ def _is_workflow(path):
 def scan(root):
     """Yield (relpath, line_no, line, kind) for every structural defect.
 
-    `kind` is "marker" for a conflict block or "workflow" for a column-zero
-    line that cannot parse as workflow YAML.
+    `kind` is "marker" for a conflict block, "workflow" for a column-zero
+    line that cannot parse as workflow YAML, or "unreadable" for a tracked
+    text/workflow file or directory that could not be read as UTF-8.
     """
-    for dirpath, dirnames, filenames in os.walk(root):
+    walk_errors = []
+
+    def _on_walk_error(err):
+        walk_errors.append(err)
+
+    for dirpath, dirnames, filenames in os.walk(root, onerror=_on_walk_error):
         dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
         for fn in filenames:
             full = os.path.join(dirpath, fn)
+            rel = os.path.relpath(full, root)
+            read_failed = False
             if is_text_candidate(full):
-                for n, line in scan_file(full):
-                    yield os.path.relpath(full, root), n, line, "marker"
-            if _is_workflow(full):
-                for n, line in scan_workflow_file(full):
-                    yield os.path.relpath(full, root), n, line, "workflow"
+                try:
+                    for n, line in scan_file(full):
+                        yield rel, n, line, "marker"
+                except (UnicodeDecodeError, OSError) as exc:
+                    read_failed = True
+                    yield rel, 0, f"unreadable or non-UTF-8 file: {exc}", "unreadable"
+            if _is_workflow(full) and not read_failed:
+                try:
+                    for n, line in scan_workflow_file(full):
+                        yield rel, n, line, "workflow"
+                except (UnicodeDecodeError, OSError) as exc:
+                    yield rel, 0, f"unreadable or non-UTF-8 workflow: {exc}", "unreadable"
+
+    for err in walk_errors:
+        bad = getattr(err, "filename", None) or root
+        yield os.path.relpath(bad, root), 0, f"unreadable directory: {err}", "unreadable"
 
 
 def main():
@@ -166,6 +183,7 @@ def main():
 
     markers = [h for h in found if h[3] == "marker"]
     broken = [h for h in found if h[3] == "workflow"]
+    unreadable = [h for h in found if h[3] == "unreadable"]
 
     if markers:
         print(
@@ -192,6 +210,13 @@ def main():
             "whole workflow invalid and creates no jobs at all.",
             file=sys.stderr,
         )
+    if unreadable:
+        print(
+            f"unreadable inputs: {len(unreadable)} file(s)/dir(s) could not be scanned",
+            file=sys.stderr,
+        )
+        for rel, _, msg, _ in unreadable:
+            print(f"  {rel}: {msg}", file=sys.stderr)
     return 1
 
 
