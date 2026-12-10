@@ -32,7 +32,10 @@ pub struct PipeInfo {
 #[derive(Debug, Clone, Default)]
 pub struct ScopeState {
     pub pipes: Vec<PipeInfo>,
+    /// Capabilities that *may* have been moved on at least one path (used for HYB-E3001).
     pub moved_caps: HashSet<String>,
+    /// Capabilities that *must* have been moved on all surviving paths (used for HYB-E4004/E4005).
+    pub must_moved_caps: HashSet<String>,
 }
 
 pub struct ChannelLivenessChecker {
@@ -41,6 +44,7 @@ pub struct ChannelLivenessChecker {
     scope_stack: Vec<ScopeState>,
     cap_to_pipe: HashMap<String, usize>,
     pipes_all: Vec<PipeInfo>,
+    terminated: bool,
 }
 
 impl ChannelLivenessChecker {
@@ -51,6 +55,7 @@ impl ChannelLivenessChecker {
             scope_stack: vec![ScopeState::default()],
             cap_to_pipe: HashMap::new(),
             pipes_all: Vec::new(),
+            terminated: false,
         }
     }
 
@@ -69,9 +74,111 @@ impl ChannelLivenessChecker {
 
     fn pop_scope(&mut self) {
         if let Some(scope) = self.scope_stack.pop() {
-            self.check_terminal_invariants(&scope);
+            if !self.terminated {
+                self.check_terminal_invariants(&scope);
+            }
             if let Some(parent) = self.scope_stack.last_mut() {
                 parent.moved_caps.extend(scope.moved_caps);
+                parent.must_moved_caps.extend(scope.must_moved_caps);
+            }
+        }
+    }
+
+    fn join_branch_states(branches: Vec<(Vec<ScopeState>, bool)>) -> (Vec<ScopeState>, bool) {
+        let surviving: Vec<&Vec<ScopeState>> = branches
+            .iter()
+            .filter(|(_, term)| !*term)
+            .map(|(scopes, _)| scopes)
+            .collect();
+        if surviving.is_empty() {
+            return (branches.into_iter().next().unwrap().0, true);
+        }
+        let mut joined = surviving[0].clone();
+        for (s_idx, scope) in joined.iter_mut().enumerate() {
+            // May-moved is the union across all surviving branches.
+            for br in &surviving[1..] {
+                scope.moved_caps.extend(br[s_idx].moved_caps.iter().cloned());
+            }
+            // Must-moved is the intersection across all surviving branches.
+            scope.must_moved_caps.retain(|cap| {
+                surviving[1..]
+                    .iter()
+                    .all(|br| br[s_idx].must_moved_caps.contains(cap))
+            });
+            // Terminal states (Closed / Drained) hold only if satisfied (closed/drained or
+            // must-moved) on ALL surviving branches.
+            for (p_idx, pipe) in scope.pipes.iter_mut().enumerate() {
+                let tx_name = pipe.tx.clone();
+                let all_tx_satisfied = surviving.iter().all(|br| {
+                    br[s_idx].pipes[p_idx].tx_state == ChannelTypestate::Closed
+                        || br.iter().any(|s| s.must_moved_caps.contains(&tx_name))
+                });
+                let any_tx_active = surviving
+                    .iter()
+                    .any(|br| br[s_idx].pipes[p_idx].tx_state == ChannelTypestate::Active);
+                pipe.tx_state = if all_tx_satisfied {
+                    ChannelTypestate::Closed
+                } else if any_tx_active {
+                    ChannelTypestate::Active
+                } else {
+                    ChannelTypestate::Fresh
+                };
+
+                let rx_name = pipe.rx.clone();
+                let all_rx_satisfied = surviving.iter().all(|br| {
+                    br[s_idx].pipes[p_idx].rx_state == ChannelTypestate::Drained
+                        || br.iter().any(|s| s.must_moved_caps.contains(&rx_name))
+                });
+                let any_rx_active = surviving
+                    .iter()
+                    .any(|br| br[s_idx].pipes[p_idx].rx_state == ChannelTypestate::Active);
+                pipe.rx_state = if all_rx_satisfied {
+                    ChannelTypestate::Drained
+                } else if any_rx_active {
+                    ChannelTypestate::Active
+                } else {
+                    ChannelTypestate::Fresh
+                };
+            }
+        }
+        (joined, false)
+    }
+
+    fn check_terminal_invariants_at_return(&mut self) {
+        let mut all_must_moved: HashSet<String> = HashSet::new();
+        for scope in &self.scope_stack {
+            all_must_moved.extend(scope.must_moved_caps.iter().cloned());
+        }
+        let scopes_snapshot: Vec<Vec<PipeInfo>> = self
+            .scope_stack
+            .iter()
+            .map(|s| s.pipes.clone())
+            .collect();
+        for pipes in scopes_snapshot.iter().rev() {
+            for pipe in pipes {
+                if !all_must_moved.contains(&pipe.tx) && pipe.tx_state != ChannelTypestate::Closed {
+                    self.diags.push(Diagnostic::error(
+                        "HYB-E4004",
+                        &self.file_path,
+                        pipe.def_span,
+                        format!(
+                            "linear send capability '{}' was not closed before early return",
+                            pipe.tx
+                        ),
+                    ));
+                }
+                if !all_must_moved.contains(&pipe.rx) && pipe.rx_state != ChannelTypestate::Drained
+                {
+                    self.diags.push(Diagnostic::error(
+                        "HYB-E4005",
+                        &self.file_path,
+                        pipe.def_span,
+                        format!(
+                            "linear receive capability '{}' was not drained before early return",
+                            pipe.rx
+                        ),
+                    ));
+                }
             }
         }
     }
@@ -98,7 +205,7 @@ impl ChannelLivenessChecker {
     fn check_terminal_invariants(&mut self, scope: &ScopeState) {
         for pipe in &scope.pipes {
             // Check send capability terminal state
-            if !scope.moved_caps.contains(&pipe.tx) && pipe.tx_state != ChannelTypestate::Closed {
+            if !scope.must_moved_caps.contains(&pipe.tx) && pipe.tx_state != ChannelTypestate::Closed {
                 self.diags.push(Diagnostic::error(
                     "HYB-E4004",
                     &self.file_path,
@@ -112,7 +219,7 @@ impl ChannelLivenessChecker {
 
             // Check receive capability terminal state
             // If rx was moved into a subtask, the subtask assumed lifecycle responsibility
-            if !scope.moved_caps.contains(&pipe.rx) && pipe.rx_state != ChannelTypestate::Drained {
+            if !scope.must_moved_caps.contains(&pipe.rx) && pipe.rx_state != ChannelTypestate::Drained {
                 self.diags.push(Diagnostic::error(
                     "HYB-E4005",
                     &self.file_path,
@@ -127,6 +234,7 @@ impl ChannelLivenessChecker {
     }
 
     fn check_fn(&mut self, f: &FnDecl) {
+        self.terminated = false;
         self.push_scope();
         if let Some(body) = &f.body {
             for stmt in &body.stmts {
@@ -134,6 +242,7 @@ impl ChannelLivenessChecker {
             }
         }
         self.pop_scope();
+        self.terminated = false;
     }
 
     fn check_stmt(&mut self, stmt: &Stmt) {
@@ -212,16 +321,30 @@ impl ChannelLivenessChecker {
                     self.check_stmt(i);
                 }
                 self.check_expr(cond);
+                let pre_scopes = self.scope_stack.clone();
+                let pre_term = self.terminated;
+
                 self.push_scope();
                 for s in &then.stmts {
                     self.check_stmt(s);
                 }
                 self.pop_scope();
-                if let Some(eb) = otherwise {
+                let then_state = (self.scope_stack.clone(), self.terminated);
+
+                let else_state = if let Some(eb) = otherwise {
+                    self.scope_stack = pre_scopes;
+                    self.terminated = pre_term;
                     self.push_scope();
                     self.check_stmt(eb);
                     self.pop_scope();
-                }
+                    (self.scope_stack.clone(), self.terminated)
+                } else {
+                    (pre_scopes, pre_term)
+                };
+
+                let (joined, term) = Self::join_branch_states(vec![then_state, else_state]);
+                self.scope_stack = joined;
+                self.terminated = term;
             }
             Stmt::Block { block, .. } => {
                 self.push_scope();
@@ -232,7 +355,18 @@ impl ChannelLivenessChecker {
             }
             Stmt::Match { subject, arms, .. } => {
                 self.check_expr(subject);
+                if arms.is_empty() {
+                    return;
+                }
+                let pre_scopes = self.scope_stack.clone();
+                let pre_term = self.terminated;
+                let has_unguarded_wildcard = arms
+                    .iter()
+                    .any(|a| matches!(a.pattern, MatchPattern::Wildcard) && a.guard.is_none());
+                let mut branch_states = Vec::new();
                 for arm in arms {
+                    self.scope_stack = pre_scopes.clone();
+                    self.terminated = pre_term;
                     if let Some(guard) = &arm.guard {
                         self.check_expr(guard);
                     }
@@ -241,7 +375,14 @@ impl ChannelLivenessChecker {
                         self.check_stmt(s);
                     }
                     self.pop_scope();
+                    branch_states.push((self.scope_stack.clone(), self.terminated));
                 }
+                if !has_unguarded_wildcard {
+                    branch_states.push((pre_scopes, pre_term));
+                }
+                let (joined, term) = Self::join_branch_states(branch_states);
+                self.scope_stack = joined;
+                self.terminated = term;
             }
             Stmt::Defer { call, .. } => {
                 self.check_expr(call);
@@ -250,6 +391,8 @@ impl ChannelLivenessChecker {
                 for v in values {
                     self.check_expr(v);
                 }
+                self.check_terminal_invariants_at_return();
+                self.terminated = true;
             }
             Stmt::Managed { body, .. } => {
                 self.push_scope();
@@ -274,7 +417,15 @@ impl ChannelLivenessChecker {
                 self.check_expr(value);
             }
             Stmt::Select { arms, .. } => {
+                if arms.is_empty() {
+                    return;
+                }
+                let pre_scopes = self.scope_stack.clone();
+                let pre_term = self.terminated;
+                let mut branch_states = Vec::new();
                 for arm in arms {
+                    self.scope_stack = pre_scopes.clone();
+                    self.terminated = pre_term;
                     match &arm.kind {
                         SelectArmKind::Recv { chan, .. } => {
                             if let Some(cap) = self.get_cap_name(chan) {
@@ -310,7 +461,11 @@ impl ChannelLivenessChecker {
                         self.check_stmt(s);
                     }
                     self.pop_scope();
+                    branch_states.push((self.scope_stack.clone(), self.terminated));
                 }
+                let (joined, term) = Self::join_branch_states(branch_states);
+                self.scope_stack = joined;
+                self.terminated = term;
             }
             _ => {}
         }
@@ -555,6 +710,7 @@ impl ChannelLivenessChecker {
     fn mark_moved(&mut self, name: &str) {
         if let Some(scope) = self.scope_stack.last_mut() {
             scope.moved_caps.insert(name.to_string());
+            scope.must_moved_caps.insert(name.to_string());
         }
     }
 
