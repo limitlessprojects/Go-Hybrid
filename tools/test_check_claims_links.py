@@ -1,3 +1,4 @@
+from tools import check_claims_links
 import json
 import subprocess
 import sys
@@ -157,6 +158,42 @@ class CheckClaimsLinksTest(unittest.TestCase):
                 self.assertFalse(report["ok"])
                 self.assertEqual(report["rows"], 0)
                 self.assertIn("no-claims-rows", [i["kind"] for i in report["issues"]])
+
+
+
+
+    def test_rejects_absolute_and_parent_traversal_paths(self):
+        with tempfile.TemporaryDirectory() as outer:
+            outer_path = Path(outer)
+            outside_file = outer_path / "outside.md"
+            outside_file.write_text("outside\n", encoding="utf-8")
+            repo = outer_path / "repo"
+            repo.mkdir()
+            (repo / "GUARANTEES.md").write_text(
+                "## The claims table\n\n"
+                "| # | surface | checker | claim | evidence |\n"
+                "|---|---|---|---|---|\n"
+                f"| 1 | s | c | x | [abs]({outside_file}) and [rel](../outside.md) |\n",
+                encoding="utf-8",
+            )
+            report = check_claims_links.check(repo)
+            self.assertFalse(report["ok"])
+            kinds = [issue["kind"] for issue in report["issues"]]
+            self.assertEqual(kinds, ["outside-repo", "outside-repo"])
+
+    def test_strips_query_string_before_resolving_link(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            (repo / "SPEC.md").write_text("spec\n", encoding="utf-8")
+            (repo / "GUARANTEES.md").write_text(
+                "## The claims table\n\n"
+                "| # | surface | checker | claim | evidence |\n"
+                "|---|---|---|---|---|\n"
+                "| 1 | s | c | x | [spec](SPEC.md?plain=1#L10) |\n",
+                encoding="utf-8",
+            )
+            report = check_claims_links.check(repo)
+            self.assertTrue(report["ok"], report)
 
 
 if __name__ == "__main__":
