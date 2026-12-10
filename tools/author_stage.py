@@ -135,26 +135,67 @@ def chat(messages) -> str:
     req = urllib.request.Request(base + "/chat/completions",
                                  data=json.dumps(body).encode(), headers=headers)
     with urllib.request.urlopen(req, timeout=600) as r:
-        return json.loads(r.read().decode())["choices"][0]["message"]["content"]
+        payload = json.loads(r.read().decode("utf-8"))
+    if not isinstance(payload, dict):
+        raise RuntimeError("malformed chat response: expected JSON object")
+    choices = payload.get("choices")
+    if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+        raise RuntimeError("malformed chat response: missing choices[0]")
+    msg = choices[0].get("message")
+    if not isinstance(msg, dict) or not isinstance(msg.get("content"), str):
+        raise RuntimeError("malformed chat response: missing string message.content")
+    return msg["content"]
+
+
+def _strip_diff_path(raw: str) -> str:
+    p = raw.split("\t", 1)[0].strip()
+    if len(p) >= 2 and p[0] == '"' and p[-1] == '"':
+        p = p[1:-1]
+    if p.startswith(("a/", "b/")):
+        p = p[2:]
+    return p
 
 
 def diff_paths(d: str) -> list[str]:
     paths = []
     for line in d.splitlines():
         if line.startswith(("+++ ", "--- ")):
-            p = line[4:].strip()
-            if p.startswith(("a/", "b/")):
-                p = p[2:]
-            if p != "/dev/null":
+            p = _strip_diff_path(line[4:])
+            if p and p != "/dev/null":
                 paths.append(p)
+        elif line.startswith(("rename from ", "rename to ", "copy from ", "copy to ")):
+            p = _strip_diff_path(line.split(" ", 2)[2])
+            if p:
+                paths.append(p)
+        elif line.startswith("diff --git "):
+            parts = line[len("diff --git "):].strip().split()
+            if len(parts) == 2:
+                for tok in parts:
+                    p = _strip_diff_path(tok)
+                    if p and p != "/dev/null":
+                        paths.append(p)
     return paths
 
 
 def scope_ok(d: str) -> bool:
     ps = diff_paths(d)
-    return bool(ps) and all(
-        p.startswith(SCOPE_PREFIXES) and ".." not in p.split("/") and not p.startswith("/") for p in ps
-    )
+    if not ps:
+        return False
+    for p in ps:
+        if "\x00" in p or "\\" in p or p.startswith("/"):
+            return False
+        parts = p.split("/")
+        if any(seg in ("", ".", "..") for seg in parts):
+            return False
+        if not p.startswith(SCOPE_PREFIXES):
+            return False
+    return True
+
+
+def out_inside_repo(out: pathlib.Path, root: pathlib.Path = ROOT) -> bool:
+    root_res = root.resolve()
+    out_res = out.resolve()
+    return out_res == root_res or root_res in out_res.parents
 
 
 def render_messages(issue: dict, feedback: str, files: list[str]) -> list[dict]:
@@ -210,11 +251,13 @@ def write_blocked(issue_no: int, trace: pathlib.Path, note: str) -> int:
 
 def run_author(issue_no: int, out: pathlib.Path, max_rounds: int,
                brain: str = "api") -> int:
+    if max_rounds < 1:
+        print(f"AUTHOR-STAGE-ERROR: --max-rounds must be >= 1, got {max_rounds}")
+        return 2
     trace = pathlib.Path(tempfile.mkdtemp(prefix="author-stage-")) / "trace.log"
-    if not QUEUE.resolve() in out.resolve().parents and out.resolve() != QUEUE.resolve():
-        if not str(out).startswith(str(ROOT)):
-            print(f"AUTHOR-STAGE-ERROR: --out must live inside the repo ({ROOT})")
-            return 2
+    if not out_inside_repo(out, ROOT):
+        print(f"AUTHOR-STAGE-ERROR: --out must live inside the repo ({ROOT})")
+        return 2
     if dirty():
         print("AUTHOR-STAGE-ERROR: working tree dirty — refusing to run (clean it first)")
         return 2
@@ -229,10 +272,13 @@ def run_author(issue_no: int, out: pathlib.Path, max_rounds: int,
         issue = api_get(f"/repos/{REPO}/issues/{issue_no}")
     except Exception as e:
         return write_blocked(issue_no, trace, f"issue fetch failed: {e}")
+    if not isinstance(issue, dict):
+        return write_blocked(issue_no, trace, "issue fetch returned non-object JSON")
     if "pull_request" in issue:
         print(f"AUTHOR-STAGE-ERROR: #{issue_no} is a PR — author stage never touches PRs")
         return 2
-    tr(trace, "start", issue=issue_no, title=issue["title"][:120],
+    title = issue.get("title") if isinstance(issue.get("title"), str) else ""
+    tr(trace, "start", issue=issue_no, title=title[:120],
        brain=os.environ.get("AUTHOR_MODEL"), max_rounds=max_rounds)
 
     body = issue.get("body") or ""
@@ -337,8 +383,12 @@ def run_author(issue_no: int, out: pathlib.Path, max_rounds: int,
         controls_ok = True
         for cpath in ACCEPT_CONTROLS:
             gs = sh(["git", "show", f"HEAD:{cpath}"], timeout=60)
-            if gs.returncode != 0 or not gs.stdout:
-                continue
+            if gs.returncode != 0 or not gs.stdout.strip():
+                feedback = (f"accept control {cpath} missing or unreadable at HEAD "
+                            f"(exit {gs.returncode}) — refusing to skip over-reach gate")
+                tr(trace, "gate-control-missing", round=rnd, control=cpath, exit=gs.returncode)
+                controls_ok = False
+                break
             tmpc = REPRO_DIR / ("control-" + pathlib.Path(cpath).name)
             tmpc.write_text(gs.stdout)
             cc, _ = hyb_check(str(tmpc.relative_to(ROOT)))
