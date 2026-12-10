@@ -17,12 +17,71 @@ import shlex
 import subprocess
 import sys
 import time
+from urllib.parse import urlparse
 
 # --- injected by tools/job.py at submit time (single data line, runner logic untouched) ---
 JOB_JSON = None  # INJECTED_BY_tools/job.py
 # ---------------------------------------------------------------------------------------
 
 WORK = "/kaggle/working" if os.path.isdir("/kaggle/working") else os.path.abspath("./work")
+
+
+DEFAULT_REPO = "https://github.com/limitlessprojects/Go-Hybrid.git"
+
+
+def validate_repo(repo):
+    """Validate repo URL strictly as an HTTPS remote without credentials or whitespace."""
+    if repo is None or repo == "":
+        return DEFAULT_REPO
+    if not isinstance(repo, str):
+        raise ValueError("invalid repo in JOB_JSON: {!r}".format(repo))
+    if (not repo.strip() or repo != repo.strip() or repo.startswith("-")
+            or any(c in repo for c in " \t\r\n\x00")):
+        raise ValueError("invalid repo in JOB_JSON: {!r}".format(repo))
+    parsed = urlparse(repo)
+    if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+        raise ValueError("repo in JOB_JSON must be an unauthenticated https:// URL: {!r}".format(repo))
+    return repo
+
+
+def validate_sha(sha):
+    """Validate git ref/SHA against option injection and path traversal."""
+    if sha is None or sha == "":
+        return "HEAD"
+    if (not isinstance(sha, str) or not re.fullmatch(r"[A-Za-z0-9._-]+", sha)
+            or sha.startswith("-") or sha.startswith(".") or ".." in sha):
+        raise ValueError("invalid sha in JOB_JSON: {!r}".format(sha))
+    return sha
+
+
+def _safe_float(val, default=0.0):
+    if isinstance(val, bool) or val is None:
+        return default
+    try:
+        return float(val)
+    except (TypeError, ValueError):
+        return default
+
+
+def format_summary(summary_path):
+    """Load summary.json and return (dict, formatted_lines) without crashing on null steps or bad numbers."""
+    with open(summary_path, encoding="utf-8") as f:
+        s = json.load(f)
+    if not isinstance(s, dict):
+        raise ValueError("summary.json must be a JSON object")
+    lines = [
+        "\n=== JOB SUMMARY (job={}, ok={}, wall={:.0f}s) ===".format(
+            s.get("job"), s.get("ok"), _safe_float(s.get("wall_clock_s"))
+        )
+    ]
+    steps = s.get("steps")
+    if isinstance(steps, list):
+        for st in steps:
+            if isinstance(st, dict):
+                lines.append("  {} {} exit={} {:.1f}s".format(
+                    st.get("kind"), st.get("name"), st.get("exit"), _safe_float(st.get("dur_s"))
+                ))
+    return s, lines
 
 
 def sh(cmd, timeout=600, cwd=None):
@@ -71,26 +130,24 @@ def main():
         json.dump(job, f, indent=2)
 
     # 2. clone the public repo at the pinned SHA
-    repo = job.get("repo")
-    if repo is None or repo == "":
-        repo = "https://github.com/limitlessprojects/Go-Hybrid.git"
-    sha = job.get("sha")
-    if sha is None or sha == "":
-        sha = "HEAD"
-    if (not isinstance(repo, str) or not repo.strip() or repo.startswith("-")
-            or any(c in repo for c in "\r\n\x00")):
-        print("FATAL: invalid repo in JOB_JSON: {!r}".format(repo), flush=True)
+    try:
+        repo = validate_repo(job.get("repo"))
+        sha = validate_sha(job.get("sha"))
+    except ValueError as e:
+        print("FATAL: {}".format(e), flush=True)
         sys.exit(2)
-    if (not isinstance(sha, str) or not re.fullmatch(r"[A-Za-z0-9._-]+", sha)
-            or sha.startswith("-") or ".." in sha):
-        print("FATAL: invalid sha in JOB_JSON: {!r}".format(sha), flush=True)
-        sys.exit(2)
-    rc, _ = sh("git clone --quiet {} repo 2>&1".format(shlex.quote(repo)), 300)
+    rc, _ = sh("git clone --quiet -- {} repo 2>&1".format(shlex.quote(repo)), 300)
     if rc == 0:
         rc, _ = sh("cd repo && git checkout --quiet {} 2>&1".format(shlex.quote(sha)), 60)
     if rc != 0:
-        # fall back to codeload tarball (sometimes git is restricted but https works)
-        rc, _ = sh("rm -rf repo && mkdir repo && curl -fsSL --max-time 240 https://codeload.github.com/limitlessprojects/Go-Hybrid/tar.gz/{} | tar xz --strip-components=1 -C repo".format(shlex.quote(sha)), 300)
+        # fall back to codeload tarball (two-step so curl failures are never masked by /bin/sh pipes)
+        rc, _ = sh(
+            "rm -rf repo repo.tar.gz && mkdir repo && "
+            "curl -fsSL --max-time 240 -o repo.tar.gz "
+            "https://codeload.github.com/limitlessprojects/Go-Hybrid/tar.gz/{} && "
+            "tar -xzf repo.tar.gz --strip-components=1 -C repo && rm -f repo.tar.gz".format(shlex.quote(sha)),
+            300,
+        )
         if rc != 0:
             sys.exit(rc)
 
@@ -101,14 +158,9 @@ def main():
 
     # 4. surface summary
     try:
-        with open(os.path.join(WORK, "results", "summary.json"), encoding="utf-8") as f:
-            s = json.load(f)
-        if not isinstance(s, dict):
-            raise ValueError("summary.json must be a JSON object")
-        print("\n=== JOB SUMMARY (job={}, ok={}, wall={:.0f}s) ===".format(s.get("job"), s.get("ok"), s.get("wall_clock_s") or 0), flush=True)
-        for st in s.get("steps", []):
-            if isinstance(st, dict):
-                print("  {} {} exit={} {:.1f}s".format(st.get("kind"), st.get("name"), st.get("exit"), st.get("dur_s") or 0), flush=True)
+        s, lines = format_summary(os.path.join(WORK, "results", "summary.json"))
+        for line in lines:
+            print(line, flush=True)
         if s.get("ok") is not True and rc == 0:
             rc = 1
     except Exception as e:  # noqa: BLE001
