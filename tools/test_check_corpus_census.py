@@ -239,5 +239,65 @@ class MultipleCurrentBreakdownTests(_ProblemsMixin, unittest.TestCase):
         self.assertTrue(all("line " in hit for hit in hits))
 
 
+
+
+class CorpusCensusHardeningTests(_ProblemsMixin, unittest.TestCase):
+    def _clean_tmp_tree(self):
+        return make_tree({
+            "tests/checker-corpus/01-ok.hy": "// EXPECTED-VERDICT: ACCEPT\n",
+            "tests/checker-corpus/02-bad.hy": "// EXPECTED-VERDICT: REJECT\n",
+            "tests/checker-corpus/README.md": "**Current registered corpus: 2 programs** — ACCEPT 1 · ACCEPT-MANAGED 0 · REJECT 1\n",
+            "compiler/crates/hy-syntax/tests/parse_all.rs": 'assert_eq!(files.len(), 2, "expected exactly 2 corpus programs");\n',
+            ".github/workflows/ci.yml": "name: verdict agreement (2/2 + tripwire)\n",
+            "Makefile": "# corpus verdicts (2/2)\n",
+            "README.md": "checker corpus 2/2\n",
+            "GUARANTEES.md": "  2 programs, each with an\n",
+            "compiler/crates/hy-syntax/src/ast.rs": "// checker-corpus/*.hy (2 programs)\n",
+        })
+
+    def test_directory_named_hy_reports_problem_instead_of_crashing(self):
+        tmp, root = self._clean_tmp_tree()
+        try:
+            (root / "tests/checker-corpus/dir.hy").mkdir()
+            problems, total, counts = MOD.collect_problems(root)
+            self.assertEqual(total, 2)
+            self.assertEqual(counts["NON-FILE"], 1)
+            self.assertTrue(any("not regular files" in p for p in problems))
+        finally:
+            tmp.cleanup()
+
+    def test_non_utf8_corpus_file_reports_problem(self):
+        tmp, root = self._clean_tmp_tree()
+        try:
+            (root / "tests/checker-corpus/99-bad.hy").write_bytes(b"\xff\xfeinvalid")
+            problems, _, counts = MOD.collect_problems(root)
+            self.assertEqual(counts["UNREADABLE"], 1)
+            self.assertTrue(any("could not be read as UTF-8" in p for p in problems))
+        finally:
+            tmp.cleanup()
+
+    def test_conflicting_expected_verdict_headers_detected(self):
+        tmp, root = self._clean_tmp_tree()
+        try:
+            (root / "tests/checker-corpus/01-ok.hy").write_text(
+                "// EXPECTED-VERDICT: ACCEPT\n// EXPECTED-VERDICT: REJECT\n",
+                encoding="utf-8",
+            )
+            problems, _, counts = MOD.collect_problems(root)
+            self.assertEqual(counts["CONFLICTING-VERDICT"], 1)
+            self.assertTrue(any("conflicting EXPECTED-VERDICT" in p for p in problems))
+        finally:
+            tmp.cleanup()
+
+    def test_non_utf8_surface_file_reports_problem(self):
+        tmp, root = self._clean_tmp_tree()
+        try:
+            (root / "README.md").write_bytes(b"\xff\xfe")
+            problems, _, _ = MOD.collect_problems(root)
+            self.assertTrue(any("README.md: unreadable" in p for p in problems))
+        finally:
+            tmp.cleanup()
+
+
 if __name__ == "__main__":
     unittest.main()

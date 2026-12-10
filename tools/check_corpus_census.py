@@ -85,13 +85,27 @@ README_BREAKDOWN = (
 
 def census(corpus_dir: Path) -> tuple[int, Counter]:
     """The truth: derived from the corpus files, never from another claim."""
-    files = sorted(corpus_dir.glob("*.hy"))
+    entries = sorted(corpus_dir.glob("*.hy"))
     counts: Counter = Counter()
-    for path in files:
-        text = path.read_text(encoding="utf-8")
-        match = VERDICT_RE.search(text)
-        counts[match.group(1) if match else "NO-VERDICT"] += 1
-    return len(files), counts
+    valid_files = 0
+    for path in entries:
+        if not path.is_file():
+            counts["NON-FILE"] += 1
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            counts["UNREADABLE"] += 1
+            continue
+        valid_files += 1
+        matches = VERDICT_RE.findall(text)
+        if not matches:
+            counts["NO-VERDICT"] += 1
+        elif len(set(matches)) > 1:
+            counts["CONFLICTING-VERDICT"] += 1
+        else:
+            counts[matches[0]] += 1
+    return valid_files, counts
 
 
 def check_total_surfaces(root: Path, total: int) -> list[str]:
@@ -101,7 +115,11 @@ def check_total_surfaces(root: Path, total: int) -> list[str]:
         if not path.exists():
             problems.append(f"{rel}: missing ({label})")
             continue
-        text = path.read_text(encoding="utf-8")
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            problems.append(f"{rel}: unreadable ({exc})")
+            continue
         matches = re.findall(pattern, text, re.M)
         if not matches:
             problems.append(
@@ -127,7 +145,10 @@ def check_breakdown(root: Path, total: int, counts: Counter) -> list[str]:
     path = root / rel
     if not path.exists():
         return [f"{rel}: missing"]
-    text = path.read_text(encoding="utf-8")
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        return [f"{rel}: unreadable ({exc})"]
     matches = list(re.finditer(pattern, text, re.M))
     if not matches:
         return [
@@ -166,6 +187,21 @@ def collect_problems(root: Path) -> tuple[list[str], int, Counter]:
         return ["the corpus is empty; refusing to certify a count"], 0, counts
 
     problems = check_total_surfaces(root, total) + check_breakdown(root, total, counts)
+    non_file = counts.get("NON-FILE", 0)
+    if non_file:
+        problems.append(
+            f"{non_file} *.hy entry/entries in {CORPUS_REL} are not regular files"
+        )
+    unreadable = counts.get("UNREADABLE", 0)
+    if unreadable:
+        problems.append(
+            f"{unreadable} corpus file(s) could not be read as UTF-8"
+        )
+    conflicting = counts.get("CONFLICTING-VERDICT", 0)
+    if conflicting:
+        problems.append(
+            f"{conflicting} corpus file(s) carry conflicting EXPECTED-VERDICT lines"
+        )
     no_verdict = counts.get("NO-VERDICT", 0)
     if no_verdict:
         problems.append(
