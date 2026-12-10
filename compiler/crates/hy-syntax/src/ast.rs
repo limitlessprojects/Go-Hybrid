@@ -816,7 +816,8 @@ impl Expr {
             Expr::Lit { kind, .. } => match kind {
                 LitKind::Int(s) | LitKind::Float(s) => s.clone(),
                 LitKind::Bool(b) => b.to_string(),
-                LitKind::Str(s) | LitKind::RawStr(s) => format!("{:?}", s),
+                LitKind::Str(s) => format!("{:?}", s),
+                LitKind::RawStr(s) => format!("`{}`", s),
                 LitKind::Char(c) => format!("{:?}", c),
                 LitKind::Nil => "nil".to_string(),
             },
