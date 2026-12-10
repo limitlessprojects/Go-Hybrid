@@ -837,9 +837,11 @@ impl Expr {
                 Some(t) => format!("{}{{...}}", t.render()),
                 None => "{...}".to_string(),
             },
-            Expr::SliceLit { .. } => {
+            Expr::SliceLit { elem, .. } => {
                 if let Some((_, _, arr_ty)) = self.as_array_lit() {
                     format!("{}{{...}}", arr_ty.render())
+                } else if let Some(t) = elem {
+                    format!("[]{}{{...}}", t.render())
                 } else {
                     "[...]".to_string()
                 }
