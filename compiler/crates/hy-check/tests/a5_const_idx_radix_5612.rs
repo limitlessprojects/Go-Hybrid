@@ -22,7 +22,7 @@ fn a5_map_literal_equivalent_int_keys_reject_e3013() {
 fn a5_slice_and_map_store_hex_index_reject_e3013() {
     for body in [
         "cbs := make([]fn(), 2)\n    cbs[1] = fn() { shared[\"k\"] = 1 }\n    _ = time.after_func(0, cbs[0x1])",
-        "cbs := make(map[int]fn())\n    cbs[1] = fn() { shared[\"k\"] = 1 }\n    _ = time.after_func(0, cbs[0x1])",
+        "cbs := map[int]fn(){}\n    cbs[1] = fn() { shared[\"k\"] = 1 }\n    _ = time.after_func(0, cbs[0x1])",
     ] {
         let src = format!(
             "import \"time\"\nfn main() {{\n    shared := map[string]int{{\"k\": 0}}\n    {body}\n    shared[\"k\"] = 2\n}}\n"
