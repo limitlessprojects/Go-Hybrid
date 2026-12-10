@@ -54,20 +54,29 @@ def table_rows(text):
         yield int(match.group(1)), "|".join(cells[5:-1]).strip()
 
 
+def _strip_target_path(target):
+    return target.split("#", 1)[0].split("?", 1)[0]
+
+
+def _is_within(candidate, base):
+    try:
+        candidate.resolve().relative_to(base.resolve())
+        return True
+    except (OSError, ValueError):
+        return False
+
+
 def is_checkable(target):
     if not target or target.startswith(("#", "http://", "https://", "mailto:")):
         return False
-    path = target.split("#", 1)[0]
+    path = _strip_target_path(target)
     if not path:
         return False
     return "/" in path or Path(path).suffix.lower() in CHECKED_SUFFIXES
 
 
 def verdict_of(path):
-    try:
-        head = path.read_text(encoding="utf-8", errors="replace")[:4000]
-    except OSError:
-        return None
+    head = path.read_text(encoding="utf-8")[:4000]
     match = VERDICT_RE.search(head)
     return match.group(1).upper() if match else None
 
@@ -93,7 +102,14 @@ def check(root):
     if not claims_file.is_file():
         return {"ok": False, "rows": 0, "links": 0,
                 "issues": [{"row": 0, "kind": "missing-claims-file", "target": str(claims_file)}]}
-    text = claims_file.read_text(encoding="utf-8", errors="replace")
+    root_resolved = root.resolve()
+    try:
+        text = claims_file.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return {"ok": False, "rows": 0, "links": 0, "refs": 0,
+                "issues": [{"row": 0, "kind": "unreadable-claims-file", "target": str(claims_file)}]}
+    corpus_dir = root / "tests" / "checker-corpus"
+    corpus_resolved = corpus_dir.resolve()
     for row_number, evidence in table_rows(text):
         rows += 1
         for index, match in enumerate(LINK_RE.finditer(evidence)):
@@ -104,8 +120,14 @@ def check(root):
             if not is_checkable(target):
                 continue
             links += 1
-            path = target.split("#", 1)[0]
+            path = _strip_target_path(target)
+            if Path(path).is_absolute():
+                issues.append({"row": row_number, "kind": "outside-root", "target": path})
+                continue
             resolved = root / path
+            if not _is_within(resolved, root_resolved):
+                issues.append({"row": row_number, "kind": "outside-root", "target": path})
+                continue
             if not resolved.is_file():
                 issues.append({"row": row_number, "kind": "missing", "target": path})
                 continue
@@ -116,7 +138,11 @@ def check(root):
             if not marker_match:
                 continue
             marker = marker_match.group(1).lower()
-            verdict = verdict_of(resolved)
+            try:
+                verdict = verdict_of(resolved)
+            except (OSError, UnicodeDecodeError):
+                issues.append({"row": row_number, "kind": "unreadable", "target": path})
+                continue
             if verdict is None:
                 issues.append({"row": row_number, "kind": "no-verdict-header", "target": path})
                 continue
@@ -139,9 +165,12 @@ def check(root):
                 continue
             inline_seen.add(target)
             refs += 1
-            if not (root / target).is_file():
+            inline_path = root / target
+            if not _is_within(inline_path, corpus_resolved):
+                issues.append({"row": row_number, "kind": "outside-root", "target": target})
+                continue
+            if not inline_path.is_file():
                 issues.append({"row": row_number, "kind": "missing-inline-corpus", "target": target})
-        corpus_dir = root / "tests" / "checker-corpus"
         numbers_seen = set()
         for match in CORPUS_NUM_RE.finditer(evidence):
             number = match.group(1)
@@ -149,7 +178,13 @@ def check(root):
                 continue
             numbers_seen.add(number)
             refs += 1
-            if corpus_dir.is_dir() and not list(corpus_dir.glob("%02d-*.hy" % int(number))):
+            matches = []
+            if corpus_dir.is_dir():
+                matches = [
+                    m for m in corpus_dir.glob("%02d-*.hy" % int(number))
+                    if m.is_file() and _is_within(m, corpus_resolved)
+                ]
+            if not matches:
                 issues.append({"row": row_number, "kind": "missing-corpus-number", "target": number})
     if not rows:
         issues.append({"row": 0, "kind": "no-claims-rows", "target": "GUARANTEES.md"})
