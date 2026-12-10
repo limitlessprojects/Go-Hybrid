@@ -25,7 +25,7 @@ PKG_EXPECTED = (ROOT / "examples" / PKG_EXAMPLE / "expected.txt").read_text(enco
 
 class ExampleExitTests(unittest.TestCase):
     def run_example(self, output=EXPECTED, exit_code=0, build_exit=0,
-                    stderr="", example=EXAMPLE):
+                    stderr="", example=EXAMPLE, caller_workspace=False):
         with tempfile.TemporaryDirectory(prefix="hybrid-example-test-") as directory:
             root = Path(directory)
             program = (
@@ -49,7 +49,19 @@ class ExampleExitTests(unittest.TestCase):
             # Example 09 runs the emitted package through Go. Use the same
             # executable fixture here instead of requiring a Go installation.
             go = root / "go"
-            go.write_text(program, encoding="utf-8")
+            if caller_workspace:
+                # A Go workspace that excludes the runner's temporary module.
+                (root / "go.work").write_text("go 1.26\nuse .\n", encoding="utf-8")
+                (root / "go.mod").write_text("module example.org/caller\ngo 1.26\n", encoding="utf-8")
+                go_program = (
+                    f"#!{sys.executable}\nimport os, sys\n"
+                    "if os.environ.get('GOWORK') != 'off':\n"
+                    "    sys.exit('caller workspace is active in the temporary module')\n"
+                    f"sys.stdout.write({output!r})\n"
+                )
+            else:
+                go_program = program
+            go.write_text(go_program, encoding="utf-8")
             go.chmod(0o755)
             # Keep the shell runner's scratch files inside the fixture too;
             # macOS's system mktemp may select its per-user temp root.
@@ -62,6 +74,7 @@ class ExampleExitTests(unittest.TestCase):
                 ["bash", str(ROOT / "tools" / "run_examples.sh"), example],
                 env={**os.environ, "HYB_BIN": str(builder),
                      "TMPDIR": str(root),
+                     **({"GOWORK": str(root / "go.work")} if caller_workspace else {}),
                      "PATH": str(root) + os.pathsep + os.environ.get("PATH", "")},
                 capture_output=True, text=True, encoding="utf-8", timeout=15,
             )
@@ -171,6 +184,10 @@ class PackageModeExampleExitTests(unittest.TestCase):
 
     """PR #258: package mode (09) applies the same run-exit contract to the
     `go run .` leg, through the shared fake-`go` fixture."""
+
+    def test_package_consumer_is_independent_of_caller_workspace(self):
+        result = self.run_example(output=PKG_EXPECTED, example=PKG_EXAMPLE, caller_workspace=True)
+        self.assert_result(result, 0)
 
     def run_pkg(self, output=PKG_EXPECTED, exit_code=0, build_exit=0):
         return self.run_example(output=output, exit_code=exit_code,
