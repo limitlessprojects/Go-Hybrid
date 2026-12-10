@@ -38,8 +38,12 @@ from datetime import datetime, timezone
 
 REPO = "limitlessprojects/Go-Hybrid"
 TOKEN = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
-if not TOKEN:
-    sys.exit("GH_TOKEN missing")
+
+def require_token():
+    tok = TOKEN or os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
+    if not tok:
+        raise SystemExit("GH_TOKEN missing")
+    return tok
 
 PROTECTED_LABELS = {"triage:wildcard-hold", "triage:pareto", "triage:keep"}
 MIN_AGE = float(os.environ.get("TRIAGE_MIN_AGE_DAYS", "5"))
@@ -63,15 +67,24 @@ def _config_file():
 def config_protected():
     global _config
     if _config is None:
-        _config = set()
         path = _config_file()
+        if not path:
+            raise SystemExit("triage_config.json missing — refusing to run without protected PR list")
         try:
-            if path:
-                with open(path) as f:
-                    cfg = json.load(f)
-                _config = set(cfg.get("wildcard_holds", [])) | set(cfg.get("drafts_parked", []))
-        except Exception as e:
-            print(f"  (config unreadable: {e})")
+            with open(path, encoding="utf-8") as f:
+                cfg = json.load(f)
+        except (OSError, json.JSONDecodeError, UnicodeDecodeError) as e:
+            raise SystemExit(f"triage_config.json unreadable ({path}): {e}")
+        if not isinstance(cfg, dict):
+            raise SystemExit(f"triage_config.json invalid ({path}): expected JSON object")
+        holds = cfg.get("wildcard_holds", [])
+        parked = cfg.get("drafts_parked", [])
+        if not isinstance(holds, list) or not isinstance(parked, list):
+            raise SystemExit(f"triage_config.json invalid ({path}): holds/parked must be lists")
+        try:
+            _config = {int(n) for n in holds} | {int(n) for n in parked}
+        except (TypeError, ValueError) as e:
+            raise SystemExit(f"triage_config.json invalid ({path}): non-integer PR number: {e}")
     return _config
 
 rest_used = 0
@@ -82,7 +95,7 @@ def rest(path, method="GET", body=None):
         raise SystemExit("REST budget exhausted — stopping to stay safe")
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(f"https://api.github.com{path}", method=method, data=data,
-        headers={"Authorization": f"token {TOKEN}", "User-Agent": "pr-triage-runner",
+        headers={"Authorization": f"token {require_token()}", "User-Agent": "pr-triage-runner",
                  "Accept": "application/vnd.github+json"})
     for i in range(4):
         try:
@@ -107,7 +120,7 @@ def rest(path, method="GET", body=None):
 def gql(query, variables):
     body = json.dumps({"query": query, "variables": variables}).encode()
     req = urllib.request.Request("https://api.github.com/graphql", method="POST", data=body,
-        headers={"Authorization": f"Bearer {TOKEN}", "User-Agent": "pr-triage-runner",
+        headers={"Authorization": f"Bearer {require_token()}", "User-Agent": "pr-triage-runner",
                  "Content-Type": "application/json"})
     for i in range(4):
         try:
@@ -197,7 +210,7 @@ def decide(pr):
     # Wildcard-experiment submissions are never swept (M1 doctrine); some
     # never received the hold label — catch them by title, flag for review.
     if "wildcard" in title: return "skip", [], ""
-    if pr["_age_days"] < MIN_AGE: return "skip", [], []
+    if pr["_age_days"] < MIN_AGE: return "skip", [], ""
     ci = pr["_ci_rollup"]; mergeable = pr.get("mergeable"); idle = pr["_idle_days"]
     evidence = []
     if ci == "FAILURE": evidence.append("ci-failure")
@@ -206,14 +219,18 @@ def decide(pr):
         return "skip", [], ""
     return "close", evidence, ""
 
-def main():
+def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("--dry", action="store_true", default=not "--execute" in sys.argv)
+    ap.add_argument("--dry", action="store_true")
     ap.add_argument("--execute", action="store_true")
     ap.add_argument("--max", type=int, default=40, help="max closes per run")
     ap.add_argument("--survey", default=os.environ.get("SURVEY_JSON", os.path.join(os.path.dirname(os.path.abspath(__file__)), "queue_snapshot.json")))
     ap.add_argument("--label-only", action="store_true", help="skip closes even if evidence exists")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
+    if args.max < 0:
+        ap.error("--max must be >= 0")
+    args.dry = args.dry or (not args.execute)
+    require_token()
 
     with open(args.survey) as f: prs = json.load(f)
     now = datetime.now(timezone.utc)
@@ -244,19 +261,27 @@ def main():
           f"  (executing first {len(closes)}; cap --max {args.max})")
 
     summary = {"run": datetime.now(timezone.utc).isoformat(), "queue": len(prs),
-               "closes": [], "dry": args.dry, "rest_calls": 0}
+               "closes": [], "dry": args.dry, "label_only": args.label_only, "rest_calls": 0}
     acted = 0
-    for p, ev in all_closes:
+    for p, ev in ([] if args.label_only else all_closes):
         if acted >= args.max:
             print(f"  batch cap reached ({args.max} closes) — remaining candidates left for next tick")
             break
         num = p["number"]
-        # snapshot may be stale — verify the PR is still open before acting
+        # snapshot may be stale — verify the PR is still open and unprotected before acting
         st, live = rest(f"/repos/{REPO}/issues/{num}")
         if st != 200 or not live:
             print(f"  #{num} fetch fail http={st} -> skip"); continue
         if live.get("state") != "open":
             print(f"  #{num} already {live.get('state')} -> skip (idempotent)")
+            continue
+        live_labels = {
+            (lbl.get("name") if isinstance(lbl, dict) else lbl)
+            for lbl in (live.get("labels") or [])
+        }
+        if live_labels & PROTECTED_LABELS:
+            print(f"  #{num} protected label added live ({sorted(live_labels & PROTECTED_LABELS)}) -> skip")
+            summary["closes"].append({"number": num, "evidence": ev, "skipped": "live-protected"})
             continue
         if reopened_recently(num):
             print(f"  #{num} reopened within window -> survive"); continue
