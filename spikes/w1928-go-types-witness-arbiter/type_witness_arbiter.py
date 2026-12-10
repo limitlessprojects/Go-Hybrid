@@ -25,6 +25,23 @@ class ArbitrationReport:
     emitter_checker_parity: bool
 
 
+def _normalize_type(ty: str) -> str:
+    cleaned = ty.strip() if isinstance(ty, str) else ""
+    return cleaned or "Unknown"
+
+
+def _is_non_sendable_spawn_type(ty: str) -> bool:
+    """Fail closed for Unknown, slices, maps, pointers, and dynamic interfaces at spawn boundaries."""
+    cleaned = _normalize_type(ty)
+    return (
+        cleaned == "Unknown"
+        or cleaned.startswith("[]")
+        or cleaned.startswith("map[")
+        or cleaned.startswith("*")
+        or cleaned in ("any", "interface{}")
+    )
+
+
 def arbitrate_with_witness(probes: List[ExprProbe], arbitration_enabled: bool = True) -> ArbitrationReport:
     """Arbitrate hand-rolled TypeShape against serialized go/types TypeWitness."""
     resolved: Dict[Tuple[str, Tuple[int, int]], str] = {}
@@ -37,34 +54,40 @@ def arbitrate_with_witness(probes: List[ExprProbe], arbitration_enabled: bool = 
 
     for p in probes:
         key = (p.file, p.span)
-        if p.shape_type == "Unknown":
+        if key in resolved:
+            raise ValueError(f"duplicate probe span: {p.file}:{p.span[0]}..{p.span[1]}")
+
+        shape_ty = _normalize_type(p.shape_type)
+        witness_ty = _normalize_type(p.witness_type)
+
+        if shape_ty == "Unknown":
             total_unknown_shapes += 1
 
         if not arbitration_enabled:
-            final_ty = p.shape_type
+            final_ty = shape_ty
         else:
-            if p.shape_type == "Unknown":
-                if p.witness_type != "Unknown":
-                    final_ty = p.witness_type
+            if shape_ty == "Unknown":
+                if witness_ty != "Unknown":
+                    final_ty = witness_ty
                     recovered_unknowns += 1
                 else:
                     final_ty = "Unknown"
             else:
-                if p.witness_type != "Unknown" and p.witness_type != p.shape_type:
-                    tag = f"{p.file}:{p.span[0]}..{p.span[1]} shape={p.shape_type} vs witness={p.witness_type}"
+                if witness_ty != "Unknown" and witness_ty != shape_ty:
+                    tag = f"{p.file}:{p.span[0]}..{p.span[1]} shape={shape_ty} vs witness={witness_ty}"
                     if p.bug_ref:
                         tag += f" ({p.bug_ref})"
                     disagreements.append(tag)
-                    final_ty = p.witness_type
+                    final_ty = witness_ty
                 else:
-                    final_ty = p.shape_type
+                    final_ty = shape_ty
 
-        if p.at_spawn_boundary and final_ty in ("Unknown", "[]byte", "map[string]int"):
+        if p.at_spawn_boundary and _is_non_sendable_spawn_type(final_ty):
             spawn_failures.append(f"HYB-E3005:{p.file}:{p.span[0]}")
 
         resolved[key] = final_ty
         # When arbitration is enabled, hy-emit reads the same resolved witness table
-        emitter[key] = final_ty if arbitration_enabled else p.shape_type
+        emitter[key] = final_ty if arbitration_enabled else shape_ty
 
     recovery_ratio = round(recovered_unknowns / total_unknown_shapes, 3) if total_unknown_shapes else 0.0
     parity = resolved == emitter
