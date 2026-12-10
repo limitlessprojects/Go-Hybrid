@@ -1570,17 +1570,41 @@ pub(crate) fn extract_go_package_name(src: &str) -> Option<String> {
 /// msvc .lib, ALSO under the .lib spellings so MS-style consumers and any
 /// mingw ld probing the no-prefix name find it. Content decides format; the
 /// aliases are the same bytes.
+fn is_same_file(a: &std::path::Path, b: &std::path::Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if let (Ok(ma), Ok(mb)) = (std::fs::metadata(a), std::fs::metadata(b)) {
+            if ma.dev() == mb.dev() && ma.ino() == mb.ino() {
+                return true;
+            }
+        }
+    }
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(ca), Ok(cb)) => ca == cb,
+        _ => false,
+    }
+}
+
+fn copy_if_different(src: &std::path::Path, dst: &std::path::Path) -> std::io::Result<()> {
+    if dst.exists() && is_same_file(src, dst) {
+        return Ok(());
+    }
+    std::fs::copy(src, dst)?;
+    Ok(())
+}
+
 pub(crate) fn install_staticlib(
     src: &std::path::Path,
     libdir: &std::path::Path,
 ) -> Result<(), String> {
     std::fs::create_dir_all(libdir)
         .map_err(|e| format!("creating {}: {}", libdir.display(), e))?;
-    std::fs::copy(src, libdir.join("libhyrt.a"))
+    copy_if_different(src, &libdir.join("libhyrt.a"))
         .map_err(|e| format!("copying staticlib: {}", e))?;
     if src.extension().and_then(|e| e.to_str()) == Some("lib") {
         for alias in ["hyrt.lib", "libhyrt.lib"] {
-            std::fs::copy(src, libdir.join(alias))
+            copy_if_different(src, &libdir.join(alias))
                 .map_err(|e| format!("copying staticlib alias {}: {}", alias, e))?;
         }
     }
@@ -2409,6 +2433,25 @@ mod tests {
         assert!(
             generated.contains("package newpkg"),
             "expected regenerated calc.hy.go to adopt `package newpkg`, got:\n{generated}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn install_staticlib_preserves_bytes_when_source_and_dest_match() {
+        let dir = std::env::temp_dir().join(format!("hyb-selfcopy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let lib = dir.join("libhyrt.a");
+        let payload = b"!<arch>\nfake-staticlib-payload-bytes";
+        std::fs::write(&lib, payload).unwrap();
+
+        install_staticlib(&lib, &dir).expect("install_staticlib should succeed in place");
+        let after = std::fs::read(&lib).unwrap();
+        assert_eq!(
+            after, payload,
+            "install_staticlib truncated source staticlib when src == dst (len={})",
+            after.len()
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
