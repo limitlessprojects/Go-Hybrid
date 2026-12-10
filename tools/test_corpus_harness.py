@@ -573,5 +573,103 @@ class CheckerProcessFailureCliTests(unittest.TestCase):
             OSError(2, "No such file or directory"), "could not be executed")
 
 
+
+class CorpusBoundaryAndDecodeTests(unittest.TestCase):
+    def _make_dummy_bin(self, root: Path) -> Path:
+        checker = root / "hyb"
+        payload = json.dumps({
+            "summary": {"verdict": "reject", "errors": 1, "warnings": 0},
+            "diagnostics": [{"severity": "error", "code": "HYB-E3002", "tier0_rule": "A1c"}],
+        })
+        checker.write_text(
+            f"#!/bin/sh\nprintf '%s\\n' '{payload}'\nexit 1\n",
+            encoding="utf-8",
+        )
+        checker.chmod(0o700)
+        return checker
+
+    def test_missing_corpus_dir_exits_two_without_traceback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            checker = self._make_dummy_bin(root)
+            run = subprocess.run(
+                [sys.executable, str(HARNESS), "--bin", str(checker),
+                 "--corpus", str(root / "no-such-corpus")],
+                capture_output=True, text=True, timeout=10,
+            )
+            self.assertEqual(run.returncode, 2, run.stdout + run.stderr)
+            self.assertIn("corpus directory not found", run.stderr)
+            self.assertNotIn("Traceback", run.stderr)
+
+    def test_escaping_symlink_in_corpus_exits_two(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            checker = self._make_dummy_bin(root)
+            outside = root / "outside.hy"
+            outside.write_text("// EXPECTED-VERDICT: ACCEPT\nfn main() {}\n", encoding="utf-8")
+            corpus = root / "corpus"
+            corpus.mkdir()
+            (corpus / "01-escape.hy").symlink_to(outside)
+            run = subprocess.run(
+                [sys.executable, str(HARNESS), "--bin", str(checker),
+                 "--corpus", str(corpus)],
+                capture_output=True, text=True, timeout=10,
+            )
+            self.assertEqual(run.returncode, 2, run.stdout + run.stderr)
+            self.assertIn("escapes corpus directory", run.stderr)
+            self.assertNotIn("Traceback", run.stderr)
+
+    def test_directory_named_dot_hy_exits_two_without_traceback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            checker = self._make_dummy_bin(root)
+            corpus = root / "corpus"
+            (corpus / "01-dir.hy").mkdir(parents=True)
+            run = subprocess.run(
+                [sys.executable, str(HARNESS), "--bin", str(checker),
+                 "--corpus", str(corpus)],
+                capture_output=True, text=True, timeout=10,
+            )
+            self.assertEqual(run.returncode, 2, run.stdout + run.stderr)
+            self.assertIn("not a regular file", run.stderr)
+            self.assertNotIn("Traceback", run.stderr)
+
+    def test_non_utf8_corpus_file_exits_two_without_traceback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            checker = self._make_dummy_bin(root)
+            corpus = root / "corpus"
+            corpus.mkdir()
+            (corpus / "01-bad.hy").write_bytes(b"// EXPECTED-VERDICT: ACCEPT\n\xff\xfe\n")
+            run = subprocess.run(
+                [sys.executable, str(HARNESS), "--bin", str(checker),
+                 "--corpus", str(corpus)],
+                capture_output=True, text=True, timeout=10,
+            )
+            self.assertEqual(run.returncode, 2, run.stdout + run.stderr)
+            self.assertIn("corpus error:", run.stderr)
+            self.assertNotIn("Traceback", run.stderr)
+
+    def test_diagnostic_code_mismatch_when_rule_matches_omits_bogus_rule_reason(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            checker = self._make_dummy_bin(root)
+            corpus = root / "corpus"
+            corpus.mkdir()
+            (corpus / "01-diag.hy").write_text(
+                "// EXPECTED-VERDICT: REJECT A1c\n"
+                "// EXPECTED-DIAGNOSTIC: HYB-E3001\n"
+                "fn main() {}\n",
+                encoding="utf-8",
+            )
+            run = subprocess.run(
+                [sys.executable, str(HARNESS), "--bin", str(checker),
+                 "--corpus", str(corpus)],
+                capture_output=True, text=True, timeout=10,
+            )
+            self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+            self.assertIn("expected first diagnostic HYB-E3001, got HYB-E3002", run.stdout)
+            self.assertNotIn("expected reject A1c, got reject A1c", run.stdout)
+
 if __name__ == "__main__":
     unittest.main()

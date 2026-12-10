@@ -53,10 +53,17 @@ AS_WRITTEN_MANAGED = {"01", "03", "04"}
 TRIPWIRE_PCT = 25.0  # ~25%, recorded tunable (SPEC §9.7)
 
 
+def _read_corpus_source(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ValueError(f"corpus error: cannot read {path} as UTF-8: {exc}") from exc
+
+
 def read_expected(path):
     """Return (verdict, rule_id) or None if no EXPECTED-VERDICT line."""
-    with open(path, encoding="utf-8") as f:
-        src = f.read()
+    src = _read_corpus_source(path)
     headers = VERDICT_HEADER_RE.findall(src)
     if not headers:
         return None
@@ -79,8 +86,7 @@ def read_expected_diagnostic(path, expected):
     Only REJECT fixtures may declare this header. Existing fixtures without
     it keep their verdict/rule-only contract; read_expected's API is unchanged.
     """
-    with open(path, encoding="utf-8") as f:
-        headers = DIAGNOSTIC_HEADER_RE.findall(f.read())
+    headers = DIAGNOSTIC_HEADER_RE.findall(_read_corpus_source(path))
     if not headers:
         return None
     if len(headers) != 1:
@@ -250,6 +256,11 @@ def main():
     # FileNotFoundError when PATH carries no such binary at all.
     args.bin = os.path.abspath(args.bin)
 
+    if not os.path.isdir(args.corpus):
+        print(f"error: corpus directory not found: {args.corpus}", file=sys.stderr)
+        return 2
+
+    corpus_real = os.path.realpath(args.corpus)
     files = sorted(
         f for f in os.listdir(args.corpus) if f.endswith(".hy")
     )
@@ -269,6 +280,13 @@ def main():
 
     for fname in files:
         path = os.path.join(args.corpus, fname)
+        real_path = os.path.realpath(path)
+        if os.path.commonpath([corpus_real, real_path]) != corpus_real:
+            print(f"corpus error: {path} escapes corpus directory {args.corpus}", file=sys.stderr)
+            return 2
+        if not os.path.isfile(path):
+            print(f"corpus error: {path} is not a regular file", file=sys.stderr)
+            return 2
         try:
             expected = read_expected(path)
             expected_code = read_expected_diagnostic(path, expected)
@@ -290,7 +308,7 @@ def main():
         ok, why = agree(expected, got)
         code_ok, code_why = agree_diagnostic(expected_code, diags)
         if not code_ok:
-            why += "; " + code_why
+            why = (why + "; " + code_why) if not ok else code_why
         ok = ok and code_ok
         errors = [d for d in diags if d.get("severity") == "error"]
         got_diagnostics[fname] = errors[0].get("code") if errors else None
