@@ -143,14 +143,17 @@ def find_escape_sites(src: str) -> list:
         if fn_idx > 0 and (clean_src[fn_idx - 1].isalnum() or clean_src[fn_idx - 1] == '_'):
             i = fn_idx + 2
             continue
-        # Check next char is '('
-        if fn_idx + 2 >= len(clean_src) or clean_src[fn_idx + 2] != '(':
+        # Check next non-whitespace char is '(' (allows `fn(` and `fn (`)
+        paren_open = fn_idx + 2
+        while paren_open < len(clean_src) and clean_src[paren_open] in ' \t':
+            paren_open += 1
+        if paren_open >= len(clean_src) or clean_src[paren_open] != '(':
             i = fn_idx + 2
             continue
 
         # Match parens from after 'fn('
         depth = 1
-        j = fn_idx + 3
+        j = paren_open + 1
         while j < len(clean_src) and depth > 0:
             c = clean_src[j]
             if c == '(':
@@ -162,12 +165,33 @@ def find_escape_sites(src: str) -> list:
             i = fn_idx + 2
             continue
 
-        # Now we have fn(...) from fn_idx to j (exclusive of closing paren at j-1)
-        # Find the body: after the parameter list parens, there should be '{'
+        # Now we have fn(...) from fn_idx to j (exclusive of closing paren at j-1).
+        # Find the body '{', skipping optional return type annotations such as
+        # `error`, `-> int`, `(int, error)`, `[]byte`, `*T`, `map[K]V`.
         body_start = j
-        while body_start < len(clean_src) and clean_src[body_start] in ' \t\n':
+        ret_paren = 0
+        ret_brack = 0
+        while body_start < len(clean_src):
+            ch = clean_src[body_start]
+            if ch == '{' and ret_paren == 0 and ret_brack == 0:
+                break
+            if ch == '(':
+                ret_paren += 1
+            elif ch == ')':
+                if ret_paren == 0:
+                    break
+                ret_paren -= 1
+            elif ch == '[':
+                ret_brack += 1
+            elif ch == ']':
+                if ret_brack == 0:
+                    break
+                ret_brack -= 1
+            elif ch in ';}\n' and ret_paren == 0 and ret_brack == 0:
+                if ch != '\n':
+                    break
             body_start += 1
-        if body_start >= len(clean_src) or clean_src[body_start] != '{':
+        if body_start >= len(clean_src) or clean_src[body_start] != '{' or ret_paren != 0 or ret_brack != 0:
             i = j
             continue
 
@@ -188,23 +212,22 @@ def find_escape_sites(src: str) -> list:
         body = clean_src[body_start + 1:body_end - 1]
 
         # Find captured variables written in the body.
-        # A capture-write necessarily references an EXISTING binding:
-        #   x = ...   (plain assignment; == excluded)
-        #   x += ...  / x -= ...
-        #   x++       / x--
+        # A capture-write necessarily references an EXISTING binding (directly or
+        # through field/index paths like `state.count = 1` or `buf[0] += 1`):
+        #   x = ...    (plain assignment; == excluded)
+        #   x op= ...  (+=, -=, *=, /=, %=, &=, |=, ^=, <<=, >>=, &^=)
+        #   x++ / x--
         # `x :=` is a short DEFINE — it declares a new local inside the
         # closure and is deliberately not treated as a capture-write.
         captures = set()
 
-        for m in re.finditer(r'\b([a-zA-Z_]\w*)\s*\+=', body):
+        lvalue_pat = r'(?<![.\w])([a-zA-Z_]\w*)(?:\.[a-zA-Z_]\w*|\[[^\]\n]*\])*'
+        compound_ops = r'(?:\+=|-=|\*=|/=|%=|&=|\|=|\^=|<<=|>>=|&\^=)'
+        for m in re.finditer(lvalue_pat + r'\s*' + compound_ops, body):
             captures.add(m.group(1))
-        for m in re.finditer(r'\b([a-zA-Z_]\w*)\s*-=(?!=)', body):
+        for m in re.finditer(lvalue_pat + r'\s*(?:\+\+|--)', body):
             captures.add(m.group(1))
-        for m in re.finditer(r'\b([a-zA-Z_]\w*)\s*\+\+', body):
-            captures.add(m.group(1))
-        for m in re.finditer(r'\b([a-zA-Z_]\w*)\s*--', body):
-            captures.add(m.group(1))
-        for m in re.finditer(r'\b([a-zA-Z_]\w*)\s*=\s*(?!=)', body):
+        for m in re.finditer(lvalue_pat + r'\s*(?<![:!<>+\-*/%&|^])=(?!=)', body):
             captures.add(m.group(1))
 
         # Check if this closure is passed to a foreign call.
