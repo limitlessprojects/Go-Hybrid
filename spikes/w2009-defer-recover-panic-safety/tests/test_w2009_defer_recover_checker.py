@@ -56,6 +56,43 @@ class TestW2009DeferRecoverPanicSafety(unittest.TestCase):
         self.assertFalse(res.ok)
         self.assertEqual(res.code, "W2009_ERR_UNBOUNDED_LOOP_DEFER")
 
+    def test_06_task_move_after_defer_capture_rejected(self):
+        stmts = [
+            DeferStmt("defer_literal", captures=("buf",)),
+            DeferStmt("task_move", target="buf"),
+        ]
+        res = check_defer_panic_safety(stmts)
+        self.assertFalse(res.ok)
+        self.assertEqual(res.code, "W2009_ERR_MOVE_AFTER_DEFER_CAPTURE")
+
+    def test_07_defer_close_on_moved_channel_and_move_after_defer_close_rejected(self):
+        r1 = check_defer_panic_safety([
+            DeferStmt("task_move", target="ch"),
+            DeferStmt("defer_close", target="ch"),
+        ])
+        self.assertFalse(r1.ok)
+        self.assertEqual(r1.code, "W2009_ERR_DEFER_CAPTURES_MOVED_BINDING")
+
+        r2 = check_defer_panic_safety([
+            DeferStmt("defer_close", target="ch"),
+            DeferStmt("task_move", target="ch"),
+        ])
+        self.assertFalse(r2.ok)
+        self.assertEqual(r2.code, "W2009_ERR_MOVE_AFTER_DEFER_CAPTURE")
+
+    def test_08_duplicate_defer_close_rejected(self):
+        res = check_defer_panic_safety([
+            DeferStmt("defer_close", target="ch"),
+            DeferStmt("defer_close", target="ch"),
+        ])
+        self.assertFalse(res.ok)
+        self.assertEqual(res.code, "W2009_ERR_DUPLICATE_DEFER_CLOSE")
+
+    def test_09_unknown_stmt_kind_rejected_fail_closed(self):
+        res = check_defer_panic_safety([DeferStmt("bogus_defer_kind", target="x")])
+        self.assertFalse(res.ok)
+        self.assertEqual(res.code, "W2009_ERR_UNKNOWN_STMT_KIND")
+
 
 if __name__ == "__main__":
     unittest.main()
