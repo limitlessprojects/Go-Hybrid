@@ -179,5 +179,30 @@ class ReviewWindowPolicyTests(unittest.TestCase):
                 self.assertNotIn("20 days", comment)
 
 
+
+
+class QueueSweeperGuardTests(unittest.TestCase):
+    def test_api_handles_non_numeric_ratelimit_reset_header(self):
+        err = SWEEPER.urllib.error.HTTPError(
+            "https://api.github.com/repos/example/project",
+            429,
+            "Too Many Requests",
+            {"X-RateLimit-Reset": "not-a-timestamp"},
+            None,
+        )
+        sleeps = []
+        with patch.object(SWEEPER.urllib.request, "urlopen", side_effect=err),              patch.object(SWEEPER.time, "sleep", side_effect=lambda s: sleeps.append(s)):
+            status, payload = SWEEPER.api("/repos/example/project")
+        self.assertEqual(status, 0)
+        self.assertIsNone(payload)
+        self.assertEqual(sleeps, [180, 180, 180, 180])
+
+    def test_config_protected_numbers_ignores_null_or_bool_entries(self):
+        fake_json = '{"wildcard_holds": [101, true, "bad"], "drafts_parked": null}'
+        with patch("builtins.open", unittest.mock.mock_open(read_data=fake_json)):
+            nums = SWEEPER.config_protected_numbers()
+        self.assertEqual(nums, {101})
+
+
 if __name__ == "__main__":
     unittest.main()
