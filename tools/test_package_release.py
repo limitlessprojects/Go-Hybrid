@@ -268,5 +268,32 @@ class PackageReleaseIsolationTests(unittest.TestCase):
                 )
 
 
+
+
+class TestPackageReleaseHardening(unittest.TestCase):
+    def test_invalid_rust_target_rejected(self):
+        import os, pathlib, subprocess
+        script = pathlib.Path(__file__).resolve().parent / "package_release.sh"
+        for bad in ("../evil", "x86_64/evil", "aarch64;id", "foo bar"):
+            env = dict(os.environ)
+            env["HYB_RUST_TARGET"] = bad
+            proc = subprocess.run(
+                ["sh", str(script), "0.0.0-test"],
+                capture_output=True,
+                text=True,
+                env=env,
+            )
+            self.assertNotEqual(proc.returncode, 0, f"expected rejection for {bad!r}")
+            self.assertIn("invalid HYB_RUST_TARGET", proc.stderr)
+
+    def test_script_has_smoke_trap_noglob_and_sha_guard(self):
+        import pathlib
+        script = pathlib.Path(__file__).resolve().parent / "package_release.sh"
+        text = script.read_text(encoding="utf-8")
+        self.assertIn("""trap 'rm -rf "${SMOKE:-}"' EXIT""", text)
+        self.assertIn("set -f", text)
+        self.assertIn("elif command -v shasum", text)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

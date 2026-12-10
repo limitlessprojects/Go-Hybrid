@@ -64,6 +64,12 @@ DIR="$DIST/hybrid-${VER}"
 # cargo's per-target linker env var, derived from the triple:
 # aarch64-unknown-linux-gnu -> CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER
 if [ -n "$RUST_TARGET" ]; then
+    case "$RUST_TARGET" in
+        *..*|*[!A-Za-z0-9._-]*)
+            echo "invalid HYB_RUST_TARGET: $RUST_TARGET" >&2
+            exit 1
+            ;;
+    esac
     TARGET_VAR="CARGO_TARGET_$(echo "$RUST_TARGET" | tr 'a-z-' 'A-Z_')_LINKER"
     CROSS_ENV="$TARGET_VAR=$CROSS_CC"
 else
@@ -134,10 +140,13 @@ touch "$DIR/runtime/rust/hyrt/target/release/libhyrt.a"
 # --- 4. tar + checksum ---
 mkdir -p "$DIST"
 ( cd "$DIST" && tar czf "$NAME.tar.gz" "hybrid-${VER}" )
-if command -v sha256sum >/dev/null; then
+if command -v sha256sum >/dev/null 2>&1; then
     ( cd "$DIST" && sha256sum "$NAME.tar.gz" > "$NAME.tar.gz.sha256" )
-else
+elif command -v shasum >/dev/null 2>&1; then
     ( cd "$DIST" && shasum -a 256 "$NAME.tar.gz" > "$NAME.tar.gz.sha256" )
+else
+    echo "neither sha256sum nor shasum found on PATH" >&2
+    exit 1
 fi
 
 # --- 5. smoke test from the ACTUAL tarball with cargo REMOVED from PATH ---
@@ -145,16 +154,19 @@ fi
 #  staticlib's mtime must win ensure_staticlib()'s freshness check.)
 echo "==> smoke test from the tarball (PATH without cargo)"
 SMOKE="$(mktemp -d)"
+trap 'rm -rf "${SMOKE:-}"' EXIT
 ( cd "$SMOKE" && tar xzf "$DIST/$NAME.tar.gz" )
 # BSD paste (macOS) can't read stdin without a file operand — filter in shell
 RUSTLESS_PATH=""
-OLDIFS="$IFS"; IFS="::"
+OLDIFS="$IFS"; IFS=":"
+set -f
 for p in $PATH; do
     # Toolchains need not live under ~/.cargo/bin (e.g. custom CI installs).
     if [ ! -x "$p/cargo" ] && [ ! -x "$p/cargo.exe" ]; then
         RUSTLESS_PATH="${RUSTLESS_PATH:+$RUSTLESS_PATH:}$p"
     fi
 done
+set +f
 IFS="$OLDIFS"
 # cross linux/arm64: run the arm64 hyb under qemu (binfmt has NO sysroot —
 # the -L flag is mandatory or even the CLI can't exec), build via GOARCH +
