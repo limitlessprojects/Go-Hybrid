@@ -156,5 +156,23 @@ class CheckVersionsTests(unittest.TestCase):
         self.assertNotIn("installed rustc", result.stdout)
 
 
+
+    def test_unknown_flag_fails_closed_with_exit_2(self):
+        result = subprocess.run(
+            ["bash", str(self.root / "tools/check-versions.sh"), "--no-toolchan"],
+            cwd=self.root, capture_output=True, text=True, timeout=30, check=False,
+        )
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("unknown argument", result.stderr)
+
+    def test_extra_arguments_fail_closed_with_exit_2(self):
+        result = subprocess.run(
+            ["bash", str(self.root / "tools/check-versions.sh"), "--no-toolchain", "extra"],
+            cwd=self.root, capture_output=True, text=True, timeout=30, check=False,
+        )
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("unexpected extra arguments", result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -15,6 +15,19 @@
 #                                             for CI runners without the pins)
 set -uo pipefail
 
+NO_TOOLCHAIN=0
+if [ "$#" -gt 1 ]; then
+    echo "FAIL: unexpected extra arguments: $*" >&2
+    exit 2
+elif [ "$#" -eq 1 ]; then
+    if [ "$1" = "--no-toolchain" ]; then
+        NO_TOOLCHAIN=1
+    else
+        echo "FAIL: unknown argument: $1 (expected --no-toolchain)" >&2
+        exit 2
+    fi
+fi
+
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
@@ -73,7 +86,7 @@ grep -qxF -- "- Rust: **$PINNED_RUST**" <(sed -E 's/^(- Rust: \*\*[^*]*\*\*).*/\
     || fail "PLAN.md does not name rust $PINNED_RUST"
 
 # --- 3. Installed toolchains match the pins (skippable on bare CI) ----------
-if [ "${1:-}" != "--no-toolchain" ]; then
+if [ "$NO_TOOLCHAIN" -eq 0 ]; then
     if command -v go >/dev/null 2>&1; then
         GO_PROBE_STATUS=0
         INSTALLED_GO="$(go version 2>/dev/null | awk '{print $3}')" || GO_PROBE_STATUS=$?
