@@ -353,3 +353,99 @@ class WorktreeShaTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class RunnerValidationAndBoundaryTests(unittest.TestCase):
+    def _run_job(self, job_spec, tmpdir):
+        job_path = os.path.join(tmpdir, "job.json")
+        results_dir = os.path.join(tmpdir, "results")
+        repo_dir = os.path.join(tmpdir, "repo")
+        os.makedirs(repo_dir, exist_ok=True)
+        with open(job_path, "w", encoding="utf-8") as f:
+            json.dump(job_spec, f)
+        proc = subprocess.run(
+            [sys.executable, os.path.join(os.path.dirname(__file__), "runner.py"), job_path, "--results-dir", results_dir, "--repo-dir", repo_dir],
+            capture_output=True,
+            text=True,
+        )
+        with open(os.path.join(results_dir, "summary.json"), "r", encoding="utf-8") as f:
+            summary = json.load(f)
+        return proc, summary
+
+    def test_null_bool_and_nonpositive_timeout_fail_closed(self):
+        for bad_timeout in (None, False, True, 0, -5, "30"):
+            with self.subTest(timeout=bad_timeout):
+                with tempfile.TemporaryDirectory() as tmpdir:
+                    proc, summary = self._run_job(
+                        {
+                            "job": "bad-timeout",
+                            "commands": [{"name": "c1", "run": "echo ok", "timeout": bad_timeout}],
+                        },
+                        tmpdir,
+                    )
+                    self.assertEqual(proc.returncode, 1)
+                    self.assertFalse(summary["ok"])
+                    self.assertEqual(summary["steps"][0]["exit"], 125)
+                    self.assertIn("timeout", summary["steps"][0]["out_tail"])
+
+    def test_invalid_run_and_cwd_types_fail_without_spawning(self):
+        cases = [
+            ({"name": "ws", "run": "   "}, 1),
+            ({"name": "int-run", "run": 123}, 125),
+            ({"name": "bad-list", "run": ["echo", 42]}, 125),
+            ({"name": "bad-cwd", "run": "echo ok", "cwd": 999}, 125),
+            ({"name": "empty-cwd", "run": "echo ok", "cwd": "   "}, 125),
+        ]
+        for step, expected_exit in cases:
+            with self.subTest(step=step["name"]):
+                with tempfile.TemporaryDirectory() as tmpdir:
+                    proc, summary = self._run_job(
+                        {"job": "bad-step", "commands": [step]},
+                        tmpdir,
+                    )
+                    self.assertEqual(proc.returncode, 1)
+                    self.assertFalse(summary["ok"])
+                    self.assertEqual(summary["steps"][0]["exit"], expected_exit)
+
+    def test_expected_results_traversal_outside_results_dir_fails(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            outside = os.path.join(tmpdir, "outside.txt")
+            with open(outside, "w", encoding="utf-8") as f:
+                f.write("secret")
+            proc, summary = self._run_job(
+                {
+                    "job": "escape-check",
+                    "commands": [{"name": "ok", "run": "true"}],
+                    "expected_results": ["results/../outside.txt"],
+                },
+                tmpdir,
+            )
+            self.assertEqual(proc.returncode, 1)
+            self.assertFalse(summary["ok"])
+            self.assertTrue(
+                any("escapes results directory" in s["out_tail"] for s in summary["steps"]),
+                summary["steps"],
+            )
+
+    def test_expected_results_symlink_escape_fails(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            outside = os.path.join(tmpdir, "outside.txt")
+            with open(outside, "w", encoding="utf-8") as f:
+                f.write("secret")
+            results_dir = os.path.join(tmpdir, "results")
+            os.makedirs(results_dir, exist_ok=True)
+            os.symlink(outside, os.path.join(results_dir, "link.txt"))
+            proc, summary = self._run_job(
+                {
+                    "job": "symlink-escape",
+                    "commands": [{"name": "ok", "run": "true"}],
+                    "expected_results": ["results/link.txt"],
+                },
+                tmpdir,
+            )
+            self.assertEqual(proc.returncode, 1)
+            self.assertFalse(summary["ok"])
+            self.assertTrue(
+                any("escapes results directory" in s["out_tail"] for s in summary["steps"]),
+                summary["steps"],
+            )

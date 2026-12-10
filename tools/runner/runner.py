@@ -36,6 +36,7 @@ Stdlib only — must run on a bare Kaggle/Actions image with just python3.
 import argparse
 import datetime
 import json
+import math
 import os
 import platform
 import shutil
@@ -117,6 +118,60 @@ def redact(env: dict) -> dict:
         else:
             out[k] = v
     return out
+
+
+
+def _validate_step_cmd(cmd):
+    """Return (valid_cmd, exit_code, error_message)."""
+    if isinstance(cmd, str):
+        if not cmd.strip():
+            return None, 1, "step missing required 'run' command"
+        return cmd, 0, None
+    if isinstance(cmd, list):
+        if not cmd:
+            return None, 1, "step missing required 'run' command"
+        if not all(isinstance(arg, str) and arg != "" for arg in cmd):
+            return None, 125, "<<runner error: step 'run' list must contain non-empty strings>>"
+        return cmd, 0, None
+    if cmd is None:
+        return None, 1, "step missing required 'run' command"
+    return None, 125, "<<runner error: step 'run' must be a string or list of strings, got {}>>".format(type(cmd).__name__)
+
+
+def _validate_step_timeout(step):
+    """Return (timeout_seconds, error_message). Rejects null, bool, <=0, NaN/Inf."""
+    if "timeout" not in step:
+        return 600, None
+    raw = step["timeout"]
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        return None, "step 'timeout' must be a positive number, got {}".format(
+            "null" if raw is None else type(raw).__name__
+        )
+    if not math.isfinite(raw) or raw <= 0:
+        return None, "step 'timeout' must be a finite positive number, got {}".format(raw)
+    return raw, None
+
+
+def _validate_step_cwd(step, repo_dir):
+    """Return (cwd_or_none, error_message)."""
+    if "cwd" not in step or step["cwd"] is None:
+        return None, None
+    raw = step["cwd"]
+    if not isinstance(raw, str):
+        return None, "step 'cwd' must be a string, got {}".format(type(raw).__name__)
+    if not raw.strip():
+        return None, "step 'cwd' must not be empty"
+    return (repo_dir if raw == "repo" else raw), None
+
+
+def _is_within_dir(root_dir, candidate_path):
+    """Return True iff candidate_path resolves strictly inside root_dir."""
+    root_real = os.path.realpath(root_dir)
+    cand_real = os.path.realpath(candidate_path)
+    try:
+        return os.path.commonpath([root_real, cand_real]) == root_real and cand_real != root_real
+    except ValueError:
+        return False
 
 
 def main():
@@ -247,15 +302,28 @@ def main():
                 hard_setup_failed = True
                 break
             name = step.get("name") or "setup-{}".format(idx)
-            cmd = step.get("run")
-            if not cmd:
-                record(name, "setup", 1, 0.0, "step missing required 'run' command")
+            cmd, cmd_code, cmd_err = _validate_step_cmd(step.get("run"))
+            if cmd_err:
+                record(name, "setup", cmd_code, 0.0, cmd_err)
                 if step.get("hard"):
                     hard_setup_failed = True
                     break
                 continue
-            cwd = repo_dir if step.get("cwd") == "repo" else (step.get("cwd") or None)
-            code, dur, out = run_cmd(cmd, step.get("timeout", 600), cwd=cwd)
+            timeout, timeout_err = _validate_step_timeout(step)
+            if timeout_err:
+                record(name, "setup", 125, 0.0, "<<runner error: {}>>".format(timeout_err))
+                if step.get("hard"):
+                    hard_setup_failed = True
+                    break
+                continue
+            cwd, cwd_err = _validate_step_cwd(step, repo_dir)
+            if cwd_err:
+                record(name, "setup", 125, 0.0, "<<runner error: {}>>".format(cwd_err))
+                if step.get("hard"):
+                    hard_setup_failed = True
+                    break
+                continue
+            code, dur, out = run_cmd(cmd, timeout, cwd=cwd)
             record(name, "setup", code, dur, out)
             if code != 0 and step.get("hard"):
                 hard_setup_failed = True
@@ -267,14 +335,25 @@ def main():
             record("cmd-{}".format(idx), "cmd", 1, 0.0, "command step must be an object, got {}".format(type(step).__name__))
             break
         name = step.get("name") or "cmd-{}".format(idx)
-        cmd = step.get("run")
-        if not cmd:
-            record(name, "cmd", 1, 0.0, "command step missing required 'run' command")
+        cmd, cmd_code, cmd_err = _validate_step_cmd(step.get("run"))
+        if cmd_err:
+            record(name, "cmd", cmd_code, 0.0, ("command " + cmd_err) if cmd_code == 1 else cmd_err)
             if step.get("hard"):
                 break
             continue
-        cwd = repo_dir if step.get("cwd") == "repo" else (step.get("cwd") or None)
-        code, dur, out = run_cmd(cmd, step.get("timeout", 600), cwd=cwd)
+        timeout, timeout_err = _validate_step_timeout(step)
+        if timeout_err:
+            record(name, "cmd", 125, 0.0, "<<runner error: {}>>".format(timeout_err))
+            if step.get("hard"):
+                break
+            continue
+        cwd, cwd_err = _validate_step_cwd(step, repo_dir)
+        if cwd_err:
+            record(name, "cmd", 125, 0.0, "<<runner error: {}>>".format(cwd_err))
+            if step.get("hard"):
+                break
+            continue
+        code, dur, out = run_cmd(cmd, timeout, cwd=cwd)
         record(name, "cmd", code, dur, out)
         if code != 0 and step.get("hard"):
             break
@@ -291,8 +370,14 @@ def main():
                    "expected result must be a non-empty file path")
             continue
         # Job specs use results/... independent of the worker's output root.
-        target = (os.path.join(results_dir, expected[len("results/"):])
-                  if expected.startswith("results/") else expected)
+        if expected.startswith("results/"):
+            target = os.path.join(results_dir, expected[len("results/"):])
+            if not _is_within_dir(results_dir, target):
+                record("expected-result", "check", 1, 0.0,
+                       "expected result escapes results directory: {}".format(expected))
+                continue
+        else:
+            target = expected
         # This file is generated below, after the final verdict is known.
         if os.path.abspath(target) == os.path.abspath(path):
             continue
