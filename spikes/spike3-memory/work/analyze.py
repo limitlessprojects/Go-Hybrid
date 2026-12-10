@@ -15,11 +15,16 @@ def main(path):
     pat = re.compile(
         r"^Benchmark(\S+?)(?:-\d+)?\s+\d+\s+([\d.]+) ns/op(?:\s+(\d+) B/op\s+(\d+) allocs/op)?")
     runs = defaultdict(list)
-    for line in open(path):
-        m = pat.match(line)
-        if m:
-            name, ns, b, a = m.group(1), float(m.group(2)), m.group(3), m.group(4)
-            runs[name].append((ns, int(b or 0), int(a or 0)))
+    with open(path, encoding="utf-8") as fh:
+        for line in fh:
+            m = pat.match(line)
+            if m:
+                name, ns, b, a = m.group(1), float(m.group(2)), m.group(3), m.group(4)
+                runs[name].append((ns, int(b or 0), int(a or 0)))
+
+    if not runs:
+        print(f"error: no benchmark rows matched in {path}", file=sys.stderr)
+        sys.exit(1)
 
     print(f"{'benchmark':38} {'median ns/op':>13} {'min':>11} {'max':>11} {'B/op':>7} {'allocs':>7}")
     med = {}
@@ -46,11 +51,19 @@ def main(path):
         per = med["RustSideObjGet"] / RUST_INNER
         d.append(f"P4 rust id resolve       = {per:.2f} ns/resolve (inner {RUST_INNER})")
     if "CgoHandleNewDelete" in med and "GoTableCreateRelease" in med:
-        d.append(f"cgo.Handle create+delete = {med['CgoHandleNewDelete']:.2f} ns/op "
-                 f"({med['CgoHandleNewDelete'] / max(med['GoTableCreateRelease'], 0.01):.1f}x our table)")
+        base_ns = med["GoTableCreateRelease"]
+        ratio_str = (
+            f"{med['CgoHandleNewDelete'] / base_ns:.1f}x our table"
+            if base_ns > 0
+            else "n/a (baseline 0 ns/op)"
+        )
+        d.append(f"cgo.Handle create+delete = {med['CgoHandleNewDelete']:.2f} ns/op ({ratio_str})")
     for line in d:
         print("  " + line)
 
 
 if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        print("Usage: python3 analyze.py <bench.out>", file=sys.stderr)
+        sys.exit(2)
     main(sys.argv[1])
