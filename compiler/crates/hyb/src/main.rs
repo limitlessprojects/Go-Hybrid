@@ -70,10 +70,14 @@ fn main() -> ExitCode {
 }
 
 fn cmd_explain(args: &[String]) -> ExitCode {
-    let Some(code) = args.first() else {
+    if args.len() != 1 || args[0].starts_with('-') {
+        if let Some(flag) = args.iter().find(|a| a.starts_with('-')) {
+            eprintln!("hyb explain: unknown option `{}`", flag);
+        }
         eprintln!("usage: hyb explain <code>");
         return ExitCode::from(2);
-    };
+    }
+    let code = &args[0];
     match hy_diag::Registry::global().explain(code) {
         Some(page) => {
             print!("{}", page);
@@ -714,7 +718,26 @@ fn generate_one(
 ///   replace hybrid.program => ./hybridrt
 /// and emitted imports resolve as ordinary local packages. Idempotent.
 fn cmd_vendor_runtime(args: &[String]) -> ExitCode {
-    let dir = match args.iter().find(|a| !a.starts_with("--")) {
+    let mut positional: Option<&str> = None;
+    let mut after_dd = false;
+    for a in args {
+        if !after_dd && a == "--" {
+            after_dd = true;
+            continue;
+        }
+        if !after_dd && a.starts_with('-') {
+            eprintln!("hyb vendor-runtime: unknown option `{}`", a);
+            eprintln!("usage: hyb vendor-runtime <dir>  (creates <dir>/hybridrt)");
+            return ExitCode::from(2);
+        }
+        if positional.is_some() {
+            eprintln!("hyb vendor-runtime: unexpected extra argument `{}`", a);
+            eprintln!("usage: hyb vendor-runtime <dir>  (creates <dir>/hybridrt)");
+            return ExitCode::from(2);
+        }
+        positional = Some(a.as_str());
+    }
+    let dir = match positional {
         Some(d) => std::path::PathBuf::from(d),
         None => {
             eprintln!("usage: hyb vendor-runtime <dir>  (creates <dir>/hybridrt)");
@@ -752,8 +775,18 @@ fn cmd_vendor_runtime(args: &[String]) -> ExitCode {
         }
         let name = e.file_name();
         let out_pkg = dst.join(&name);
-        std::fs::create_dir_all(&out_pkg).ok();
-        for f in std::fs::read_dir(&p).unwrap_or_else(|_| unreachable!()).flatten() {
+        if let Err(err) = std::fs::create_dir_all(&out_pkg) {
+            eprintln!("error creating {}: {}", out_pkg.display(), err);
+            return ExitCode::FAILURE;
+        }
+        let pkg_entries = match std::fs::read_dir(&p) {
+            Ok(e) => e,
+            Err(err) => {
+                eprintln!("error reading {}: {}", p.display(), err);
+                return ExitCode::FAILURE;
+            }
+        };
+        for f in pkg_entries.flatten() {
             let fp = f.path();
             if fp.is_file() {
                 let dstf = out_pkg.join(f.file_name());
@@ -766,7 +799,10 @@ fn cmd_vendor_runtime(args: &[String]) -> ExitCode {
         println!("vendored {}/", out_pkg.display());
     }
     // The nested module go.mod + lib.
-    std::fs::create_dir_all(dst.join("lib")).ok();
+    if let Err(err) = std::fs::create_dir_all(dst.join("lib")) {
+        eprintln!("error creating {}: {}", dst.join("lib").display(), err);
+        return ExitCode::FAILURE;
+    }
     if std::fs::write(dst.join("go.mod"), "module hybrid.program\n\ngo 1.26\n").is_err() {
         eprintln!("error writing {}/go.mod", dst.display());
         return ExitCode::FAILURE;
@@ -2411,5 +2447,26 @@ mod tests {
             "expected regenerated calc.hy.go to adopt `package newpkg`, got:\n{generated}"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cmd_explain_rejects_unknown_flags_and_extra_args() {
+        let with_flag = vec!["HYB-E1001".to_string(), "--bogus".to_string()];
+        assert_eq!(cmd_explain(&with_flag), ExitCode::from(2));
+
+        let with_extra = vec!["HYB-E1001".to_string(), "HYB-E1002".to_string()];
+        assert_eq!(cmd_explain(&with_extra), ExitCode::from(2));
+
+        let unknown_first = vec!["--bogus".to_string()];
+        assert_eq!(cmd_explain(&unknown_first), ExitCode::from(2));
+    }
+
+    #[test]
+    fn cmd_vendor_runtime_rejects_unknown_flags_and_extra_args() {
+        let with_flag = vec!["--bogus".to_string(), "/tmp/nonexistent-dir".to_string()];
+        assert_eq!(cmd_vendor_runtime(&with_flag), ExitCode::from(2));
+
+        let with_extra = vec!["/tmp/a".to_string(), "/tmp/b".to_string()];
+        assert_eq!(cmd_vendor_runtime(&with_extra), ExitCode::from(2));
     }
 }
