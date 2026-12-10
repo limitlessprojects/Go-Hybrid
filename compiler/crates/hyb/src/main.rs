@@ -855,13 +855,18 @@ fn cmd_build(args: &[String]) -> ExitCode {
                         eprintln!("error: {arg} requires a value, not an option\n{USAGE}");
                         return ExitCode::from(2);
                     }
-                    match arg.as_str() {
-                        "-o" => out_path = Some(value.clone()),
-                        "--package" => pkg_name = Some(value.clone()),
-                        "--out-dir" => out_dir = Some(value.clone()),
-                        "--binding-prefix" => binding_prefix = Some(value.clone()),
+                    let slot = match arg.as_str() {
+                        "-o" => &mut out_path,
+                        "--package" => &mut pkg_name,
+                        "--out-dir" => &mut out_dir,
+                        "--binding-prefix" => &mut binding_prefix,
                         _ => unreachable!(),
+                    };
+                    if slot.is_some() {
+                        eprintln!("error: {arg} may only be supplied once\n{USAGE}");
+                        return ExitCode::from(2);
                     }
+                    *slot = Some(value.clone());
                     i += 2;
                     continue;
                 }
@@ -891,9 +896,32 @@ fn cmd_build(args: &[String]) -> ExitCode {
         eprintln!("error: --package and --out-dir must be supplied together\n{USAGE}");
         return ExitCode::from(2);
     }
-    if emit_proof && pkg_name.is_some() {
-        eprintln!("error: --emit-proof is not supported with --package (single-file builds only)\n{USAGE}");
-        return ExitCode::from(2);
+    if pkg_name.is_some() {
+        if emit_proof {
+            eprintln!("error: --emit-proof is not supported with --package (single-file builds only)\n{USAGE}");
+            return ExitCode::from(2);
+        }
+        if out_path.is_some() {
+            eprintln!("error: -o is not supported with --package (use --out-dir)\n{USAGE}");
+            return ExitCode::from(2);
+        }
+        if emit_go_only {
+            eprintln!("error: --emit-go is not supported with --package (single-file builds only)\n{USAGE}");
+            return ExitCode::from(2);
+        }
+        if race {
+            eprintln!("error: --race is not supported with --package (package mode emits Go without compiling)\n{USAGE}");
+            return ExitCode::from(2);
+        }
+    } else {
+        if binding_prefix.is_some() {
+            eprintln!("error: --binding-prefix requires --package and --out-dir\n{USAGE}");
+            return ExitCode::from(2);
+        }
+        if emit_go_only && race {
+            eprintln!("error: --race is not supported with --emit-go (no binary is compiled)\n{USAGE}");
+            return ExitCode::from(2);
+        }
     }
     let out_path = out_path.unwrap_or_else(|| "a.out".to_string());
     let binding_prefix = binding_prefix.unwrap_or_else(|| "hybrid.program".to_string());
