@@ -407,7 +407,16 @@ impl Registry {
             }
         }
         if !e.example.is_empty() {
-            page.push_str(&format!("\nexample:\n  {}\n", e.example));
+            page.push_str("\nexample:\n");
+            for line in e.example.lines() {
+                if line.is_empty() {
+                    page.push('\n');
+                } else {
+                    page.push_str("  ");
+                    page.push_str(line);
+                    page.push('\n');
+                }
+            }
         }
         if let Some(rule) = &e.tier0_rule_id {
             page.push_str(&format!("\nTier-0 rule id: {} (corpus join key)\n", rule));
