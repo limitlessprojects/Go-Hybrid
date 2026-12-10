@@ -940,10 +940,24 @@ pub(crate) fn place_field_store_slot(place: &Place) -> Option<(String, Option<St
 
 fn lit_index_key(index: &Expr) -> Option<String> {
     if let Some(v) = crate::const_overflow::const_int_value(index) {
-        return Some(v.to_string());
+        return Some(format!("n:{v}"));
+    }
+    if let Some(f) = crate::const_overflow::const_float_value(index) {
+        if !f.is_finite() {
+            return None;
+        }
+        let canon = if f == 0.0 { 0.0 } else { f };
+        if canon.fract() == 0.0 && (-9007199254740992.0..=9007199254740992.0).contains(&canon) {
+            return Some(format!("n:{}", canon as i128));
+        }
+        return Some(format!("f:{:016x}", canon.to_bits()));
     }
     match crate::model::unwrap_parens(index) {
-        e @ Expr::Lit { .. } => Some(e.render()),
+        Expr::Lit {
+            kind: hy_syntax::LitKind::Float(_),
+            ..
+        } => None,
+        e @ Expr::Lit { .. } => Some(format!("l:{}", e.render())),
         _ => None,
     }
 }
