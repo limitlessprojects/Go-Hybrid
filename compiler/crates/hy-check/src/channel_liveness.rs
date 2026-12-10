@@ -48,7 +48,7 @@ impl ChannelLivenessChecker {
         Self {
             file_path,
             diags: Vec::new(),
-            scope_stack: vec![ScopeState::default()],
+            scope_stack: Vec::new(),
             cap_to_pipe: HashMap::new(),
             pipes_all: Vec::new(),
         }
@@ -70,8 +70,17 @@ impl ChannelLivenessChecker {
     fn pop_scope(&mut self) {
         if let Some(scope) = self.scope_stack.pop() {
             self.check_terminal_invariants(&scope);
+            let local_caps: HashSet<&str> = scope
+                .pipes
+                .iter()
+                .flat_map(|p| [p.tx.as_str(), p.rx.as_str()])
+                .collect();
             if let Some(parent) = self.scope_stack.last_mut() {
-                parent.moved_caps.extend(scope.moved_caps);
+                for cap in &scope.moved_caps {
+                    if !local_caps.contains(cap.as_str()) {
+                        parent.moved_caps.insert(cap.clone());
+                    }
+                }
             }
         }
     }
@@ -127,6 +136,9 @@ impl ChannelLivenessChecker {
     }
 
     fn check_fn(&mut self, f: &FnDecl) {
+        self.scope_stack.clear();
+        self.cap_to_pipe.clear();
+        self.pipes_all.clear();
         self.push_scope();
         if let Some(body) = &f.body {
             for stmt in &body.stmts {
@@ -540,13 +552,19 @@ impl ChannelLivenessChecker {
     }
 
     fn is_cap(&self, name: &str) -> bool {
-        self.cap_to_pipe.contains_key(name)
+        self.scope_stack
+            .iter()
+            .rev()
+            .any(|s| s.pipes.iter().any(|p| p.tx == name || p.rx == name))
     }
 
     fn is_moved(&self, name: &str) -> bool {
         for scope in self.scope_stack.iter().rev() {
             if scope.moved_caps.contains(name) {
                 return true;
+            }
+            if scope.pipes.iter().any(|p| p.tx == name || p.rx == name) {
+                return false;
             }
         }
         false
