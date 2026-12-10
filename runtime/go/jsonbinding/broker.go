@@ -29,6 +29,8 @@ extern uint64_t hy_json_array_get(uint64_t arr, uint64_t i, uint64_t out_handle)
 extern uint64_t hy_json_array_push_string(uint64_t arr, uint64_t sptr, uint64_t slen);
 extern uint64_t hy_json_set(uint64_t v, uint64_t kptr, uint64_t klen, uint64_t value);
 extern uint64_t hy_json_to_string_pretty(uint64_t v, uint64_t out, uint64_t cap, uint64_t out_len);
+extern uint64_t hy_json_value_text(uint64_t v, uint64_t out, uint64_t cap, uint64_t out_len);
+extern uint64_t hy_json_query_filter_strings(uint64_t req_ptr, uint64_t req_len, uint64_t out_handle, uint64_t unused);
 extern uint64_t hy_json_release(uint64_t h);
 extern uint64_t hyrt_abi_word(void);
 
@@ -43,6 +45,8 @@ static void* a_array_get(void)    { return (void*)&hy_json_array_get; }
 static void* a_push_string(void)  { return (void*)&hy_json_array_push_string; }
 static void* a_set(void)          { return (void*)&hy_json_set; }
 static void* a_to_pretty(void)    { return (void*)&hy_json_to_string_pretty; }
+static void* a_value_text(void)   { return (void*)&hy_json_value_text; }
+static void* a_query_filter_strings(void) { return (void*)&hy_json_query_filter_strings; }
 static void* a_release(void)      { return (void*)&hy_json_release; }
 static void* a_abi_word(void)     { return (void*)&hyrt_abi_word; }
 */
@@ -53,19 +57,21 @@ import "unsafe"
 import "hybrid.program/hybridge"
 
 var (
-	FnParse          = unsafe.Pointer(C.a_parse())
-	FnNewObject      = unsafe.Pointer(C.a_new_object())
-	FnNewArray       = unsafe.Pointer(C.a_new_array())
-	FnGetArray       = unsafe.Pointer(C.a_get_array())
-	FnGetInt         = unsafe.Pointer(C.a_get_int())
-	FnGetString      = unsafe.Pointer(C.a_get_string())
-	FnArrayLen       = unsafe.Pointer(C.a_array_len())
-	FnArrayGet       = unsafe.Pointer(C.a_array_get())
-	FnPushString     = unsafe.Pointer(C.a_push_string())
-	FnSet            = unsafe.Pointer(C.a_set())
-	FnToStringPretty = unsafe.Pointer(C.a_to_pretty())
-	FnRelease        = unsafe.Pointer(C.a_release())
-	FnAbiWord        = unsafe.Pointer(C.a_abi_word())
+	FnParse              = unsafe.Pointer(C.a_parse())
+	FnNewObject          = unsafe.Pointer(C.a_new_object())
+	FnNewArray           = unsafe.Pointer(C.a_new_array())
+	FnGetArray           = unsafe.Pointer(C.a_get_array())
+	FnGetInt             = unsafe.Pointer(C.a_get_int())
+	FnGetString          = unsafe.Pointer(C.a_get_string())
+	FnArrayLen           = unsafe.Pointer(C.a_array_len())
+	FnArrayGet           = unsafe.Pointer(C.a_array_get())
+	FnPushString         = unsafe.Pointer(C.a_push_string())
+	FnSet                = unsafe.Pointer(C.a_set())
+	FnToStringPretty     = unsafe.Pointer(C.a_to_pretty())
+	FnValueText          = unsafe.Pointer(C.a_value_text())
+	FnQueryFilterStrings = unsafe.Pointer(C.a_query_filter_strings())
+	FnRelease            = unsafe.Pointer(C.a_release())
+	FnAbiWord            = unsafe.Pointer(C.a_abi_word())
 )
 
 // ABI handshake — same generation word as sha3binding's (one hyrt).

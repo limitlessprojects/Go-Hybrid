@@ -3204,7 +3204,13 @@ impl Emitter {
             self.loan_aliases.remove(&name);
             self.push(&store);
         }
-        for (idx, st) in stmts.iter().enumerate() {
+        let mut idx = 0usize;
+        while idx < stmts.len() {
+            if self.try_emit_json_query_pushdown(&stmts[idx..])? {
+                idx += 3;
+                continue;
+            }
+            let st = &stmts[idx];
             let rest = &stmts[idx + 1..];
             // #546: a compound statement (`if`, `match`, `select`, `block`,
             // `managed`, `for`) that is the loan's last user AND spawns, sends,
@@ -3299,6 +3305,7 @@ impl Emitter {
                     }
                 }
             }
+            idx += 1;
         }
         let frame = self.loan_frames.pop().unwrap_or_default();
         if !stmts.iter().any(Self::stmt_terminates) {
@@ -3310,6 +3317,238 @@ impl Emitter {
             }
         }
         Ok(())
+    }
+
+    /// #5611: Recognize a read-only fallible JSON filter+projection loop over a
+    /// freshly parsed, unaliased `serde_json.parse(...)` document and push it
+    /// down to `jsonbinding.QueryFilterStrings` while preserving exact error order.
+    fn try_emit_json_query_pushdown(&mut self, stmts: &[Stmt]) -> Result<bool, EmitError> {
+        if std::env::var_os("HYB_JSON_QUERY_PUSHDOWN").as_deref() != Some(std::ffi::OsStr::new("1")) {
+            return Ok(false);
+        }
+        if stmts.len() < 3 {
+            return Ok(false);
+        }
+        let (doc_name, raw_expr) = match &stmts[0] {
+            Stmt::Local(l)
+                if matches!(l.kind, LocalKind::Define)
+                    && l.names.len() == 1
+                    && l.values.len() == 1 =>
+            {
+                let Expr::Try { operand, .. } = Self::peel_parens(&l.values[0]) else {
+                    return Ok(false);
+                };
+                let Expr::Call { callee, args, .. } = Self::peel_parens(operand) else {
+                    return Ok(false);
+                };
+                let Expr::Field { base, name, .. } = Self::peel_parens(callee) else {
+                    return Ok(false);
+                };
+                if !matches!(Self::peel_parens(base), Expr::Ident { name: pkg, .. } if pkg == "serde_json")
+                    || name != "parse"
+                    || args.len() != 1
+                    || args[0].spread
+                {
+                    return Ok(false);
+                }
+                (l.names[0].as_str(), &args[0].value)
+            }
+            _ => return Ok(false),
+        };
+        if Self::expr_has_hoistable_try(raw_expr) {
+            return Ok(false);
+        }
+
+        let out_name = match &stmts[1] {
+            Stmt::Local(l) if l.names.len() == 1 => {
+                let is_empty_str_slice = match (&l.kind, &l.ty, l.values.as_slice()) {
+                    (LocalKind::Var, Some(TypeExpr::Slice { elem, .. }), []) => {
+                        matches!(elem.as_ref(), TypeExpr::Named { name, .. } if name == "string")
+                    }
+                    (LocalKind::Define | LocalKind::Let, None, [val]) => {
+                        matches!(
+                            Self::peel_parens(val),
+                            Expr::SliceLit {
+                                elem: Some(elem),
+                                items,
+                                ..
+                            } if items.is_empty()
+                                && matches!(elem.as_ref(), TypeExpr::Named { name, .. } if name == "string")
+                        )
+                    }
+                    _ => false,
+                };
+                if !is_empty_str_slice {
+                    return Ok(false);
+                }
+                l.names[0].as_str()
+            }
+            _ => return Ok(false),
+        };
+
+        let (arr_key, row_name, body) = match &stmts[2] {
+            Stmt::For {
+                kind: ForKind::Iterate { vars, expr },
+                body,
+                ..
+            } if vars.len() == 1 => {
+                let Expr::Try { operand, .. } = Self::peel_parens(expr) else {
+                    return Ok(false);
+                };
+                let Some(arr_key) = Self::match_method_str_lit(operand, doc_name, "array") else {
+                    return Ok(false);
+                };
+                (arr_key, vars[0].as_str(), body)
+            }
+            _ => return Ok(false),
+        };
+
+        if doc_name == out_name || doc_name == row_name || out_name == row_name {
+            return Ok(false);
+        }
+        // Admission: `doc` must remain unaliased and never escape or be used after the loop.
+        if stmts[3..].iter().any(|s| Self::stmt_mentions_ident(s, doc_name)) {
+            return Ok(false);
+        }
+
+        // Loop body must be a single `if row.int(filt)? <op> <i64> { out = append(out, row.string(proj)?) }`.
+        if body.stmts.len() != 1 {
+            return Ok(false);
+        }
+        let Stmt::If {
+            init: None,
+            cond,
+            then,
+            otherwise: None,
+            ..
+        } = &body.stmts[0]
+        else {
+            return Ok(false);
+        };
+        let Expr::Binary { op, lhs, rhs, .. } = Self::peel_parens(cond) else {
+            return Ok(false);
+        };
+        let op_code: u8 = match op {
+            BinOp::Ge => 0,
+            BinOp::Gt => 1,
+            BinOp::Le => 2,
+            BinOp::Lt => 3,
+            BinOp::Eq => 4,
+            BinOp::Ne => 5,
+            _ => return Ok(false),
+        };
+        let Expr::Try { operand: int_call, .. } = Self::peel_parens(lhs) else {
+            return Ok(false);
+        };
+        let Some(filt_key) = Self::match_method_str_lit(int_call, row_name, "int") else {
+            return Ok(false);
+        };
+        let Some(threshold) = Self::eval_i64_lit(rhs) else {
+            return Ok(false);
+        };
+
+        if then.stmts.len() != 1 {
+            return Ok(false);
+        }
+        let Stmt::Assign {
+            targets,
+            op: AssignOp::Assign,
+            values,
+            ..
+        } = &then.stmts[0]
+        else {
+            return Ok(false);
+        };
+        if targets.len() != 1 || values.len() != 1 {
+            return Ok(false);
+        }
+        let PlaceKind::Ident(tgt) = &targets[0].kind else {
+            return Ok(false);
+        };
+        if tgt != out_name {
+            return Ok(false);
+        }
+        let Expr::Call { callee, args, .. } = Self::peel_parens(&values[0]) else {
+            return Ok(false);
+        };
+        if !matches!(Self::peel_parens(callee), Expr::Ident { name, .. } if name == "append")
+            || args.len() != 2
+            || args[0].spread
+            || args[1].spread
+        {
+            return Ok(false);
+        }
+        if !matches!(Self::peel_parens(&args[0].value), Expr::Ident { name, .. } if name == out_name) {
+            return Ok(false);
+        }
+        let Expr::Try { operand: str_call, .. } = Self::peel_parens(&args[1].value) else {
+            return Ok(false);
+        };
+        let Some(proj_key) = Self::match_method_str_lit(str_call, row_name, "string") else {
+            return Ok(false);
+        };
+
+        // Admitted! Emit single Rust-side pushdown call with exact `?` propagation.
+        let raw_go = self.emit_expr(raw_expr, 0)?;
+        self.use_package("jsonbinding");
+        let err_temp = self.next_temp("hyErr");
+        self.push(&format!(
+            "{}, {} := jsonbinding.QueryFilterStrings([]byte({}), {:?}, {:?}, {}, {}, {:?})",
+            out_name, err_temp, raw_go, arr_key, filt_key, op_code, threshold, proj_key
+        ));
+        self.push(&format!("if {} != nil {{", err_temp));
+        self.indent += 1;
+        self.propagate_error(&err_temp)?;
+        self.indent -= 1;
+        self.push("}");
+        Ok(true)
+    }
+
+    fn match_method_str_lit(expr: &Expr, recv_ident: &str, method: &str) -> Option<String> {
+        let Expr::Call { callee, args, .. } = Self::peel_parens(expr) else {
+            return None;
+        };
+        if args.len() != 1 || args[0].spread {
+            return None;
+        }
+        let Expr::Field { base, name, .. } = Self::peel_parens(callee) else {
+            return None;
+        };
+        if name != method {
+            return None;
+        }
+        if !matches!(Self::peel_parens(base), Expr::Ident { name: r, .. } if r == recv_ident) {
+            return None;
+        }
+        match Self::peel_parens(&args[0].value) {
+            Expr::Lit {
+                kind: LitKind::Str(s) | LitKind::RawStr(s),
+                ..
+            } => Some(s.clone()),
+            _ => None,
+        }
+    }
+
+    fn eval_i64_lit(expr: &Expr) -> Option<i64> {
+        match Self::peel_parens(expr) {
+            Expr::Lit {
+                kind: LitKind::Int(s),
+                ..
+            } => {
+                let clean = s.replace('_', "");
+                if let Some(hex) = clean.strip_prefix("0x").or_else(|| clean.strip_prefix("0X")) {
+                    i64::from_str_radix(hex, 16).ok()
+                } else {
+                    clean.parse::<i64>().ok()
+                }
+            }
+            Expr::Unary {
+                op: UnOp::Neg,
+                operand,
+                ..
+            } => Self::eval_i64_lit(operand).and_then(|v| v.checked_neg()),
+            _ => None,
+        }
     }
 
     fn remaining_stmts_use_loan_with_aliases(
