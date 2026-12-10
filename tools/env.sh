@@ -29,14 +29,29 @@ export HEAVY_LOCK="/tmp/heavy.lock"
 
 # Verify pins quickly: `source tools/env.sh && tools/env.sh --check`
 check() {
-  go version 2>/dev/null | rg -q "$PINNED_GO" || echo "WARN: go != $PINNED_GO"
-  rustc --version 2>/dev/null | rg -q "$PINNED_RUST" || echo "WARN: rustc != $PINNED_RUST"
+  local rc=0
+  local go_ver rust_ver
+  go_ver="$(go version 2>/dev/null | awk '{print $3}')"
+  if [[ "$go_ver" != "$PINNED_GO" ]]; then
+    echo "WARN: go (${go_ver:-MISSING}) != $PINNED_GO" >&2
+    rc=1
+  fi
+  rust_ver="$(rustc --version 2>/dev/null | awk '{print $2}')"
+  if [[ "$rust_ver" != "$PINNED_RUST" ]]; then
+    echo "WARN: rustc (${rust_ver:-MISSING}) != $PINNED_RUST" >&2
+    rc=1
+  fi
   df -h / | tail -1
   free -m | head -2
+  return "$rc"
 }
 
 # ==== inline check when invoked directly ====
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  if [[ "${1:-}" == "--check" ]]; then
+    check
+    exit $?
+  fi
   echo "Go:      $(go version 2>/dev/null || echo MISSING)"
   echo "Rust:    $(rustc --version 2>/dev/null || echo MISSING)"
   echo "Cargo:   $(cargo --version 2>/dev/null || echo MISSING)"
