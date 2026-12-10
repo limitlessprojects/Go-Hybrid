@@ -46,5 +46,17 @@ class TestW1937BoundedGenerationArena(unittest.TestCase):
         self.assertEqual(len({h.shard_id for h in handles}), 4)
 
 
+    def test_06_invalid_arena_config_and_borrow_inputs_rejected(self):
+        for bad_shards, bad_slots in ((0, 2), (-1, 2), (2, 0), (2, -3), (True, 2)):
+            with self.assertRaises(ValueError):
+                BoundedShardArena(num_shards=bad_shards, slots_per_class=bad_slots)
+
+        arena = BoundedShardArena(num_shards=2, slots_per_class=2)
+        self.assertIsNone(arena.select_class(0))
+        self.assertIsNone(arena.select_class(-16))
+        self.assertEqual(arena.borrow(0, 0), (False, "W1937_ERR_INVALID_ALLOC_SIZE", None))
+        self.assertEqual(arena.borrow(0, -8), (False, "W1937_ERR_INVALID_ALLOC_SIZE", None))
+        self.assertEqual(arena.borrow(-1, 32), (False, "W1937_ERR_INVALID_SHARD_ID", None))
+
 if __name__ == "__main__":
     unittest.main()
