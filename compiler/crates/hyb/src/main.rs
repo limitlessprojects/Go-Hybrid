@@ -1736,21 +1736,34 @@ fn build_with_bridge(
 
 fn newest_mtime(dir: &std::path::Path) -> Option<std::time::SystemTime> {
     let mut newest = None;
-    let stack = vec![dir.to_path_buf()];
-    let mut todo = stack;
+    let mut todo = vec![dir.to_path_buf()];
+    let mut is_root = true;
     while let Some(d) = todo.pop() {
-        for entry in std::fs::read_dir(&d).ok()? {
-            let p = entry.ok()?.path();
-            if p.is_dir() {
-                if p.file_name().map(|n| n == "target").unwrap_or(false) {
+        let entries = match std::fs::read_dir(&d) {
+            Ok(rd) => rd,
+            Err(_) if is_root => return None,
+            Err(_) => continue,
+        };
+        is_root = false;
+        for entry in entries {
+            let Ok(entry) = entry else {
+                continue;
+            };
+            let Ok(ft) = entry.file_type() else {
+                continue;
+            };
+            if ft.is_symlink() {
+                continue;
+            }
+            let p = entry.path();
+            if ft.is_dir() {
+                if entry.file_name() == "target" {
                     continue; // build output, not source
                 }
                 todo.push(p);
-            } else {
-                if let Ok(m) = p.metadata().and_then(|m| m.modified()) {
-                    if newest.map(|n| m > n).unwrap_or(true) {
-                        newest = Some(m);
-                    }
+            } else if let Ok(m) = entry.metadata().and_then(|m| m.modified()) {
+                if newest.map(|n| m > n).unwrap_or(true) {
+                    newest = Some(m);
                 }
             }
         }
@@ -2411,5 +2424,49 @@ mod tests {
             "expected regenerated calc.hy.go to adopt `package newpkg`, got:\n{generated}"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn newest_mtime_skips_symlink_cycles_and_dangling_links() {
+        use std::os::unix::fs::symlink;
+        let dir = std::env::temp_dir().join(format!(
+            "hyb-mtime-symlink-cycle-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        let src_file = dir.join("src").join("lib.rs");
+        std::fs::write(&src_file, "pub fn ok() {}\n").unwrap();
+        let expected = src_file.metadata().unwrap().modified().unwrap();
+        symlink(&dir, dir.join("loop")).unwrap();
+        symlink(dir.join("does-not-exist"), dir.join("dangling")).unwrap();
+
+        let got = newest_mtime(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(got, Some(expected));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn newest_mtime_ignores_unreadable_subdirectory() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!(
+            "hyb-mtime-unreadable-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("locked")).unwrap();
+        let src_file = dir.join("lib.rs");
+        std::fs::write(&src_file, "pub fn ok() {}\n").unwrap();
+        let expected = src_file.metadata().unwrap().modified().unwrap();
+        let locked = dir.join("locked");
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+        let got = newest_mtime(&dir);
+
+        let _ = std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(got, Some(expected));
     }
 }
