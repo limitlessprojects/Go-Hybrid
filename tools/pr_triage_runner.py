@@ -38,8 +38,6 @@ from datetime import datetime, timezone
 
 REPO = "limitlessprojects/Go-Hybrid"
 TOKEN = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
-if not TOKEN:
-    sys.exit("GH_TOKEN missing")
 
 PROTECTED_LABELS = {"triage:wildcard-hold", "triage:pareto", "triage:keep"}
 MIN_AGE = float(os.environ.get("TRIAGE_MIN_AGE_DAYS", "5"))
@@ -63,15 +61,21 @@ def _config_file():
 def config_protected():
     global _config
     if _config is None:
-        _config = set()
         path = _config_file()
+        if not path:
+            raise RuntimeError("triage_config.json not found — refusing to run without protected PR list")
         try:
-            if path:
-                with open(path) as f:
-                    cfg = json.load(f)
-                _config = set(cfg.get("wildcard_holds", [])) | set(cfg.get("drafts_parked", []))
+            with open(path, encoding="utf-8") as f:
+                cfg = json.load(f)
         except Exception as e:
-            print(f"  (config unreadable: {e})")
+            raise RuntimeError(f"triage_config.json unreadable: {e}") from e
+        if not isinstance(cfg, dict):
+            raise RuntimeError("triage_config.json must be a JSON object")
+        holds = cfg.get("wildcard_holds", [])
+        parked = cfg.get("drafts_parked", [])
+        if not isinstance(holds, list) or not isinstance(parked, list):
+            raise RuntimeError("triage_config.json wildcard_holds/drafts_parked must be lists")
+        _config = {int(n) for n in holds} | {int(n) for n in parked}
     return _config
 
 rest_used = 0
@@ -125,7 +129,7 @@ def gql(query, variables):
 
 def reopened_recently(number):
     st, events = rest(f"/repos/{REPO}/issues/{number}/events?per_page=100")
-    if st != 200 or not events:
+    if st != 200 or not isinstance(events, list):
         return True  # unverifiable history -> survive (same doctrine as sweeper)
     now = datetime.now(timezone.utc)
     for ev in events:
@@ -197,7 +201,7 @@ def decide(pr):
     # Wildcard-experiment submissions are never swept (M1 doctrine); some
     # never received the hold label — catch them by title, flag for review.
     if "wildcard" in title: return "skip", [], ""
-    if pr["_age_days"] < MIN_AGE: return "skip", [], []
+    if pr["_age_days"] < MIN_AGE: return "skip", [], ""
     ci = pr["_ci_rollup"]; mergeable = pr.get("mergeable"); idle = pr["_idle_days"]
     evidence = []
     if ci == "FAILURE": evidence.append("ci-failure")
@@ -214,6 +218,18 @@ def main():
     ap.add_argument("--survey", default=os.environ.get("SURVEY_JSON", os.path.join(os.path.dirname(os.path.abspath(__file__)), "queue_snapshot.json")))
     ap.add_argument("--label-only", action="store_true", help="skip closes even if evidence exists")
     args = ap.parse_args()
+    if args.max < 0:
+        print("error: --max must be non-negative", file=sys.stderr)
+        sys.exit(2)
+    global TOKEN
+    TOKEN = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or TOKEN
+    if not TOKEN:
+        sys.exit("GH_TOKEN missing")
+    try:
+        config_protected()
+    except RuntimeError as e:
+        print(f"error: {e}", file=sys.stderr)
+        sys.exit(1)
 
     with open(args.survey) as f: prs = json.load(f)
     now = datetime.now(timezone.utc)
@@ -266,12 +282,19 @@ def main():
             summary["closes"].append({"number": num, "evidence": ev, "skipped": "author-active"}); continue
         body = reply_for(p, ev)
         print(f"  #{num} CLOSE not_planned ev={ev} age={p['_age_days']}d idle={p['_idle_days']}d ci={p['_ci_rollup']} | {p['title'][:55]}")
+        if args.label_only:
+            summary["closes"].append({"number": num, "evidence": ev, "skipped": "label-only"}); continue
         if args.dry:
             summary["closes"].append({"number": num, "evidence": ev, "dry": True}); acted += 1; continue
         st, _ = rest(f"/repos/{REPO}/issues/{num}/comments", "POST", {"body": body})
+        if st != 201:
+            # HARD RULE 4: never silently close a PR if the explanatory reply failed.
+            summary["closes"].append({"number": num, "evidence": ev, "ok": False, "http": (st, None)})
+            print(f"     reply={st} -> aborting close (no silent closes)")
+            continue
         # state_reason lives on the Issues API, not the pulls API
         st2, _ = rest(f"/repos/{REPO}/issues/{num}", "PATCH", {"state": "closed", "state_reason": "not_planned"})
-        ok = st == 201 and st2 == 200
+        ok = st2 == 200
         if ok: acted += 1
         summary["closes"].append({"number": num, "evidence": ev, "ok": ok, "http": (st, st2)})
         print(f"     reply={st} close={st2}")
