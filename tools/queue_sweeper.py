@@ -29,7 +29,16 @@ from datetime import datetime, timedelta, timezone
 
 REPO = os.environ.get("GITHUB_REPOSITORY", "limitlessprojects/Go-Hybrid")
 TOK = os.environ.get("GITHUB_TOKEN", "")
-MIN_AGE = int(os.environ.get("SWEEPER_MIN_AGE_DAYS", "5"))
+def _default_min_age():
+    raw = os.environ.get("SWEEPER_MIN_AGE_DAYS", "5").strip()
+    try:
+        val = int(raw)
+    except ValueError:
+        return 5
+    return val if val >= 1 else 5
+
+
+MIN_AGE = _default_min_age()
 PROTECTED_LABELS = {"triage:wildcard-hold", "triage:pareto", "triage:keep"}
 # Cap on issue-event pagination consulted for a stale PR whose updated_at
 # looks recent (#1525). Ten pages of 100 is generous for any real thread;
@@ -75,15 +84,24 @@ def api(path, method="GET", body=None):
             time.sleep(4)
     return 0, None
 
-def config_protected_numbers():
-    nums = set()
+TRIAGE_CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "triage_config.json")
+
+
+def config_protected_numbers(config_path=TRIAGE_CONFIG_PATH):
+    """Load protected PR numbers from triage_config.json; fail closed on unreadable/malformed config."""
     try:
-        with open("tools/triage_config.json") as f:
+        with open(config_path, encoding="utf-8") as f:
             cfg = json.load(f)
-        nums |= set(cfg.get("wildcard_holds", []))
-        nums |= set(cfg.get("drafts_parked", []))
-    except Exception as e:
-        print(f"  (triage_config.json unreadable: {e} — label protection only)")
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError) as e:
+        raise RuntimeError(f"cannot read {config_path}: {e}") from e
+    if not isinstance(cfg, dict):
+        raise RuntimeError(f"malformed {config_path}: expected JSON object")
+    nums = set()
+    for key in ("wildcard_holds", "drafts_parked"):
+        raw = cfg.get(key, [])
+        if not isinstance(raw, list) or not all(type(x) is int and x > 0 for x in raw):
+            raise RuntimeError(f"malformed {config_path}: {key!r} must be a list of positive integers")
+        nums.update(raw)
     return nums
 
 def github_time(value):
@@ -141,11 +159,21 @@ def main():
     ap.add_argument("--max", type=int, default=200)
     ap.add_argument("--min-age", type=int, default=MIN_AGE)
     args = ap.parse_args()
+    if args.max < 0:
+        print(f"error: --max must be >= 0 (got {args.max})", file=sys.stderr)
+        sys.exit(2)
+    if args.min_age < 1:
+        print(f"error: --min-age must be >= 1 (got {args.min_age})", file=sys.stderr)
+        sys.exit(2)
     if not TOK:
         print("GITHUB_TOKEN not set"); sys.exit(1)
 
     cutoff = datetime.now(timezone.utc) - timedelta(days=args.min_age)
-    protected_nums = config_protected_numbers()
+    try:
+        protected_nums = config_protected_numbers()
+    except RuntimeError as e:
+        print(f"error: refusing to sweep without valid triage config: {e}", file=sys.stderr)
+        sys.exit(2)
     print(f"repo={REPO} min_age={args.min_age}d cutoff={cutoff.date()} "
           f"config_protected={len(protected_nums)} dry={args.dry}")
 
@@ -160,7 +188,7 @@ def main():
 
     due = []
     for p in prs:
-        labels = {l["name"] for l in p.get("labels", [])}
+        labels = {l["name"] for l in (p.get("labels") or []) if isinstance(l, dict) and isinstance(l.get("name"), str)}
         if labels & PROTECTED_LABELS:
             continue
         if p["number"] in protected_nums:
@@ -179,22 +207,28 @@ def main():
     print(f"due for close: {len(due)}")
     if args.dry:
         for p in due[:25]:
-            print(f"  would close #{p['number']:5d} [{p['user']['login']}] {p['title'][:60]}")
+            author = (p.get("user") or {}).get("login") or "ghost"
+            title = (p.get("title") or "").replace("\n", " ").replace("\r", " ")[:60]
+            print(f"  would close #{p['number']:5d} [{author}] {title}")
         print("DRY RUN — nothing closed")
         return
 
     n = fails = 0
     t0 = time.time()
     for p in due:
+        cs, _ = api(f"/repos/{REPO}/issues/{p['number']}/comments", "POST",
+                    {"body": COMMENT.format(window=args.min_age)})
+        if cs != 201:
+            fails += 1
+            print(f"  FAIL #{p['number']} comment_st={cs} (skipping close to avoid silent close)", flush=True)
+            continue
         st, _ = api(f"/repos/{REPO}/pulls/{p['number']}", "PATCH",
                     {"state": "closed", "state_reason": "not_planned"})
-        ok = st in (200, 422)
-        if ok:
-            cs, _ = api(f"/repos/{REPO}/issues/{p['number']}/comments", "POST",
-                        {"body": COMMENT.format(window=args.min_age)})
-            ok = cs in (201, 403, 422)
-        if ok: n += 1
-        else: fails += 1; print(f"  FAIL #{p['number']} st={st}", flush=True)
+        if st == 200:
+            n += 1
+        else:
+            fails += 1
+            print(f"  FAIL #{p['number']} close_st={st}", flush=True)
         if (n + fails) % 25 == 0:
             print(f"  progress {n+fails}/{len(due)} closed={n} fails={fails} ({time.time()-t0:.0f}s)", flush=True)
         time.sleep(0.3)
