@@ -39,5 +39,38 @@ class TestW1935ThreeStagePlaceGraph(unittest.TestCase):
         self.assertEqual(verify_place_stages(exprs, enable_stage3_field_captures=True), (True, "OK"))
 
 
+    def test_05_nested_prefix_overlap_and_invalid_inputs_fail_closed(self):
+        # Moving a.x must reject subsequent read of descendant a.x.y
+        self.assertEqual(
+            verify_place_stages([
+                PlaceExpr("a", (PlaceProj("Field", "x"),), "move"),
+                PlaceExpr("a", (PlaceProj("Field", "x"), PlaceProj("Field", "y")), "read"),
+            ]),
+            (False, "W1935_ERR_1822_USE_OR_BORROW_AFTER_MOVE"),
+        )
+        # Moving a.x.y must reject subsequent read of partially-moved parent a.x
+        self.assertEqual(
+            verify_place_stages([
+                PlaceExpr("a", (PlaceProj("Field", "x"), PlaceProj("Field", "y")), "move"),
+                PlaceExpr("a", (PlaceProj("Field", "x"),), "read"),
+            ]),
+            (False, "W1935_ERR_1822_USE_OR_BORROW_AFTER_MOVE"),
+        )
+        # Capturing a.x must conflict with moving descendant a.x.y
+        self.assertEqual(
+            verify_place_stages([
+                PlaceExpr("a", (PlaceProj("Field", "x"),), "closure_capture"),
+                PlaceExpr("a", (PlaceProj("Field", "x"), PlaceProj("Field", "y")), "move"),
+            ]),
+            (False, "W1935_ERR_MOVE_CONFLICTS_WITH_CLOSURE_CAPTURE"),
+        )
+        # Invalid op, proj kind, and empty root fail closed
+        self.assertEqual(verify_place_stages([PlaceExpr("", (), "read")]), (False, "W1935_ERR_EMPTY_ROOT"))
+        self.assertEqual(verify_place_stages([PlaceExpr("a", (), "bogus")]), (False, "W1935_ERR_INVALID_OP"))
+        self.assertEqual(
+            verify_place_stages([PlaceExpr("a", (PlaceProj("Unknown"),), "read")]),
+            (False, "W1935_ERR_INVALID_PROJ_KIND"),
+        )
+
 if __name__ == "__main__":
     unittest.main()
