@@ -57,5 +57,38 @@ class TestW2009DeferRecoverPanicSafety(unittest.TestCase):
         self.assertEqual(res.code, "W2009_ERR_UNBOUNDED_LOOP_DEFER")
 
 
+    def test_06_unknown_kind_and_moved_or_double_closed_channels_rejected(self):
+        r_unk = check_defer_panic_safety([DeferStmt("bogus_kind")])
+        self.assertFalse(r_unk.ok)
+        self.assertEqual(r_unk.code, "W2009_ERR_UNKNOWN_STMT_KIND")
+
+        r_close_moved = check_defer_panic_safety([
+            DeferStmt("task_move", target="ch"),
+            DeferStmt("defer_close", target="ch"),
+        ])
+        self.assertFalse(r_close_moved.ok)
+        self.assertEqual(r_close_moved.code, "W2009_ERR_DEFER_CLOSES_MOVED_CHANNEL")
+
+        r_dup_close = check_defer_panic_safety([
+            DeferStmt("defer_close", target="ch"),
+            DeferStmt("defer_close", target="ch"),
+        ])
+        self.assertFalse(r_dup_close.ok)
+        self.assertEqual(r_dup_close.code, "W2009_ERR_DUPLICATE_DEFER_CLOSE")
+
+        r_send_moved = check_defer_panic_safety([
+            DeferStmt("task_move", target="ch"),
+            DeferStmt("chan_send", target="ch"),
+        ])
+        self.assertFalse(r_send_moved.ok)
+        self.assertEqual(r_send_moved.code, "W2009_ERR_SEND_ON_MOVED_CHANNEL")
+
+        r_move_after_defer = check_defer_panic_safety([
+            DeferStmt("defer_literal", captures=("buf",)),
+            DeferStmt("task_move", target="buf"),
+        ])
+        self.assertFalse(r_move_after_defer.ok)
+        self.assertEqual(r_move_after_defer.code, "W2009_ERR_MOVE_AFTER_DEFER_CAPTURE")
+
 if __name__ == "__main__":
     unittest.main()
