@@ -310,5 +310,35 @@ class FuzzInputValidationTests(unittest.TestCase):
             self.assertEqual(captured.get("errors"), "replace")
 
 
+
+
+class CorpusAndSummaryRegressionTests(unittest.TestCase):
+    def test_load_corpus_handles_missing_or_unreadable_dir_cleanly(self):
+        with self.assertRaises(SystemExit) as ctx:
+            hyfuzz.load_corpus("/nonexistent-hyfuzz-corpus-4b7c")
+        self.assertIn("cannot list corpus directory", str(ctx.exception))
+
+    def test_early_stop_summary_reports_executed_case_count(self):
+        import os as _os
+        import subprocess as _subprocess
+        with tempfile.TemporaryDirectory() as tmp:
+            corpus = _os.path.join(tmp, "corpus")
+            _os.mkdir(corpus)
+            with open(_os.path.join(corpus, "ok.hy"), "w", encoding="utf-8") as fh:
+                fh.write("fn main() {}\n")
+            fake_hyb = _os.path.join(tmp, "fake_hyb.sh")
+            with open(fake_hyb, "w", encoding="utf-8") as fh:
+                fh.write("#!/bin/sh\nexit 2\n")
+            _os.chmod(fake_hyb, 0o755)
+            r = _subprocess.run(
+                [sys.executable, _os.path.join(_os.path.dirname(__file__), "hyfuzz.py"),
+                 "--hyb", fake_hyb, "--corpus", corpus, "--cases", "50"],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("hyfuzz: 10 cases,", r.stdout)
+            self.assertNotIn("hyfuzz: 50 cases,", r.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()
