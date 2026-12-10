@@ -5,6 +5,8 @@ SPIKE_DIR = pathlib.Path(__file__).resolve().parent
 WORK_DIR, HY_DIR = SPIKE_DIR / "work", SPIKE_DIR / "hy"
 
 def combine_hist(acc, s):
+    if len(acc["buckets"]) != len(s["buckets"]):
+        raise ValueError(f"histogram bucket length mismatch: {len(acc['buckets'])} != {len(s['buckets'])}")
     return {
         "buckets": [a + b for a, b in zip(acc["buckets"], s["buckets"])],
         "tags": {k: acc["tags"].get(k, 0) + s["tags"].get(k, 0) for k in set(acc["tags"]) | set(s["tags"])},
@@ -41,14 +43,21 @@ def run_live_go_checks():
     if subprocess.run(["go", "test", "./..."], cwd=str(WORK_DIR), capture_output=True, text=True, timeout=60).returncode != 0:
         return False, "go test failed"
     for neg in ["negative/uam_after_shard_finish.go", "negative/uam_after_capsule_settle.go"]:
-        if subprocess.run(["go", "build", neg], cwd=str(WORK_DIR), capture_output=True, text=True, timeout=60).returncode == 0:
+        if not (WORK_DIR / neg).is_file():
+            return False, f"negative fixture missing: {neg}"
+        res = subprocess.run(["go", "build", neg], cwd=str(WORK_DIR), capture_output=True, text=True, timeout=60)
+        if res.returncode == 0:
             return False, f"negative {neg} compiled"
+        err = (res.stderr or "").lower()
+        if "no such file" in err or not err.strip():
+            return False, f"negative {neg} failed without compiler diagnostic"
     return True, "go test + negative compile-rejection checks passed"
 
 def check_all(live_go=False):
     p1_ok, p2_ok = verify_p1_and_p2_pure_python()
     p4a, p4b, p4c = verify_falsifiers_p4a_p4b_p4c()
-    hy_ok = len(list(HY_DIR.glob("*.hy"))) == 3
+    hy_files = [p for p in HY_DIR.glob("*.hy") if p.is_file() and p.stat().st_size > 0]
+    hy_ok = len(hy_files) == 3
     go_ok, go_msg = run_live_go_checks() if live_go else (True, "live-go not requested")
     verified = all([p1_ok, p2_ok, p4a, p4b, p4c, hy_ok, go_ok])
     return {"verified": verified, "P1": p1_ok, "P2": p2_ok, "P4a": p4a, "P4b": p4b, "P4c": p4c, "hy": hy_ok, "go": go_ok, "detail": go_msg}
