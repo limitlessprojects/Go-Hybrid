@@ -62,8 +62,20 @@ def bundle_dirs() -> list[pathlib.Path]:
     return sorted(p for p in QUEUE.iterdir() if p.is_dir() and (p / "meta.json").is_file())
 
 
+def validate_slug(slug: str) -> pathlib.Path:
+    if not slug or slug in (".", "..") or "/" in slug or "\\" in slug or "\x00" in slug:
+        raise ValueError(f"invalid bundle slug {slug!r}")
+    candidate = QUEUE / slug
+    if candidate.resolve().parent != QUEUE.resolve():
+        raise ValueError(f"bundle slug escapes land-queue: {slug!r}")
+    return candidate
+
+
 def read_meta(d: pathlib.Path) -> dict:
-    return json.loads((d / "meta.json").read_text())
+    data = json.loads((d / "meta.json").read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError(f"{d / 'meta.json'}: expected JSON object")
+    return data
 
 
 def build() -> None:
@@ -99,6 +111,7 @@ def battery() -> list[tuple[str, bool, str]]:
 
 
 def revert() -> None:
+    sh(["git", "reset", "--quiet", "HEAD"])
     sh(["git", "checkout", "--", "."])
     sh(["git", "clean", "-fd"])
 
@@ -114,26 +127,32 @@ def land_commit(slug: str, meta: dict, repro_rel: str) -> str:
         f"-> full battery green -> push-and-assert LAND-CONFIRMED.\n\n"
         f"Fixes #{issue}"
     )
+    base_head = sh(["git", "rev-parse", "HEAD"]).stdout.strip()
     r = sh(["git", "add", "-A"])
     if r.returncode != 0:
         raise RuntimeError(f"git add failed: {r.stderr[-400:]}")
     r = sh(["git", "commit", "--quiet", "-m", msg])
     if r.returncode != 0:
         raise RuntimeError(f"git commit failed: {r.stderr[-400:]}")
-    if sh(["git", "diff", "HEAD", "--quiet"]).returncode != 0:
-        raise RuntimeError("pre-push gate: diff HEAD not empty after commit")
-    r = sh(["git", "push", "origin", "HEAD:main"])
-    if r.returncode != 0:
-        raise RuntimeError(f"push failed: {r.stderr[-400:]}")
-    # push-and-assert: origin/main must contain the landing
-    for _ in range(6):
-        q = sh(["git", "ls-remote", "origin", "refs/heads/main"])
-        remote = q.stdout.strip().split()[0] if q.stdout.strip() else ""
-        local = sh(["git", "rev-parse", "HEAD"]).stdout.strip()
-        if remote == local and remote:
-            return remote
-        time.sleep(2)
-    raise RuntimeError("LAND-ASSERT failed: origin/main does not contain the landing")
+    try:
+        if sh(["git", "diff", "HEAD", "--quiet"]).returncode != 0:
+            raise RuntimeError("pre-push gate: diff HEAD not empty after commit")
+        r = sh(["git", "push", "origin", "HEAD:main"])
+        if r.returncode != 0:
+            raise RuntimeError(f"push failed: {r.stderr[-400:]}")
+        # push-and-assert: origin/main must contain the landing
+        for _ in range(6):
+            q = sh(["git", "ls-remote", "origin", "refs/heads/main"])
+            remote = q.stdout.strip().split()[0] if q.stdout.strip() else ""
+            local = sh(["git", "rev-parse", "HEAD"]).stdout.strip()
+            if remote == local and remote:
+                return remote
+            time.sleep(2)
+        raise RuntimeError("LAND-ASSERT failed: origin/main does not contain the landing")
+    except Exception:
+        if base_head:
+            sh(["git", "reset", "--hard", base_head])
+        raise
 
 
 def log_event(token_env: str, event: str, verdict: str, note: str, issue: int | None = None, live: bool = True) -> None:
@@ -148,15 +167,25 @@ def log_event(token_env: str, event: str, verdict: str, note: str, issue: int | 
 
 
 def run_bundle(slug: str, live: bool, token_env: str) -> int:
-    d = QUEUE / slug
+    try:
+        d = validate_slug(slug)
+    except ValueError as e:
+        return die("NO-BUNDLE", slug, str(e), 2)
     if not (d / "meta.json").is_file():
         return die("NO-BUNDLE", slug, "missing meta.json", 2)
-    meta = read_meta(d)
+    try:
+        meta = read_meta(d)
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError, ValueError) as e:
+        return die("BAD-META", slug, f"malformed meta.json: {e}", 2)
     if meta.get("status") == "landed":
-        print(f"AUTOLAND-SKIP: {slug} already landed at {meta.get('landedSha', '?')[:9]}")
+        print(f"AUTOLAND-SKIP: {slug} already landed at {str(meta.get('landedSha', '?'))[:9]}")
         return 0
     issue = meta.get("issue")
+    if type(issue) is not int or issue <= 0:
+        return die("BAD-META", slug, "meta.json must contain a positive integer 'issue'", 2)
     expected = meta.get("expected_code", "")
+    if not isinstance(expected, str):
+        return die("BAD-META", slug, "meta.json 'expected_code' must be a string", 2)
     repro_src = d / "repro.hy"
     if not repro_src.is_file() or not (d / "fix.patch").is_file():
         return die("NO-BUNDLE", slug, "missing repro.hy or fix.patch", 2)
@@ -212,10 +241,17 @@ def run_bundle(slug: str, live: bool, token_env: str) -> int:
         meta["status"] = "landed"
         meta["landedSha"] = sha
         meta["landedAt"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-        (d / "meta.json").write_text(json.dumps(meta, indent=2) + "\n")
-        sh(["git", "add", "-A"])
-        sh(["git", "commit", "--quiet", "-m", f"autoland: bundle '{slug}' consumed — landed {sha[:9]} (Fixes #{issue})"])
-        sh(["git", "push", "origin", "HEAD:main"])
+        (d / "meta.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+        r = sh(["git", "add", "--", str(d / "meta.json")])
+        if r.returncode != 0:
+            raise RuntimeError(f"record git add failed: {r.stderr[-400:]}")
+        r = sh(["git", "commit", "--quiet", "-m", f"autoland: bundle '{slug}' consumed — landed {sha[:9]} (Fixes #{issue})"])
+        if r.returncode != 0:
+            raise RuntimeError(f"record git commit failed: {r.stderr[-400:]}")
+        r = sh(["git", "push", "origin", "HEAD:main"])
+        if r.returncode != 0:
+            sh(["git", "reset", "--hard", sha])
+            raise RuntimeError(f"record git push failed: {r.stderr[-400:]}")
         log_event(token_env, "autoland", "landed",
                   f"#{issue}: bundle '{slug}' landed {sha[:9]} — baseline ACCEPT, patched REJECT {expected}, battery green, LAND-CONFIRMED", issue, live=live)
         print(f"AUTOLAND-LANDED: {slug} — {sha[:9]} LAND-CONFIRMED (Fixes #{issue})")
