@@ -510,5 +510,69 @@ class GuardMisuseTests(unittest.TestCase):
     def test_start_directory_escaping_repo_root_is_rejected(self):
         self.assertEqual(self.run_main("python3 -m unittest discover -s .. -p 'test_*.py'\n", ["tools/test_x.py"]), 1)
 
+
+
+class NonFailingAndInBlockCwdTests(unittest.TestCase):
+    """Regression tests for #5316: continue-on-error, set +e, and in-block cd."""
+
+    def _run_unregistered(self, workflow_text):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "tests").mkdir()
+            (root / "tests" / "test_target.py").write_text("", encoding="utf-8")
+            return [path for path, _ in guard.unregistered(str(root), workflow_text)]
+
+    def test_step_continue_on_error_true_or_expr_rejected(self):
+        for val in ("true", "${{ matrix.experimental }}"):
+            wf = f"""jobs:
+  test:
+    steps:
+      - continue-on-error: {val}
+        run: python3 tests/test_target.py
+"""
+            self.assertEqual(self._run_unregistered(wf), ["tests/test_target.py"])
+
+    def test_step_continue_on_error_false_accepted(self):
+        wf = """jobs:
+  test:
+    steps:
+      - continue-on-error: false
+        run: python3 tests/test_target.py
+"""
+        self.assertEqual(self._run_unregistered(wf), [])
+
+    def test_job_continue_on_error_true_rejected(self):
+        wf = """jobs:
+  test:
+    continue-on-error: true
+    steps:
+      - run: python3 tests/test_target.py
+"""
+        self.assertEqual(self._run_unregistered(wf), ["tests/test_target.py"])
+
+    def test_set_plus_e_and_plus_o_errexit_rejected(self):
+        for cmd in ("set +e", "set +eu", "set +o errexit"):
+            wf = f"""jobs:
+  test:
+    steps:
+      - run: |
+          {cmd}
+          python3 tests/test_target.py
+          echo ok
+"""
+            self.assertEqual(self._run_unregistered(wf), ["tests/test_target.py"])
+
+    def test_in_block_cd_and_pushd_rejected(self):
+        for cmd in ("cd nested", "mkdir -p nested && cd nested", "pushd nested"):
+            wf = f"""jobs:
+  test:
+    steps:
+      - run: |
+          {cmd}
+          python3 tests/test_target.py
+"""
+            self.assertEqual(self._run_unregistered(wf), ["tests/test_target.py"])
+
+
 if __name__ == "__main__":
     unittest.main()
