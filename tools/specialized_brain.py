@@ -80,28 +80,63 @@ def head(path: str) -> str:
     return r.stdout
 
 
+
+
+def _safe_repo_path(path: str) -> pathlib.Path:
+    """Resolve a repo-relative path strictly inside ROOT (blocks traversal/absolute/.)."""
+    if not isinstance(path, str) or not path.strip():
+        raise ValueError(f"invalid repository path: {path!r}")
+    rel = pathlib.Path(path)
+    if rel.is_absolute():
+        raise ValueError(f"absolute path outside repository root: {path!r}")
+    root_resolved = ROOT.resolve()
+    resolved = (root_resolved / rel).resolve()
+    if resolved == root_resolved:
+        raise ValueError(f"path resolves to repository root: {path!r}")
+    try:
+        resolved.relative_to(root_resolved)
+    except ValueError as exc:
+        raise ValueError(f"path escapes repository root: {path!r}") from exc
+    return resolved
+
+
+def _ensure_diff_lines(text: str) -> list[str]:
+    """Split text into diff-ready lines, appending git's no-newline marker when needed."""
+    if not text:
+        return []
+    lines = text.splitlines(True)
+    if not lines[-1].endswith("\n"):
+        lines[-1] = lines[-1] + "\n"
+        lines.append("\\ No newline at end of file\n")
+    return lines
+
+
 def apply_candidate(cand: dict) -> None:
     for path, old, new, *rest in cand["edits"]:
-        p = ROOT / path
-        src = p.read_text()
+        p = _safe_repo_path(path)
+        src = p.read_text(encoding="utf-8")
         if rest and rest[0]:  # replace_all
             if src.count(old) < 1:
                 raise RuntimeError(f"anchor missing in {path}: {old[:90]!r}")
-            p.write_text(src.replace(old, new))
+            p.write_text(src.replace(old, new), encoding="utf-8")
         else:
             n = src.count(old)
             if n != 1:
                 raise RuntimeError(f"anchor occurs {n}x in {path}: {old[:90]!r}")
-            p.write_text(src.replace(old, new))
+            p.write_text(src.replace(old, new), encoding="utf-8")
     for path, content in cand["new_files"]:
-        np = ROOT / path
+        np = _safe_repo_path(path)
         np.parent.mkdir(parents=True, exist_ok=True)
-        np.write_text(content)
+        np.write_text(content, encoding="utf-8")
 
 
 def revert_tree() -> None:
-    sh(["git", "checkout", "--", "."], timeout=180)
-    sh(["git", "clean", "-fd"], timeout=180)
+    r1 = sh(["git", "checkout", "--", "."], timeout=180)
+    if r1.returncode != 0:
+        raise RuntimeError(f"git checkout failed (exit {r1.returncode}): {(r1.stderr or '')[:300]}")
+    r2 = sh(["git", "clean", "-fd"], timeout=180)
+    if r2.returncode != 0:
+        raise RuntimeError(f"git clean failed (exit {r2.returncode}): {(r2.stderr or '')[:300]}")
 
 
 def _bump(m: re.Match) -> str:
@@ -211,15 +246,18 @@ def smoke(repro_rel: str, expected: str, rust_tests: list[str]) -> tuple[bool, s
 
 
 def diff_of(path: str, new_content: str) -> str:
+    _safe_repo_path(path)
     try:
         old = head(path)
     except RuntimeError:
         old = None
+    if old == new_content:
+        return ""
     if old is None:
-        d = difflib.unified_diff([], new_content.splitlines(True),
+        d = difflib.unified_diff([], _ensure_diff_lines(new_content),
                                  fromfile="/dev/null", tofile=f"b/{path}", lineterm="\n")
     else:
-        d = difflib.unified_diff(old.splitlines(True), new_content.splitlines(True),
+        d = difflib.unified_diff(_ensure_diff_lines(old), _ensure_diff_lines(new_content),
                                  fromfile=f"a/{path}", tofile=f"b/{path}", lineterm="\n")
     return "".join(d)
 
@@ -228,7 +266,7 @@ def _trace(issue_no: int, rec: dict) -> None:
     import json
     BRAIN_TRACE.mkdir(parents=True, exist_ok=True)
     p = BRAIN_TRACE / f"issue-{issue_no}.jsonl"
-    with open(p, "a") as f:
+    with open(p, "a", encoding="utf-8") as f:
         f.write(json.dumps({"t": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                             **rec}) + "\n")
 
@@ -237,10 +275,11 @@ def propose(issue_no: int, round_no: int, repro_src: str, expected: str,
             feedback: str) -> str | None:
     """Round r = candidate r (deterministic descent). Returns a completion
     string with ```diff blocks, or a no-diff rationale."""
-    fam = FAMILIES.get(expected) or ISSUE_FAMILY_HINTS.get(issue_no)
+    expected_norm = (expected or "").strip()
+    fam = FAMILIES.get(expected_norm) or ISSUE_FAMILY_HINTS.get(issue_no)
     if fam is None:
-        _trace(issue_no, {"kind": "no-family", "expected": expected})
-        return (f"specialized brain: no template family for {expected} — the "
+        _trace(issue_no, {"kind": "no-family", "expected": expected_norm})
+        return (f"specialized brain: no template family for {expected_norm} — the "
                 f"issue is outside the declared class templates (AUTHOR-STAGE "
                 f"§5 anti-Goodhart binding). BLOCK, never hand-tailor.")
     import importlib
@@ -255,35 +294,39 @@ def propose(issue_no: int, round_no: int, repro_src: str, expected: str,
         cands = mod.candidates_for(issue_no)
     else:
         cands = mod.candidates()
-    repro_rel = "compiler/target/author-stage/repro.hy"
-    SMOKE_DIR.mkdir(parents=True, exist_ok=True)
-    (ROOT / repro_rel).write_text(repro_src)
 
-    idx = round_no - 1
-    if idx < 0 or idx >= len(cands):
+    # Validate round_no strictly BEFORE any filesystem mutation (reject bools too)
+    if type(round_no) is not int or round_no < 1 or round_no > len(cands):
         _trace(issue_no, {"kind": "descent-exhausted", "round": round_no})
         return (f"specialized brain: descent exhausted at round {round_no} — "
                 f"{len(cands)} candidate(s) tried; see "
                 f"target/author-brain-trace/issue-{issue_no}.jsonl. BLOCK.")
 
+    idx = round_no - 1
+    repro_rel = "compiler/target/author-stage/repro.hy"
+    SMOKE_DIR.mkdir(parents=True, exist_ok=True)
+    (ROOT / repro_rel).write_text(repro_src, encoding="utf-8")
+
     cand = cands[idx]
-    # NOTE: corpus-fixture registration (+ its census surfaces) is OUT of the
-    # author stage's scope by design — the scope guard forbids root/CI-file
-    # edits, and the harness requires a fixture only for NEW reject classes
-    # (these families extend existing ones). surface_edits() remains a
-    # session-side utility; a session may register a fixture post-landing.
     rec = {"kind": "candidate", "round": round_no, "family": fam,
            "variant": cand["name"]}
     try:
         try:
             apply_candidate(cand)
-        except RuntimeError as e:
+        except (RuntimeError, ValueError) as e:
             rec["result"] = f"anchor-failure: {e}"
             _trace(issue_no, rec)
             return (f"specialized brain: template anchor rotted against HEAD — "
                     f"{e} (candidate {cand['name']}). No diff proposed; the "
                     f"family needs re-derivation against the new tree.")
-        ok, evidence = smoke(repro_rel, expected, cand.get("rust_tests", []))
+        try:
+            ok, evidence = smoke(repro_rel, expected_norm, cand.get("rust_tests", []))
+        except (subprocess.TimeoutExpired, OSError) as e:
+            rec["result"] = f"smoke-error: {type(e).__name__}: {e}"
+            _trace(issue_no, rec)
+            return (f"specialized brain: candidate '{cand['name']}' hit "
+                    f"internal pre-verification error ({type(e).__name__}: {e}). "
+                    f"No diff proposed this round.")
         rec["result"] = "green" if ok else f"smoke-fail: {evidence[:300]}"
         _trace(issue_no, rec)
         if not ok:
@@ -294,7 +337,14 @@ def propose(issue_no: int, round_no: int, repro_src: str, expected: str,
         diffs = []
         touched = {p for p, *_ in cand["edits"]} | {p for p, _ in cand["new_files"]}
         for path in sorted(touched):
-            diffs.append(diff_of(path, (ROOT / path).read_text()))
+            d = diff_of(path, _safe_repo_path(path).read_text(encoding="utf-8"))
+            if d:
+                diffs.append(d)
+        if not diffs:
+            rec["result"] = "empty-diff"
+            _trace(issue_no, rec)
+            return (f"specialized brain: candidate '{cand['name']}' produced an "
+                    f"empty diff against HEAD — refusing to emit empty diff block.")
     finally:
         revert_tree()
     rationale = cand["rationale"]
