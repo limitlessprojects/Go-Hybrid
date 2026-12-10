@@ -956,9 +956,20 @@ impl<'a> Checker<'a> {
                 Some("a method receiver must be a defined (named) type, not a type alias")
             }
             TypeExpr::Named { name, .. }
-                if !self.structs.contains_key(name) && is_primitive_receiver(name) =>
+                if name.split('[').next().unwrap_or(name.as_str()).contains('.') =>
             {
-                Some("a method receiver must be a defined (named) type, not a primitive or interface")
+                Some("cannot define new methods on non-local foreign type")
+            }
+            TypeExpr::Named { name, .. } => {
+                let base_name = name.split('[').next().unwrap_or(name.as_str());
+                if !self.structs.contains_key(base_name)
+                    && self.pkg_names.get(base_name) != Some(&"struct")
+                    && is_primitive_receiver(base_name)
+                {
+                    Some("a method receiver must be a defined (named) type, not a primitive or interface")
+                } else {
+                    None
+                }
             }
             TypeExpr::Slice { .. }
             | TypeExpr::Array { .. }
@@ -968,7 +979,6 @@ impl<'a> Checker<'a> {
             | TypeExpr::Fn { .. } => {
                 Some("a method receiver must be a defined (named) type — an anonymous type cannot have methods")
             }
-            _ => None,
         };
         if let Some(problem) = recv_problem {
             let msg = format!(
@@ -996,6 +1006,28 @@ impl<'a> Checker<'a> {
         let base = Self::base_named_type(&r.ty)
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| r.ty.render());
+        if self
+            .structs
+            .get(base.as_str())
+            .is_some_and(|fields| fields.iter().any(|(fname, _)| fname == &f.name))
+        {
+            let msg = format!(
+                "type `{}` has both field and method named `{}` (HYB-E1003)",
+                base, f.name
+            );
+            self.diags.push(
+                Diagnostic::error("HYB-E1003", self.path.clone(), f.span, msg).with_notes(vec![
+                    format!(
+                        "why: Go rejects a struct that has both a field and a method named `{}` (`field and method with the same name {}`), so an accepted Hybrid program would emit unbuildable Go (issue #3855)",
+                        f.name, f.name
+                    ),
+                    format!(
+                        "fix: rename either the field or the method `{}` on `{}`",
+                        f.name, base
+                    ),
+                ]),
+            );
+        }
         if !self.methods.insert((base.clone(), f.name.clone())) {
             let msg = format!("method `{}.{}` already declared (HYB-E1003)", base, f.name);
             self.diags.push(
