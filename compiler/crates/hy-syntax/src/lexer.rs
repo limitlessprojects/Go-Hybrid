@@ -355,16 +355,20 @@ impl<'a> Lexer<'a> {
         self.skip_trivia();
         let start = self.pos();
         let Some(c) = self.at(0) else {
-            // EOF: close any open interpolation frame with a diagnostic so
-            // the parser sees a determinate end.
-            if let Some(f) = self.frames.last().cloned() {
-                if matches!(f, Frame::Interp { .. }) {
-                    self.frames.pop();
-                    self.diag(
+            // EOF: drain all remaining open string/interpolation frames so
+            // enclosing unterminated constructs are not silently dropped.
+            while let Some(f) = self.frames.pop() {
+                match f {
+                    Frame::Interp { .. } => self.diag(
                         PARSE_ERR_CODE,
                         start,
                         "unterminated interpolation: expected '}'",
-                    );
+                    ),
+                    Frame::Str { .. } => self.diag(
+                        PARSE_ERR_CODE,
+                        start,
+                        "unterminated string literal",
+                    ),
                 }
             }
             self.eof_done = true;
