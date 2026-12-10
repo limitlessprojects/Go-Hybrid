@@ -19,8 +19,15 @@ import sys
 
 
 def main(binpath):
-    proc = subprocess.run(["readelf", "--debug-dump=info", binpath],
-                          capture_output=True, text=True, timeout=600)
+    try:
+        proc = subprocess.run(["readelf", "--debug-dump=info", binpath],
+                              capture_output=True, text=True, timeout=600)
+    except FileNotFoundError:
+        print("FAILED: readelf not found in PATH", file=sys.stderr)
+        sys.exit(1)
+    except subprocess.TimeoutExpired:
+        print("FAILED: readelf timed out after 600s", file=sys.stderr)
+        sys.exit(1)
     if proc.returncode != 0:
         err = proc.stderr.strip()
         msg = f"readelf failed with exit code {proc.returncode}"
@@ -45,7 +52,9 @@ def main(binpath):
         off = re.search(r"DW_AT_data_member_location\s*:\s*(\d+)", line)
         sz = re.search(r"DW_AT_byte_size\s*:\s*(\d+)", line)
         if nm is not None:
-            cur["name"] = nm.group(1)
+            raw_name = nm.group(1)
+            raw_name = re.sub(r"^\(indirect string,[^)]*\):\s*", "", raw_name)
+            cur["name"] = raw_name
         if off is not None:
             cur["off"] = int(off.group(1))
         if sz is not None:
@@ -59,7 +68,7 @@ def main(binpath):
                 for e in dies[i + 1:]:
                     if e["depth"] <= base:
                         break
-                    if e["tag"] == "DW_TAG_member" and "name" in e:
+                    if e["depth"] == base + 1 and e["tag"] == "DW_TAG_member" and "name" in e:
                         mem[e["name"]] = e.get("off")
                 return d.get("size"), mem
         return None, None

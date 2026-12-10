@@ -128,5 +128,68 @@ class ExtractOffsetsTests(unittest.TestCase):
         self.assertIn("m locks          = 112", output)
 
 
+
+
+class ExtractOffsetsHardeningTests(unittest.TestCase):
+    def test_nested_struct_member_does_not_overwrite_top_level_offset(self):
+        nested_dwarf = VALID_DWARF_OUTPUT.replace(
+            " <2><20>: Abbrev Number: 2 (DW_TAG_member)\n    DW_AT_name        : m\n    DW_AT_data_member_location: 48\n",
+            " <2><20>: Abbrev Number: 2 (DW_TAG_member)\n    DW_AT_name        : m\n    DW_AT_data_member_location: 48\n"
+            " <2><25>: Abbrev Number: 1 (DW_TAG_structure_type)\n    DW_AT_name        : nested\n"
+            " <3><26>: Abbrev Number: 2 (DW_TAG_member)\n    DW_AT_name        : m\n    DW_AT_data_member_location: 999\n",
+        )
+        proc = subprocess.CompletedProcess(
+            ["readelf", "--debug-dump=info", "test_binary"],
+            returncode=0,
+            stdout=nested_dwarf,
+            stderr="",
+        )
+        stdout_buf = io.StringIO()
+        with patch.object(extractor.subprocess, "run", return_value=proc):
+            with contextlib.redirect_stdout(stdout_buf):
+                extractor.main("test_binary")
+        self.assertIn("g_m              = 48", stdout_buf.getvalue())
+        self.assertNotIn("999", stdout_buf.getvalue())
+
+    def test_indirect_string_dw_at_name_is_parsed(self):
+        indirect = VALID_DWARF_OUTPUT.replace(
+            "DW_AT_name        : stackguard0",
+            "DW_AT_name        : (indirect string, offset: 0x1a2b): stackguard0",
+        )
+        proc = subprocess.CompletedProcess(
+            ["readelf", "--debug-dump=info", "test_binary"],
+            returncode=0,
+            stdout=indirect,
+            stderr="",
+        )
+        stdout_buf = io.StringIO()
+        with patch.object(extractor.subprocess, "run", return_value=proc):
+            with contextlib.redirect_stdout(stdout_buf):
+                extractor.main("test_binary")
+        self.assertIn("g_stackguard0    = 16", stdout_buf.getvalue())
+
+    def test_missing_readelf_exits_cleanly(self):
+        stderr_buf = io.StringIO()
+        with patch.object(extractor.subprocess, "run", side_effect=FileNotFoundError("no readelf")):
+            with contextlib.redirect_stderr(stderr_buf):
+                with self.assertRaises(SystemExit) as cm:
+                    extractor.main("test_binary")
+        self.assertEqual(cm.exception.code, 1)
+        self.assertIn("readelf not found", stderr_buf.getvalue())
+
+    def test_readelf_timeout_exits_cleanly(self):
+        stderr_buf = io.StringIO()
+        with patch.object(
+            extractor.subprocess,
+            "run",
+            side_effect=subprocess.TimeoutExpired(["readelf"], 600),
+        ):
+            with contextlib.redirect_stderr(stderr_buf):
+                with self.assertRaises(SystemExit) as cm:
+                    extractor.main("test_binary")
+        self.assertEqual(cm.exception.code, 1)
+        self.assertIn("timed out", stderr_buf.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()
