@@ -26,6 +26,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.parse
 import urllib.request
 
 REPO_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -304,7 +305,20 @@ def kaggle_fetch(jobdir, slug=None):
 
 
 # --------------------------------------------------------------- actions tier
+WORKFLOW_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+
+
+def _validate_dispatch_inputs(workflow, sha, jobname):
+    if not isinstance(workflow, str) or workflow in (".", "..") or not WORKFLOW_NAME_RE.fullmatch(workflow):
+        raise ValueError("unsafe workflow name {!r}".format(workflow))
+    if not isinstance(sha, str) or not sha or any(c.isspace() or ord(c) < 32 for c in sha):
+        raise ValueError("invalid sha {!r}".format(sha))
+    if not isinstance(jobname, str) or not jobname.strip() or any(ord(c) < 32 for c in jobname):
+        raise ValueError("invalid job name {!r}".format(jobname))
+
+
 def actions_dispatch(workflow, sha, jobname, shards, maxparallel):
+    _validate_dispatch_inputs(workflow, sha, jobname)
     data = {"ref": "main", "inputs": {"sha": sha, "job": jobname,
                                        "shards": str(shards), "max-parallel": str(maxparallel)}}
     gh_api("/repos/limitlessprojects/Go-Hybrid/actions/workflows/{}.yml/dispatches".format(workflow), data, method="POST")
@@ -365,7 +379,11 @@ def actions_fetch(run_id, jobdir):
         if not isinstance(name, str) or not name or "/" in name or "\\" in name or name in (".", ".."):
             print("actions fetch: refusing unsafe artifact name {!r}".format(name), file=sys.stderr)
             return 1
-        url = a["archive_download_url"]
+        url = a.get("archive_download_url")
+        parsed_url = urllib.parse.urlparse(url) if isinstance(url, str) else None
+        if not parsed_url or parsed_url.scheme not in ("http", "https") or not parsed_url.netloc:
+            print("actions fetch: refusing unsafe artifact URL {!r}".format(url), file=sys.stderr)
+            return 1
         dest = os.path.abspath(os.path.join(result_dir, name + ".zip"))
         if os.path.dirname(dest) != result_dir:
             print("actions fetch: refusing unsafe artifact destination {!r}".format(dest), file=sys.stderr)
@@ -388,7 +406,7 @@ def actions_fetch(run_id, jobdir):
         finally:
             if temporary is not None and os.path.exists(temporary):
                 os.remove(temporary)
-        print("artifact {} ({} bytes) -> {}".format(a["name"], a["size_in_bytes"], dest))
+        print("artifact {} ({} bytes) -> {}".format(a["name"], a.get("size_in_bytes", len(data)), dest))
     return 0
 
 
@@ -424,6 +442,11 @@ def main():
             sys.exit(2)
         if shards <= 0 or maxparallel <= 0:
             print("actions dispatch requires positive integers for shards and maxparallel", file=sys.stderr)
+            sys.exit(2)
+        try:
+            _validate_dispatch_inputs(sys.argv[3], sys.argv[4], sys.argv[5])
+        except ValueError as err:
+            print("actions dispatch: {}".format(err), file=sys.stderr)
             sys.exit(2)
         actions_dispatch(sys.argv[3], sys.argv[4], sys.argv[5], shards, maxparallel)
     elif tier == "actions" and action == "watch" and len(sys.argv) in (3, 4):
