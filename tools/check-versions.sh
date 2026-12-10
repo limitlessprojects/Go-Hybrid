@@ -15,6 +15,23 @@
 #                                             for CI runners without the pins)
 set -uo pipefail
 
+NO_TOOLCHAIN=0
+case $# in
+    0) ;;
+    1)
+        if [ "$1" = "--no-toolchain" ]; then
+            NO_TOOLCHAIN=1
+        else
+            echo "Usage: tools/check-versions.sh [--no-toolchain]" >&2
+            exit 2
+        fi
+        ;;
+    *)
+        echo "Usage: tools/check-versions.sh [--no-toolchain]" >&2
+        exit 2
+        ;;
+esac
+
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
@@ -23,7 +40,10 @@ cd "$ROOT"
 source tools/env.sh >/dev/null 2>&1 || { echo "FAIL: cannot source tools/env.sh"; exit 1; }
 : "${PINNED_GO:?PINNED_GO missing from tools/env.sh}"
 : "${PINNED_RUST:?PINNED_RUST missing from tools/env.sh}"
-GO_VER="${PINNED_GO#go}"   # 1.26.9 (README spells it without the leading `go`)
+case "$PINNED_GO" in
+    go?*) GO_VER="${PINNED_GO#go}" ;;
+    *) echo "FAIL: PINNED_GO ($PINNED_GO) must start with 'go'"; exit 1 ;;
+esac
 
 DRIFT=0
 fail() { echo "FAIL: $*"; DRIFT=1; }
@@ -39,6 +59,7 @@ re_escape() { printf '%s' "$1" | sed 's/[][\.^$*+?(){}|/]/\\&/g'; }
 # characters (a sentence-ending `.` is fine).
 has_version() {
     local file="$1" prefix="$2" version="$3"
+    [ -f "$file" ] || return 1
     local pat
     pat="(^|[^0-9A-Za-z_.])$(re_escape "$prefix$version")([^0-9A-Za-z_.]|\\.([^0-9]|$)|$)"
     grep -qE "$pat" "$file"
@@ -65,15 +86,19 @@ grep -qF "const DEFAULT_PIN: &str = \"$PINNED_RUST\"" compiler/crates/hyb/build.
     || fail "hyb build.rs DEFAULT_PIN != rust $PINNED_RUST (the guard would refuse honest builds)"
 
 # PLAN.md: the environment row itself, not any historical mention in the log.
-grep -qxF -- "- Go: **$PINNED_GO**" <(sed -E 's/^(- Go: \*\*[^*]*\*\*).*/\1/' PLAN.md) \
-    && pass "PLAN.md environment row names $PINNED_GO" \
-    || fail "PLAN.md does not name $PINNED_GO"
-grep -qxF -- "- Rust: **$PINNED_RUST**" <(sed -E 's/^(- Rust: \*\*[^*]*\*\*).*/\1/' PLAN.md) \
-    && pass "PLAN.md environment row names rust $PINNED_RUST" \
-    || fail "PLAN.md does not name rust $PINNED_RUST"
+if [ -f PLAN.md ]; then
+    grep -qxF -- "- Go: **$PINNED_GO**" <(sed -E 's/^(- Go: \*\*[^*]*\*\*).*/\1/' PLAN.md) \
+        && pass "PLAN.md environment row names $PINNED_GO" \
+        || fail "PLAN.md does not name $PINNED_GO"
+    grep -qxF -- "- Rust: **$PINNED_RUST**" <(sed -E 's/^(- Rust: \*\*[^*]*\*\*).*/\1/' PLAN.md) \
+        && pass "PLAN.md environment row names rust $PINNED_RUST" \
+        || fail "PLAN.md does not name rust $PINNED_RUST"
+else
+    fail "PLAN.md missing"
+fi
 
 # --- 3. Installed toolchains match the pins (skippable on bare CI) ----------
-if [ "${1:-}" != "--no-toolchain" ]; then
+if [ "$NO_TOOLCHAIN" -eq 0 ]; then
     if command -v go >/dev/null 2>&1; then
         GO_PROBE_STATUS=0
         INSTALLED_GO="$(go version 2>/dev/null | awk '{print $3}')" || GO_PROBE_STATUS=$?

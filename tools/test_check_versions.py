@@ -156,5 +156,28 @@ class CheckVersionsTests(unittest.TestCase):
         self.assertNotIn("installed rustc", result.stdout)
 
 
+    def test_unknown_or_extra_cli_args_exit_2(self):
+        for extra in (["--no-toolchian"], ["--unknown"], ["--no-toolchain", "--extra"]):
+            with self.subTest(extra=extra):
+                result = subprocess.run(
+                    ["bash", str(self.root / "tools/check-versions.sh"), *extra],
+                    cwd=self.root, capture_output=True, text=True, timeout=30, check=False,
+                )
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn("Usage:", result.stderr)
+
+    def test_missing_plan_md_fails_cleanly_without_sed_stderr(self):
+        (self.root / "PLAN.md").unlink()
+        result = self.run_check()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("FAIL: PLAN.md missing", result.stdout)
+        self.assertEqual(result.stderr, "")
+
+    def test_pinned_go_without_go_prefix_fails_closed(self):
+        self.edit("tools/env.sh", 'PINNED_GO="go1.26.9"', 'PINNED_GO="1.26.9"')
+        result = self.run_check()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("must start with 'go'", result.stdout)
+
 if __name__ == "__main__":
     unittest.main()
