@@ -1207,6 +1207,22 @@ impl<'a> Checker<'a> {
             iter_st.scope_pop();
         }
 
+        if tail_exits {
+            for (name, b) in iter_st
+                .env
+                .iter_mut()
+                .chain(iter_st.scopes.iter_mut().flat_map(|s| s.iter_mut()))
+            {
+                if !pre_moved.contains(name)
+                    && b.moved
+                        .as_ref()
+                        .is_some_and(|mv| !Self::move_span_can_reach_backedge(loop_body, mv.span))
+                {
+                    b.moved = None;
+                }
+            }
+        }
+
         self.check_loop_backedge_replay(&iter_st, loop_stmts, events, in_managed);
 
         if tail_exits && !Self::has_continue_after_loop_move(loop_body, st, pre_moved, outer_depth) {
