@@ -8981,6 +8981,25 @@ impl<'a> Collector<'a> {
                             "a method with a pointer receiver cannot be called or bound as a value-type method expression: call it on an addressable value or pointer",
                         );
                     }
+                } else if (self.ck.structs.contains_key(base_sn)
+                    || self.ck.struct_type_params.contains_key(base_sn))
+                    && !self.ck.fns.contains_key(&format!("{base_sn}.{name}"))
+                    && !self.ck.fns.contains_key(&format!("{tn}.{name}"))
+                    && !self.ck.enums.contains_key(tn)
+                    && !self.is_imported_pkg_root(tn)
+                {
+                    // #5198: Hybrid structs have no embedding, so a selector on a
+                    // struct type is valid only for a declared method or an
+                    // associated fn (`fn T.name()`). Undeclared methods and field
+                    // names on the type fail `go build`.
+                    self.emit_e1002(
+                        span,
+                        format!(
+                            "`{}.{}` undefined — struct type `{}` has no method or associated function `{}` (HYB-E1002)",
+                            tn, name, tn, name
+                        ),
+                        "declare a value-receiver method `fn (self T) name(...)` or an associated function `fn T.name(...)`, or select the field on a struct value instead of the type",
+                    );
                 }
             }
         }
