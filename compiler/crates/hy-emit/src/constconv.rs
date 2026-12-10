@@ -96,6 +96,21 @@ impl WideInt {
         (self.0[7] as i64) < 0
     }
 
+    fn lt(self, rhs: Self) -> bool {
+        match (self.is_neg(), rhs.is_neg()) {
+            (true, false) => true,
+            (false, true) => false,
+            _ => {
+                for i in (0..8).rev() {
+                    if self.0[i] != rhs.0[i] {
+                        return self.0[i] < rhs.0[i];
+                    }
+                }
+                false
+            }
+        }
+    }
+
     fn checked_add(self, rhs: Self) -> Option<Self> {
         let mut out = [0u64; 8];
         let mut carry = false;
@@ -182,10 +197,13 @@ impl WideInt {
     }
 
     fn checked_mul(self, rhs: Self) -> Option<Self> {
+        let zero = Self::from_i128(0);
+        if self == zero || rhs == zero {
+            return Some(zero);
+        }
         let neg = self.is_neg() ^ rhs.is_neg();
         let mut a = if self.is_neg() { self.checked_neg()? } else { self };
         let mut b = if rhs.is_neg() { rhs.checked_neg()? } else { rhs };
-        let zero = Self::from_i128(0);
         let mut acc = zero;
         while b != zero {
             if (b.0[0] & 1) == 1 {
@@ -284,7 +302,7 @@ fn const_int_expr(expr: &hy_syntax::Expr) -> Option<WideInt> {
                 let mut acc = const_int_expr(&args[0].value)?;
                 for a in &args[1..] {
                     let v = const_int_expr(&a.value)?;
-                    let lt = v.checked_sub(acc)?.is_neg();
+                    let lt = v.lt(acc);
                     if (name == "min" && lt) || (name == "max" && !lt) {
                         acc = v;
                     }
