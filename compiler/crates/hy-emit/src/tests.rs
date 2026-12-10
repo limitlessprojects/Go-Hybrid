@@ -3119,3 +3119,49 @@ fn utf8_byte_escapes_emit_exact_utf8_strings_issue_1199() {
         go
     );
 }
+
+#[test]
+fn emit_match_none_and_wildcard_without_some_arm() {
+    let go = emit(
+        "fn handle(o option[int]) int {\n    match o {\n        none: { return 0 }\n        _: { return 1 }\n    }\n}\n",
+    );
+    assert!(
+        go.contains("if !hyMatch0.ok {"),
+        "expected none branch check on hyMatch.ok:\n{}",
+        go
+    );
+    assert!(
+        go.contains("return 0") && go.contains("return 1"),
+        "expected both none and wildcard arm bodies to be emitted:\n{}",
+        go
+    );
+}
+
+#[test]
+fn emit_match_guarded_none_and_wildcard_without_some_arm() {
+    let go = emit(
+        "fn handle(o option[int], flag bool) int {\n    match o {\n        none if flag: { return 10 }\n        _: { return 20 }\n    }\n}\n",
+    );
+    assert!(
+        go.contains("return 10") && go.contains("return 20"),
+        "expected guarded none and wildcard arm bodies to be emitted:\n{}",
+        go
+    );
+    assert!(
+        go.contains("if flag {"),
+        "expected guard check to be emitted:\n{}",
+        go
+    );
+}
+
+#[test]
+fn emit_match_without_some_arm_preserves_range_bindings() {
+    let go = emit(
+        "import \"fmt\"\nfn run(xs []int, o option[int]) {\n    for i, v in xs {\n        match o {\n            none: { fmt.println(i) }\n            _: { fmt.println(v) }\n        }\n    }\n}\n",
+    );
+    assert!(
+        go.contains("for i, v := range xs {"),
+        "expected range bindings i and v to be preserved (not blanked to _):\n{}",
+        go
+    );
+}

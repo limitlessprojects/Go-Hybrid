@@ -2563,9 +2563,35 @@ impl Emitter {
             }
         }
 
-        if some_arms.is_empty() {
-            // No some-arm: the checker's exhaustiveness (E5001) rejects
-            // this before emission; nothing to lower.
+        let needs_ordered_arms = classified.iter().any(|(k, a)| !matches!(k, ArmKind::Some(_)) && a.guard.is_some())
+            || classified.iter().filter(|(k, _)| matches!(k, ArmKind::NoneArm)).count() > 1
+            || classified.iter().filter(|(k, _)| matches!(k, ArmKind::Wildcard)).count() > 1
+            || classified.iter().position(|(k, _)| matches!(k, ArmKind::Wildcard))
+                .is_some_and(|wi| classified[wi + 1..].iter().any(|(k, _)| !matches!(k, ArmKind::Wildcard)));
+
+        if some_arms.is_empty() && !needs_ordered_arms {
+            if let Some(arm) = none_arm {
+                self.push(&format!("if !{}.ok {{", temp));
+                self.indent += 1;
+                self.emit_arm_stmts_with_loans(&arm.body.stmts)?;
+                self.indent -= 1;
+                if let Some(wild) = wildcard_arm {
+                    self.push("} else {");
+                    self.indent += 1;
+                    self.emit_arm_stmts_with_loans(&wild.body.stmts)?;
+                    self.indent -= 1;
+                } else if let Some(inherited) = self.branch_inherit.clone() {
+                    self.push("} else {");
+                    self.indent += 1;
+                    for (_, store) in inherited {
+                        self.push(&store);
+                    }
+                    self.indent -= 1;
+                }
+                self.push("}");
+            } else {
+                self.push(&format!("_ = {}", temp));
+            }
             return Ok(());
         }
 
@@ -2595,11 +2621,6 @@ impl Emitter {
                 _ => false,
             };
 
-        let needs_ordered_arms = classified.iter().any(|(k, a)| !matches!(k, ArmKind::Some(_)) && a.guard.is_some())
-            || classified.iter().filter(|(k, _)| matches!(k, ArmKind::NoneArm)).count() > 1
-            || classified.iter().filter(|(k, _)| matches!(k, ArmKind::Wildcard)).count() > 1
-            || classified.iter().position(|(k, _)| matches!(k, ArmKind::Wildcard))
-                .is_some_and(|wi| classified[wi + 1..].iter().any(|(k, _)| !matches!(k, ArmKind::Wildcard)));
         if needs_ordered_arms {
             let matched = self.next_temp("hyMatched");
             self.push(&format!("{} := false", matched));
