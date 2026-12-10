@@ -83,25 +83,65 @@ README_BREAKDOWN = (
 )
 
 
+def _is_within(candidate: Path, base: Path) -> bool:
+    try:
+        candidate.resolve().relative_to(base.resolve())
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def _scan_corpus(corpus_dir: Path) -> tuple[int, Counter, list[str]]:
+    """Scan corpus_dir strictly: confine symlinks, reject dirs/unreadable/duplicate verdicts."""
+    corpus_resolved = corpus_dir.resolve()
+    entries = sorted(corpus_dir.glob("*.hy"))
+    counts: Counter = Counter()
+    errors: list[str] = []
+    valid_files = 0
+    for path in entries:
+        if not _is_within(path, corpus_resolved):
+            errors.append(f"{path.name}: symlink escapes corpus directory")
+            continue
+        if not path.is_file():
+            errors.append(f"{path.name}: expected regular file, found non-file entry")
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            errors.append(f"{path.name}: unreadable or non-UTF-8 ({exc})")
+            continue
+        valid_files += 1
+        matches = VERDICT_RE.findall(text)
+        if not matches:
+            counts["NO-VERDICT"] += 1
+        elif len(matches) > 1:
+            counts["DUPLICATE-VERDICT"] += 1
+            errors.append(
+                f"{path.name}: carries {len(matches)} EXPECTED-VERDICT lines; expected exactly 1"
+            )
+        else:
+            counts[matches[0]] += 1
+    return valid_files, counts, errors
+
+
 def census(corpus_dir: Path) -> tuple[int, Counter]:
     """The truth: derived from the corpus files, never from another claim."""
-    files = sorted(corpus_dir.glob("*.hy"))
-    counts: Counter = Counter()
-    for path in files:
-        text = path.read_text(encoding="utf-8")
-        match = VERDICT_RE.search(text)
-        counts[match.group(1) if match else "NO-VERDICT"] += 1
-    return len(files), counts
+    total, counts, _ = _scan_corpus(corpus_dir)
+    return total, counts
 
 
 def check_total_surfaces(root: Path, total: int) -> list[str]:
     problems: list[str] = []
     for rel, pattern, label in TOTAL_SURFACES:
         path = root / rel
-        if not path.exists():
+        if not path.is_file():
             problems.append(f"{rel}: missing ({label})")
             continue
-        text = path.read_text(encoding="utf-8")
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            problems.append(f"{rel}: unreadable ({label}: {exc})")
+            continue
         matches = re.findall(pattern, text, re.M)
         if not matches:
             problems.append(
@@ -125,9 +165,12 @@ def check_total_surfaces(root: Path, total: int) -> list[str]:
 def check_breakdown(root: Path, total: int, counts: Counter) -> list[str]:
     rel, pattern = README_BREAKDOWN
     path = root / rel
-    if not path.exists():
+    if not path.is_file():
         return [f"{rel}: missing"]
-    text = path.read_text(encoding="utf-8")
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        return [f"{rel}: unreadable ({exc})"]
     matches = list(re.finditer(pattern, text, re.M))
     if not matches:
         return [
@@ -161,11 +204,13 @@ def collect_problems(root: Path) -> tuple[list[str], int, Counter]:
     if not corpus_dir.is_dir():
         return [f"no corpus directory at {corpus_dir}"], 0, Counter()
 
-    total, counts = census(corpus_dir)
+    total, counts, corpus_errors = _scan_corpus(corpus_dir)
     if total == 0:
+        if corpus_errors:
+            return corpus_errors, 0, counts
         return ["the corpus is empty; refusing to certify a count"], 0, counts
 
-    problems = check_total_surfaces(root, total) + check_breakdown(root, total, counts)
+    problems = corpus_errors + check_total_surfaces(root, total) + check_breakdown(root, total, counts)
     no_verdict = counts.get("NO-VERDICT", 0)
     if no_verdict:
         problems.append(

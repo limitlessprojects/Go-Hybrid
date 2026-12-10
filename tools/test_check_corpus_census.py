@@ -210,6 +210,45 @@ class FailClosedTests(_ProblemsMixin, unittest.TestCase):
         self.assertIn("no corpus count found", hits[0])
 
 
+    def test_escaping_symlink_in_corpus_is_rejected(self):
+        files = consistent_tree()
+        tmp, root = make_tree(files)
+        self.addCleanup(tmp.cleanup)
+        outside_tmp = tempfile.TemporaryDirectory(prefix="census-out-")
+        self.addCleanup(outside_tmp.cleanup)
+        outside = Path(outside_tmp.name) / "leak.hy"
+        outside.write_text(corpus_file("ACCEPT"), encoding="utf-8")
+        (root / "tests" / "checker-corpus" / "99-escape.hy").symlink_to(outside)
+        problems, total, _ = MOD.collect_problems(root)
+        self.assertEqual(total, 3)
+        self.assertTrue(any("escapes corpus directory" in p for p in problems), problems)
+
+    def test_directory_named_dot_hy_does_not_crash_and_is_reported(self):
+        files = consistent_tree()
+        tmp, root = make_tree(files)
+        self.addCleanup(tmp.cleanup)
+        (root / "tests" / "checker-corpus" / "99-dir.hy").mkdir()
+        problems, _, _ = MOD.collect_problems(root)
+        self.assertTrue(any("non-file entry" in p for p in problems), problems)
+
+    def test_non_utf8_corpus_file_fails_closed_without_traceback(self):
+        files = consistent_tree()
+        tmp, root = make_tree(files)
+        self.addCleanup(tmp.cleanup)
+        (root / "tests" / "checker-corpus" / "99-bad.hy").write_bytes(b"\xff\xfe// EXPECTED-VERDICT: ACCEPT\n")
+        problems, _, _ = MOD.collect_problems(root)
+        self.assertTrue(any("non-UTF-8" in p for p in problems), problems)
+
+    def test_duplicate_verdict_headers_in_single_file_are_reported(self):
+        files = consistent_tree()
+        files["tests/checker-corpus/f00.hy"] = (
+            "// EXPECTED-VERDICT: ACCEPT\n// EXPECTED-VERDICT: REJECT A1c\nfn main() {}\n"
+        )
+        tmp, root = make_tree(files)
+        self.addCleanup(tmp.cleanup)
+        problems, _, _ = MOD.collect_problems(root)
+        self.assertTrue(any("EXPECTED-VERDICT lines" in p for p in problems), problems)
+
 class MultipleCurrentBreakdownTests(_ProblemsMixin, unittest.TestCase):
     clean = "**Current registered corpus: 3 programs** — ACCEPT 1 · ACCEPT-MANAGED 0 · REJECT 2\n"
     bad_total = "**Current registered corpus: 4 programs** — ACCEPT 1 · ACCEPT-MANAGED 0 · REJECT 2\n"
