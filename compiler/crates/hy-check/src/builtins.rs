@@ -899,8 +899,17 @@ impl<'a> Checker<'a> {
             let mut os = Vec::new(); if is_addr { self.collect_addr_origins(sa, inner, &mut os); } else { self.collect_shared_origins(sa, e, &mut os); } Some((map_hit(os)?, is_addr || matches!(sh, TypeShape::Pointer(_))))
         };
         let flat = crate::walk::flatten(body);
-        for (stmt, idx) in &flat.stmts {
-            for ev in flat.events.get(idx).into_iter().flatten() { match ev {
+        let orig_total = |sa: &StateAt, depth: usize| -> usize { sa.orig.iter().take(depth).flat_map(|m| m.values()).map(|(_, os)| os.len()).sum() };
+        let fn_spans = |fns: &HashMap<String, LocalFn<'_>>| -> Vec<(String, Span)> {
+            let mut v: Vec<_> = fns.iter().map(|(k, (p, r, b, _, _))| (k.clone(), fn_span(p, r, b))).collect();
+            v.sort_by(|a, b| a.0.cmp(&b.0));
+            v
+        };
+        let mut loop_stack: Vec<(usize, usize, usize, usize, Vec<ScopeMap>, usize, Vec<(String, Span)>, usize)> = Vec::new();
+        let mut pos = 0;
+        while pos < flat.stmts.len() {
+            let (stmt, idx) = flat.stmts[pos];
+            for ev in flat.events.get(&idx).into_iter().flatten() { match ev {
                 crate::walk::ScopeEvent::Push => { sa.push(); scopes.push(scopes.last().cloned().unwrap_or_default()); }
                 crate::walk::ScopeEvent::Pop if scopes.len() > 1 => { sa.pop(); scopes.pop(); }
                 crate::walk::ScopeEvent::SelectRecv { names, chan } => { self.bind_select_recv(&mut sa, names, chan); for (i, n) in names.iter().enumerate() { scopes.last_mut().unwrap().insert(n.clone(), (i == 0).then(|| map_hit(sa.lookup_orig(self, n)).map(|o| (o, matches!(self.lookup_binding(&sa.st, n).map(|b| &b.shape), Some(TypeShape::Pointer(_)))))).flatten()); } }
@@ -922,7 +931,7 @@ impl<'a> Checker<'a> {
                         match &t.kind {
                             PlaceKind::Ident(name) if matches!(op, hy_syntax::AssignOp::Assign) => {
                                 let v = values.get(i).or_else(|| values.first()); if let Some(Expr::FnLit { params, results, body, .. }) = v.map(unwrap_parens_and_move) { local_fns.insert(name.clone(), (params, results, body, scopes.clone(), sa.clone())); } else { local_fns.remove(name); }
-                                let info = classify(v, scopes.last().unwrap(), &sa); if info.is_some() || !flat.in_loop(*idx) { scopes.last_mut().unwrap().insert(name.clone(), info.clone()); }
+                                let info = classify(v, scopes.last().unwrap(), &sa); if info.is_some() || !flat.in_loop(idx) { scopes.last_mut().unwrap().insert(name.clone(), info.clone()); }
                                 if info.is_some() { for sm in scopes.iter_mut().rev().take_while(|sm| sm.contains_key(name)) { sm.insert(name.clone(), info.clone()); } }
                             }
                             PlaceKind::Index { .. } | PlaceKind::Field { .. } | PlaceKind::AddrOf { .. } if alias.as_ref().is_some_and(|(_, p)| self.place_writes_shared(&sa.st, t, *p)) => return alias.map(|(c, _)| c),
@@ -930,11 +939,45 @@ impl<'a> Checker<'a> {
                             _ => {}
                         }
                     }
-                    self.bind_assign_origs(&mut sa, targets, *op, values, *span, flat.in_loop(*idx));
+                    self.bind_assign_origs(&mut sa, targets, *op, values, *span, flat.in_loop(idx));
                 }
-                Stmt::For { kind, span, .. } => self.bind_for_kind(&mut sa, kind, *span, Some(scopes.last_mut().unwrap())),
+                Stmt::For { kind, span, .. } => {
+                    self.bind_for_kind(&mut sa, kind, *span, Some(scopes.last_mut().unwrap()));
+                    let end = flat.loop_end_of(idx);
+                    if end > idx {
+                        loop_stack.push((pos, end, scopes.len(), sa.orig.len(), scopes.clone(), orig_total(&sa, sa.orig.len()), fn_spans(&local_fns), 0));
+                    }
+                }
                 _ => {}
             }
+            let mut jumped = false;
+            while let Some(top) = loop_stack.last_mut() {
+                if top.1 != idx { break; }
+                let cur_orig = orig_total(&sa, top.3);
+                let cur_fns = fn_spans(&local_fns);
+                let changed = scopes[..top.2] != top.4[..] || cur_orig != top.5 || cur_fns != top.6;
+                if changed && top.7 < 4 {
+                    top.7 += 1;
+                    top.4 = scopes[..top.2].to_vec();
+                    top.5 = cur_orig;
+                    top.6 = cur_fns;
+                    let for_pos = top.0;
+                    let loop_depth = top.2;
+                    while scopes.len() > loop_depth { sa.pop(); scopes.pop(); }
+                    if let Stmt::For { kind, span, .. } = flat.stmts[for_pos].0 {
+                        let mut fcalls = Vec::new();
+                        crate::walk::own_calls(flat.stmts[for_pos].0, &mut fcalls);
+                        if let ForKind::Iterate { expr, .. } = kind { crate::walk::expr_calls(expr, &mut fcalls); }
+                        for cr in fcalls { if let Some(hit) = self.call_mutates_captured(&sa, cr.callee, cr.args, &scopes, &local_fns, dep, esc_span, &seed_origins, strict, &frames) { return Some(hit); } }
+                        self.bind_for_kind(&mut sa, kind, *span, Some(scopes.last_mut().unwrap()));
+                    }
+                    pos = for_pos + 1;
+                    jumped = true;
+                    break;
+                }
+                loop_stack.pop();
+            }
+            if !jumped { pos += 1; }
         }
         None
     }
