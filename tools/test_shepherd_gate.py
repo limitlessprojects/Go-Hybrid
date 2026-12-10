@@ -6,7 +6,13 @@ on. If the kill-switch matrix, the dup planner, the conflict classifier, or
 the probe parser drift, CI fails before any workflow can.
 """
 
+import contextlib
+import io
 import re
+import subprocess
+import tempfile
+import types
+from unittest import mock
 import sys
 import unittest
 from pathlib import Path
@@ -184,6 +190,59 @@ class CmdProbeTests(unittest.TestCase):
         finally:
             Path(p).unlink(missing_ok=True)
 
+
+
+class ShepherdHardeningTests(unittest.TestCase):
+    def test_unknown_require_level_fails_closed(self):
+        self.assertFalse(sh.mode_allows("live", "unknown-level"))
+        self.assertFalse(sh.mode_allows("dry-run", ""))
+
+    def test_verify_assert_rejects_flag_or_non_hex_head_sha(self):
+        for bad_head in ("--all", "-x", "", "not-a-sha!", "abc123"):
+            with self.subTest(head=bad_head):
+                args = types.SimpleNamespace(head=bad_head, repo=".")
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    with self.assertRaises(SystemExit) as cm:
+                        sh.cmd_verify_assert(args)
+                self.assertEqual(cm.exception.code, 1)
+                self.assertIn("invalid --head commit SHA", buf.getvalue())
+
+    def test_docs_resolve_rejects_invalid_docs_side(self):
+        args = types.SimpleNamespace(docs_side="force")
+        with mock.patch.object(sh, "load_cfg", return_value={"owned_docs": ["STATUS.md"]}), \
+             mock.patch.object(sh.subprocess, "run",
+                               return_value=subprocess.CompletedProcess(["git"], 0, "UU STATUS.md\n", "")), \
+             contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit) as cm:
+                sh.cmd_docs_resolve(args)
+        self.assertEqual(cm.exception.code, 2)
+
+    def test_merge_msg_sanitizes_newlines_in_pr_title(self):
+        with tempfile.TemporaryDirectory() as td:
+            subj = Path(td) / "subj.txt"
+            body = Path(td) / "body.txt"
+            fake_pr = {
+                "title": "fix(foo): line1\nSigned-off-by: fake\r\nline2",
+                "user": {"login": "alice"},
+                "body": "Fixes #123",
+            }
+            fake_gh = mock.MagicMock()
+            fake_gh.repo = "limitlessprojects/Go-Hybrid"
+            fake_gh.req.return_value = (200, fake_pr)
+            args = types.SimpleNamespace(
+                pr=99, token_env="GITHUB_TOKEN",
+                subject_file=str(subj), body_file=str(body),
+            )
+            with mock.patch.object(sh, "load_cfg", return_value={"repo": "limitlessprojects/Go-Hybrid"}), \
+                 mock.patch.object(sh.tb, "load_token", return_value="tok"), \
+                 mock.patch.object(sh.tb, "Gh", return_value=fake_gh), \
+                 contextlib.redirect_stdout(io.StringIO()):
+                sh.cmd_merge_msg(args)
+            written = subj.read_text(encoding="utf-8")
+            self.assertNotIn("\n", written)
+            self.assertNotIn("\r", written)
+            self.assertIn("Merge pr-99 (alice, fixes #123):", written)
 
 if __name__ == "__main__":
     unittest.main()
