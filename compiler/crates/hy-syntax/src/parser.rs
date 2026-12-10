@@ -640,8 +640,16 @@ impl Parser {
             self.bump();
             let mut results = Vec::new();
             while !self.at_punct(")") && !self.at_eof() {
-                let named =
-                    matches!(self.cur(), Tok::Ident(_)) && matches!(self.nth(1), Tok::Ident(_));
+                let named = matches!(self.cur(), Tok::Ident(_))
+                    && (matches!(
+                        self.nth(1),
+                        Tok::Ident(_)
+                            | Tok::Punct("*")
+                            | Tok::Punct("<-")
+                            | Tok::Kw("chan")
+                            | Tok::Kw("fn")
+                    ) || (matches!(self.nth(1), Tok::Punct("["))
+                        && matches!(self.nth(2), Tok::Punct("]"))));
                 if named {
                     let name = self.expect_ident()?;
                     let ty = self.parse_type()?;
@@ -4596,3 +4604,38 @@ fn main() {
     }
 }
 
+
+#[cfg(test)]
+mod parse_results_named_tests {
+    use super::*;
+
+    #[test]
+    fn parse_named_results_with_non_ident_types() {
+        let src = "fn read_all() (buf []byte, ptr *int, ch chan int, rx <-chan int, cb fn(x int) int, err error) {}\n";
+        let file = parse_file("t.hy", src).expect("named results with slice/pointer/chan/fn types should parse");
+        let Decl::Fn(f) = &file.decls[0] else { panic!("expected fn decl") };
+        assert_eq!(f.results.len(), 6);
+        assert_eq!(f.results[0].name.as_deref(), Some("buf"));
+        assert!(matches!(f.results[0].ty, TypeExpr::Slice { .. }));
+        assert_eq!(f.results[1].name.as_deref(), Some("ptr"));
+        assert!(matches!(f.results[1].ty, TypeExpr::Pointer { .. }));
+        assert_eq!(f.results[2].name.as_deref(), Some("ch"));
+        assert!(matches!(f.results[2].ty, TypeExpr::Chan { dir: ChanDir::Both, .. }));
+        assert_eq!(f.results[3].name.as_deref(), Some("rx"));
+        assert!(matches!(f.results[3].ty, TypeExpr::Chan { dir: ChanDir::Recv, .. }));
+        assert_eq!(f.results[4].name.as_deref(), Some("cb"));
+        assert!(matches!(f.results[4].ty, TypeExpr::Fn { .. }));
+        assert_eq!(f.results[5].name.as_deref(), Some("err"));
+    }
+
+    #[test]
+    fn parse_unnamed_map_option_and_generic_results_remain_unnamed() {
+        let src = "fn lookup() (map[string]int, option[int], pair[int, string], error) {}\n";
+        let file = parse_file("t.hy", src).expect("unnamed map/option/generic results should parse");
+        let Decl::Fn(f) = &file.decls[0] else { panic!("expected fn decl") };
+        assert_eq!(f.results.len(), 4);
+        assert!(f.results.iter().all(|r| r.name.is_none()));
+        assert!(matches!(f.results[0].ty, TypeExpr::Map { .. }));
+        assert!(matches!(f.results[1].ty, TypeExpr::Option { .. }));
+    }
+}
