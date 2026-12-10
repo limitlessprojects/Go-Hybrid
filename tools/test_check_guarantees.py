@@ -328,6 +328,55 @@ class Misuse(unittest.TestCase):
         self.assertEqual(MOD.main(["--root", str(root)]), 1)
 
 
+
+class HardeningRegressions(unittest.TestCase):
+    def test_corpus_path_traversal_and_prefix_sibling_rejected(self):
+        outside = "tests/checker-corpus/../outside.hy"
+        sibling = "tests/checker-corpus-evil/01-fake.hy"
+        tmp, root = build(
+            rows=[
+                row(1, fixtures=[{"path": FIXTURE_1, "expect": "reject"}, {"path": outside, "expect": "reject"}]),
+                row(2, rules=[], fixtures=[{"path": sibling, "expect": "accept"}]),
+            ],
+            fixtures={
+                FIXTURE_1: fixture("REJECT A1c"),
+                "tests/outside.hy": fixture("REJECT A1c"),
+                sibling: fixture("ACCEPT"),
+            },
+        )
+        self.addCleanup(tmp.cleanup)
+        text = joined(problems_of(root))
+        self.assertIn("outside.hy is outside", text)
+        self.assertIn("01-fake.hy is outside", text)
+
+    def test_evidence_link_with_fragment_resolves_and_traversal_rejected(self):
+        tmp, root = build(
+            rows=[row(1, evidence="[limits](GUARANTEES.md#known-limits-of-this-document)")],
+        )
+        self.addCleanup(tmp.cleanup)
+        self.assertEqual(problems_of(root), [])
+
+        tmp2, root2 = build(
+            rows=[row(1, evidence="[escape](../../etc/passwd)")],
+        )
+        self.addCleanup(tmp2.cleanup)
+        self.assertIn("does not exist", joined(problems_of(root2)))
+
+    def test_inverted_or_duplicate_markers_rejected_without_corrupting_doc(self):
+        inverted_doc = f"# GUARANTEES\n{MOD.END}\nmiddle\n{MOD.BEGIN}\n"
+        tmp, root = build(doc=inverted_doc, render=False)
+        self.addCleanup(tmp.cleanup)
+        self.assertIn("malformed, inverted, or duplicate", joined(problems_of(root)))
+        with self.assertRaises(MOD.Misuse):
+            MOD.write_doc(root, root / "guarantees.json")
+
+    def test_non_dict_row_and_fixture_entries_reported_cleanly(self):
+        tmp, root = build(rows=["not-a-row", row(1, fixtures=["not-a-fixture"])], render=False)
+        self.addCleanup(tmp.cleanup)
+        text = joined(problems_of(root))
+        self.assertIn("row entry must be an object", text)
+        self.assertIn("fixture entry must be an object", text)
+
 if __name__ == "__main__":
     unittest.main()
 
