@@ -417,3 +417,45 @@ class AutolandReproVerdictTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+import author_stage
+
+
+class AuthorStageScopeGuardTests(unittest.TestCase):
+    def test_blocks_rename_escape_outside_scope(self):
+        patch = (
+            "diff --git a/compiler/foo.rs b/.github/workflows/ci.yml\n"
+            "similarity index 100%\n"
+            "rename from compiler/foo.rs\n"
+            "rename to .github/workflows/ci.yml\n"
+        )
+        self.assertFalse(author_stage.scope_ok(patch))
+
+    def test_blocks_symlink_mode_120000(self):
+        patch = (
+            "diff --git a/compiler/link b/compiler/link\n"
+            "new file mode 120000\n"
+            "--- /dev/null\n"
+            "+++ b/compiler/link\n"
+            "@@ -0,0 +1 @@\n"
+            "+../../etc/passwd\n"
+        )
+        self.assertFalse(author_stage.scope_ok(patch))
+
+    def test_blocks_backslash_traversal_and_allows_clean_compiler_patch(self):
+        bad = (
+            "--- a/compiler\\..\\.github\\ci.yml\n"
+            "+++ b/compiler\\..\\.github\\ci.yml\n"
+        )
+        self.assertFalse(author_stage.scope_ok(bad))
+
+        good = (
+            "diff --git a/compiler/crates/hy-check/src/lib.rs b/compiler/crates/hy-check/src/lib.rs\n"
+            "--- a/compiler/crates/hy-check/src/lib.rs\n"
+            "+++ b/compiler/crates/hy-check/src/lib.rs\n"
+            "@@ -1 +1 @@\n"
+            "-old\n"
+            "+new\n"
+        )
+        self.assertTrue(author_stage.scope_ok(good))

@@ -138,22 +138,48 @@ def chat(messages) -> str:
         return json.loads(r.read().decode())["choices"][0]["message"]["content"]
 
 
+def _strip_diff_path(raw: str) -> str:
+    p = raw.split("\t", 1)[0].strip()
+    if len(p) >= 2 and p[0] == '"' and p[-1] == '"':
+        p = p[1:-1]
+    if p.startswith(("a/", "b/")):
+        p = p[2:]
+    return p
+
+
 def diff_paths(d: str) -> list[str]:
     paths = []
     for line in d.splitlines():
         if line.startswith(("+++ ", "--- ")):
-            p = line[4:].strip()
-            if p.startswith(("a/", "b/")):
-                p = p[2:]
+            p = _strip_diff_path(line[4:])
             if p != "/dev/null":
                 paths.append(p)
+        elif line.startswith(("rename from ", "rename to ", "copy from ", "copy to ")):
+            p = _strip_diff_path(line.split(" ", 2)[2])
+            if p != "/dev/null":
+                paths.append(p)
+        elif line.startswith("diff --git "):
+            parts = line[len("diff --git "):].strip().split(" ")
+            if len(parts) == 2:
+                for raw in parts:
+                    p = _strip_diff_path(raw)
+                    if p != "/dev/null":
+                        paths.append(p)
     return paths
 
 
 def scope_ok(d: str) -> bool:
+    for line in d.splitlines():
+        if line.startswith(("new file mode ", "old mode ", "new mode ")) and line.strip().endswith("120000"):
+            return False
     ps = diff_paths(d)
     return bool(ps) and all(
-        p.startswith(SCOPE_PREFIXES) and ".." not in p.split("/") and not p.startswith("/") for p in ps
+        p.startswith(SCOPE_PREFIXES)
+        and ".." not in p.split("/")
+        and "\\" not in p
+        and "\x00" not in p
+        and not p.startswith("/")
+        for p in ps
     )
 
 
