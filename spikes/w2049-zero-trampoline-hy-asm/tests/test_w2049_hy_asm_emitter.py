@@ -48,5 +48,46 @@ class TestW2049ZeroTrampolineHyAsm(unittest.TestCase):
         self.assertTrue(any("HYB-E7001" in d for d in res.diagnostics))
 
 
+
+    def test_05_amd64_register_shuffle_is_clobber_free_for_all_arities_0_to_6(self):
+        for arity in range(7):
+            leaf = asm_emit.RustLeafSpec(symbol=f"hyrt_fn_{arity}", arity=arity, dwarf_frame_bytes=64)
+            res = asm_emit.emit_hy_asm_stub(leaf, arch="amd64")
+            self.assertTrue(res.certified_nosplit)
+            regs = {asm_emit.AMD64_ABI_INTERNAL[i]: f"arg{i}" for i in range(arity)}
+            for line in res.plan9_asm:
+                stripped = line.strip()
+                if stripped.startswith("MOVQ "):
+                    src, dst = [x.strip() for x in stripped[5:].split(",")]
+                    regs[dst] = regs[src]
+            for i in range(arity):
+                dst_reg = asm_emit.AMD64_SYSV_C_ABI[i]
+                self.assertEqual(regs[dst_reg], f"arg{i}", f"arity={arity} corrupted arg{i} in {dst_reg}")
+
+    def test_06_arity_exceeding_register_abi_downgrades_to_fallback(self):
+        res_amd64 = asm_emit.emit_hy_asm_stub(
+            asm_emit.RustLeafSpec(symbol="hyrt_many7", arity=7, dwarf_frame_bytes=32), arch="amd64"
+        )
+        self.assertFalse(res_amd64.certified_nosplit)
+        self.assertEqual(res_amd64.tier, "DEEP_GUARDED_FALLBACK")
+
+        res_arm64 = asm_emit.emit_hy_asm_stub(
+            asm_emit.RustLeafSpec(symbol="hyrt_many9", arity=9, dwarf_frame_bytes=32), arch="arm64"
+        )
+        self.assertFalse(res_arm64.certified_nosplit)
+        self.assertEqual(res_arm64.tier, "DEEP_GUARDED_FALLBACK")
+
+    def test_07_invalid_symbol_or_negative_bounds_rejected_fail_closed(self):
+        for bad in [
+            asm_emit.RustLeafSpec(symbol="bad\nRET", arity=1, dwarf_frame_bytes=16),
+            asm_emit.RustLeafSpec(symbol="hyrt_neg_arity", arity=-1, dwarf_frame_bytes=16),
+            asm_emit.RustLeafSpec(symbol="hyrt_neg_frame", arity=1, dwarf_frame_bytes=-8),
+        ]:
+            res = asm_emit.emit_hy_asm_stub(bad, arch="amd64")
+            self.assertFalse(res.certified_nosplit)
+            self.assertEqual(res.tier, "REJECT_INVALID_SPEC")
+            self.assertEqual(res.plan9_asm, [])
+
+
 if __name__ == "__main__":
     unittest.main()
