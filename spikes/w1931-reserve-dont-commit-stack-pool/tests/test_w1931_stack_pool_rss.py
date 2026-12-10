@@ -30,6 +30,26 @@ class TestW1931ReserveDontCommitStackPool(unittest.TestCase):
         rep = evaluate_deep_stack_pool(concurrent_slots=1, recursion_depth=127)
         self.assertGreater(rep.stackless_future_state_bytes, 512)
 
+    def test_05_zero_concurrent_slots_guard_page_fault_does_not_zero_divide(self):
+        rep = evaluate_deep_stack_pool(concurrent_slots=0, recursion_depth=4000, bytes_per_frame=512)
+        self.assertTrue(rep.guard_page_faulted)
+        self.assertEqual(rep.status, "W1931_ERR_GUARD_PAGE_FAULT")
+        self.assertEqual(rep.eager_rss_bytes, 0)
+        self.assertEqual(rep.demand_paged_rss_bytes, 0)
+        self.assertEqual(rep.rss_ratio, 0.0)
+
+    def test_06_rejects_negative_zero_frame_or_bool_inputs(self):
+        for kwargs in (
+            {"concurrent_slots": -1, "recursion_depth": 10},
+            {"concurrent_slots": 1, "recursion_depth": -5},
+            {"concurrent_slots": 1, "recursion_depth": 10, "bytes_per_frame": 0},
+            {"concurrent_slots": 1, "recursion_depth": 10, "bytes_per_frame": -64},
+            {"concurrent_slots": True, "recursion_depth": 10},
+            {"concurrent_slots": 1, "recursion_depth": False},
+        ):
+            with self.assertRaises(ValueError, msg=str(kwargs)):
+                evaluate_deep_stack_pool(**kwargs)
+
 
 if __name__ == "__main__":
     unittest.main()
