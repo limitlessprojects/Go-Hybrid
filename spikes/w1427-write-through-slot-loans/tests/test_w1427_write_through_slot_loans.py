@@ -133,7 +133,7 @@ class TestW1427WriteThroughSlotLoans(unittest.TestCase):
 
     def test_08_p4_corpus_audit_zero_verdict_flips(self) -> None:
         report = audit_checker_corpus()
-        self.assertEqual(report.total_corpus_files, 130)
+        self.assertGreaterEqual(report.total_corpus_files, 130)
         self.assertEqual(len(report.slot_loan_fixtures), 11)
         self.assertEqual(report.accept_count, 5)
         self.assertEqual(report.reject_count, 6)
@@ -166,6 +166,33 @@ class TestW1427WriteThroughSlotLoans(unittest.TestCase):
         for token in ("P1", "P2", "P3", "P4", "0 / 130", "#1432", "#1441", "#1645", "GUARANTEES.md"):
             self.assertIn(token, text)
 
+
+    def test_11_p4_accepts_corpus_growth_and_rejects_shrink(self) -> None:
+        from unittest import mock
+
+        base = audit_checker_corpus()
+        grown = type(base)(
+            total_corpus_files=base.total_corpus_files + 25,
+            slot_loan_fixtures=base.slot_loan_fixtures,
+            accept_count=base.accept_count,
+            reject_count=base.reject_count,
+            verdict_flips=0,
+            diagnostic_flips=0,
+            lexical_with_block_regressions=base.lexical_with_block_regressions,
+        )
+        shrunk = type(base)(
+            total_corpus_files=129,
+            slot_loan_fixtures=base.slot_loan_fixtures,
+            accept_count=base.accept_count,
+            reject_count=base.reject_count,
+            verdict_flips=0,
+            diagnostic_flips=0,
+            lexical_with_block_regressions=base.lexical_with_block_regressions,
+        )
+        with mock.patch("write_through_slot_loans.audit_checker_corpus", return_value=grown):
+            self.assertTrue(run_all_gates()["P4"])
+        with mock.patch("write_through_slot_loans.audit_checker_corpus", return_value=shrunk):
+            self.assertFalse(run_all_gates()["P4"])
 
 if __name__ == "__main__":
     unittest.main()
