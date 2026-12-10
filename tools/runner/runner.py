@@ -36,6 +36,7 @@ Stdlib only — must run on a bare Kaggle/Actions image with just python3.
 import argparse
 import datetime
 import json
+import math
 import os
 import platform
 import shutil
@@ -44,6 +45,16 @@ import sys
 import time
 
 UTC = lambda: datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+
+def _validate_step_timeout(step):
+    if "timeout" not in step:
+        return 600, None
+    raw = step["timeout"]
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)) or not math.isfinite(raw) or raw <= 0:
+        return None, "<<runner error: invalid step timeout {!r}: must be a positive finite number>>".format(raw)
+    return raw, None
 
 
 def run_cmd(cmd, timeout, cwd=None, env=None):
@@ -254,8 +265,15 @@ def main():
                     hard_setup_failed = True
                     break
                 continue
+            timeout, timeout_err = _validate_step_timeout(step)
+            if timeout_err is not None:
+                record(name, "setup", 125, 0.0, timeout_err)
+                if step.get("hard"):
+                    hard_setup_failed = True
+                    break
+                continue
             cwd = repo_dir if step.get("cwd") == "repo" else (step.get("cwd") or None)
-            code, dur, out = run_cmd(cmd, step.get("timeout", 600), cwd=cwd)
+            code, dur, out = run_cmd(cmd, timeout, cwd=cwd)
             record(name, "setup", code, dur, out)
             if code != 0 and step.get("hard"):
                 hard_setup_failed = True
@@ -273,8 +291,14 @@ def main():
             if step.get("hard"):
                 break
             continue
+        timeout, timeout_err = _validate_step_timeout(step)
+        if timeout_err is not None:
+            record(name, "cmd", 125, 0.0, timeout_err)
+            if step.get("hard"):
+                break
+            continue
         cwd = repo_dir if step.get("cwd") == "repo" else (step.get("cwd") or None)
-        code, dur, out = run_cmd(cmd, step.get("timeout", 600), cwd=cwd)
+        code, dur, out = run_cmd(cmd, timeout, cwd=cwd)
         record(name, "cmd", code, dur, out)
         if code != 0 and step.get("hard"):
             break
@@ -291,8 +315,15 @@ def main():
                    "expected result must be a non-empty file path")
             continue
         # Job specs use results/... independent of the worker's output root.
-        target = (os.path.join(results_dir, expected[len("results/"):])
-                  if expected.startswith("results/") else expected)
+        if expected.startswith("results/"):
+            abs_results = os.path.abspath(results_dir)
+            target = os.path.abspath(os.path.join(abs_results, expected[len("results/"):]))
+            if os.path.commonpath([abs_results, target]) != abs_results:
+                record("expected-result", "check", 1, 0.0,
+                       "expected result escapes results dir: {!r}".format(expected))
+                continue
+        else:
+            target = expected
         # This file is generated below, after the final verdict is known.
         if os.path.abspath(target) == os.path.abspath(path):
             continue
