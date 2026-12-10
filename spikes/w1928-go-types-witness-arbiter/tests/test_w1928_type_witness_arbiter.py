@@ -53,5 +53,28 @@ class TestW1928TypeWitnessArbiter(unittest.TestCase):
         self.assertTrue(rep.emitter_checker_parity)
 
 
+
+    def test_06_hyb_e3005_rejects_general_non_sendable_slices_maps_pointers_funcs_and_blank(self):
+        spawn_probes = [
+            ExprProbe("ns1.hy", (1, 5), "Unknown", "[]int", at_spawn_boundary=True),
+            ExprProbe("ns2.hy", (6, 9), "Unknown", "map[int]string", at_spawn_boundary=True),
+            ExprProbe("ns3.hy", (10, 15), "Unknown", "*State", at_spawn_boundary=True),
+            ExprProbe("ns4.hy", (16, 20), "Unknown", "func(int)", at_spawn_boundary=True),
+            ExprProbe("ns5.hy", (21, 25), "", "", at_spawn_boundary=True),
+        ]
+        rep = arbitrate_with_witness(spawn_probes, arbitration_enabled=True)
+        self.assertEqual(len(rep.spawn_failures), 5)
+
+    def test_07_conflicting_duplicate_probe_span_fails_closed_to_unknown(self):
+        dup_probes = [
+            ExprProbe("dup.hy", (1, 10), "int", "int", at_spawn_boundary=True),
+            ExprProbe("dup.hy", (1, 10), "string", "string", at_spawn_boundary=True),
+        ]
+        rep = arbitrate_with_witness(dup_probes, arbitration_enabled=True)
+        self.assertEqual(rep.resolved_types[("dup.hy", (1, 10))], "Unknown")
+        self.assertTrue(any("duplicate-probe conflict" in d for d in rep.disagreements))
+        self.assertEqual(rep.spawn_failures, ["HYB-E3005:dup.hy:1"])
+
+
 if __name__ == "__main__":
     unittest.main()
