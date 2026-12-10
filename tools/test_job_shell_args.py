@@ -203,5 +203,75 @@ class WorkerScriptFailClosedTests(unittest.TestCase):
                 self.assertEqual(code, 1)
 
 
+
+class WorkerScriptHardeningTests(unittest.TestCase):
+    def _run_worker(self, job_obj, sh_side_effect, summary_obj=None):
+        with tempfile.TemporaryDirectory() as td:
+            work = Path(td)
+            if summary_obj is not None:
+                res_dir = work / "results"
+                res_dir.mkdir(parents=True, exist_ok=True)
+                (res_dir / "summary.json").write_text(json.dumps(summary_obj), encoding="utf-8")
+            with mock.patch.object(worker_script, "WORK", str(work)), \
+                 mock.patch.object(worker_script, "JOB_JSON", json.dumps(job_obj)), \
+                 mock.patch.object(worker_script, "sh", side_effect=sh_side_effect):
+                with self.assertRaises(SystemExit) as cm:
+                    worker_script.main()
+            return cm.exception.code
+
+    def test_rejects_non_http_repo_schemes_and_whitespace(self):
+        cmds = []
+        for bad_repo in ("ext::sh -c id", "file:///etc/passwd", "https://github.com/a/b extra", " https://github.com/a/b"):
+            with self.subTest(repo=bad_repo):
+                code = self._run_worker(
+                    {"repo": bad_repo, "sha": "HEAD"},
+                    lambda cmd, *a, **k: (cmds.append(cmd) or (0, "")),
+                )
+                self.assertEqual(code, 2)
+                self.assertFalse(any("git clone" in c for c in cmds))
+
+    def test_codeload_fallback_respects_custom_github_repo_without_pipe(self):
+        cmds = []
+        def fake_sh(cmd, *a, **k):
+            cmds.append(cmd)
+            if "git clone" in cmd:
+                return 128, "clone failed"
+            return 0, ""
+
+        code = self._run_worker(
+            {"repo": "https://github.com/myorg/myfork.git", "sha": "abc1234"},
+            fake_sh,
+            summary_obj={"job": "j1", "ok": True, "wall_clock_s": 1.0, "steps": []},
+        )
+        self.assertEqual(code, 0)
+        codeload = [c for c in cmds if "codeload.github.com" in c]
+        self.assertEqual(len(codeload), 1)
+        self.assertIn("https://codeload.github.com/myorg/myfork/tar.gz/abc1234", codeload[0])
+        self.assertNotIn("limitlessprojects/Go-Hybrid", codeload[0])
+        self.assertNotIn("| tar", codeload[0])
+
+    def test_codeload_fallback_refuses_non_github_repo(self):
+        cmds = []
+        def fake_sh(cmd, *a, **k):
+            cmds.append(cmd)
+            if "git clone" in cmd:
+                return 128, "clone failed"
+            return 0, ""
+
+        code = self._run_worker(
+            {"repo": "https://gitlab.example.com/org/repo.git", "sha": "abc1234"},
+            fake_sh,
+        )
+        self.assertEqual(code, 128)
+        self.assertFalse(any("codeload.github.com" in c for c in cmds))
+
+    def test_null_steps_in_summary_does_not_fail_ok_job(self):
+        code = self._run_worker(
+            {"repo": "https://github.com/limitlessprojects/Go-Hybrid.git", "sha": "HEAD"},
+            lambda cmd, *a, **k: (0, ""),
+            summary_obj={"job": "j2", "ok": True, "wall_clock_s": 2.0, "steps": None},
+        )
+        self.assertEqual(code, 0)
+
 if __name__ == "__main__":
     unittest.main()
