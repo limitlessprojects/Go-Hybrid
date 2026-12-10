@@ -24,15 +24,17 @@ Stdlib only. Token: --token-file, $GITHUB_TOKEN, or /home/z/my-project/.gh_token
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.error import HTTPError
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 from urllib.request import Request, urlopen
 
 CONFIG_PATH = Path(__file__).resolve().parent / "triage_config.json"
@@ -40,6 +42,18 @@ DEFAULT_TOKEN_FILE = "/home/z/my-project/.gh_token"
 BOARD_MARKER = "triage-bot:board:v1"
 BOARD_TITLE = "Triage Board (auto-updated daily — pin me)"
 API = "https://api.github.com"
+_SHA_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
+
+
+def _validate_api_url(path):
+    if not isinstance(path, str) or not path:
+        raise ValueError("invalid GitHub API path")
+    if path.startswith("/"):
+        return API + path
+    parsed = urlsplit(path)
+    if parsed.scheme != "https" or parsed.netloc.lower() != "api.github.com":
+        raise ValueError("refusing to send GitHub token to non-API URL: %s" % path)
+    return path
 
 
 def log(msg):
@@ -62,7 +76,7 @@ class Gh:
 
     def req(self, method, path, body=None):
         """Returns (status, parsed_json_or_None). Raises RateGuard on low quota."""
-        url = path if path.startswith("http") else API + path
+        url = _validate_api_url(path)
         data = json.dumps(body).encode() if body is not None else None
         last_err = None
         for attempt in range(4):
@@ -145,7 +159,8 @@ class Gh:
 
 def load_cfg():
     cfg = json.loads(CONFIG_PATH.read_text())
-    assert cfg["wildcard_holds"] == sorted(cfg["wildcard_holds"])
+    if cfg.get("wildcard_holds") != sorted(cfg.get("wildcard_holds", [])):
+        raise RuntimeError("triage_config.json wildcard_holds must be sorted")
     return cfg
 
 
@@ -214,7 +229,7 @@ def collect(cfg, gh, args):
                 overlap_paths = pset & get_main_paths(merge_base)
         return {
             "number": n,
-            "title": pr["title"][:90],
+            "title": (pr.get("title") or "")[:90],
             "author": (pr.get("user") or {}).get("login", "unknown"),
             "created_at": pr["created_at"],
             "updated_at": pr["updated_at"],
@@ -224,10 +239,10 @@ def collect(cfg, gh, args):
             # the PR object already carries its labels; recording them here is
             # free (no extra API call) and lets cmd_labels diff instead of
             # re-posting every label on every run.
-            "current_labels": [l["name"] for l in (pr.get("labels") or [])],
+            "current_labels": [l["name"] for l in (pr.get("labels") or []) if isinstance(l, dict) and l.get("name")],
             "mergeable": full.get("mergeable"),
             "mergeable_state": full.get("mergeable_state"),
-            "head_sha": pr["head"]["sha"][:12],
+            "head_sha": head_sha[:12],
             "files": len(paths),
             "paths_sample": sorted(paths)[:12],
             "additions": adds,
@@ -365,31 +380,37 @@ def classify(cfg, items):
 
 def merge_gate(items, main_sha, top_k):
     """Worktree merge gate on the top-K land-candidates. Returns per-PR verdicts."""
+    if not isinstance(main_sha, str) or not _SHA_RE.match(main_sha):
+        raise ValueError("invalid main_sha for merge_gate: %r" % (main_sha,))
+    if top_k < 0:
+        raise ValueError("top_k must be non-negative")
     cands = sorted([i for i in items if i["bucket"] == "LAND-CANDIDATE"],
                    key=lambda x: (-x["score"], x["additions"]))[:top_k]
     repo = Path(__file__).resolve().parent.parent
     verdicts = {}
     for it in cands:
-        n, wt = it["number"], "/tmp/tb-wt-%d" % it["number"]
-        try:
-            subprocess.run(["git", "-C", str(repo), "fetch", "-q", "origin",
-                            "+refs/pull/%d/head" % n], check=True, timeout=120)
-            subprocess.run(["git", "-C", str(repo), "worktree", "add", "--detach", wt,
-                            "FETCH_HEAD"], check=True, capture_output=True, timeout=60)
-            r = subprocess.run(["git", "-C", wt, "merge", "--no-edit", "--no-ff", main_sha],
-                               capture_output=True, text=True, timeout=120)
-            out = r.stdout + r.stderr
-            if r.returncode == 0:
-                verdicts[n] = "MERGE-CLEAN"
-            elif "CONFLICT" in out or "Automatic merging failed" in out:
-                verdicts[n] = "MERGE-CONFLICT"
-            else:
-                verdicts[n] = "MERGE-ERROR: " + out.strip().splitlines()[-1][:120]
-        except subprocess.CalledProcessError as e:
-            verdicts[n] = "SETUP-FAIL: " + (e.stderr or "")[-160:]
-        finally:
-            subprocess.run(["git", "-C", str(repo), "worktree", "remove", "--force", wt],
-                           capture_output=True, timeout=60)
+        n = it["number"]
+        with tempfile.TemporaryDirectory(prefix="tb-wt-%d-" % n) as tmpdir:
+            wt = os.path.join(tmpdir, "wt")
+            try:
+                subprocess.run(["git", "-C", str(repo), "fetch", "-q", "origin",
+                                "+refs/pull/%d/head" % n], check=True, timeout=120)
+                subprocess.run(["git", "-C", str(repo), "worktree", "add", "--detach", wt,
+                                "FETCH_HEAD"], check=True, capture_output=True, timeout=60)
+                r = subprocess.run(["git", "-C", wt, "merge", "--no-edit", "--no-ff", main_sha],
+                                   capture_output=True, text=True, timeout=120)
+                out = r.stdout + r.stderr
+                if r.returncode == 0:
+                    verdicts[n] = "MERGE-CLEAN"
+                elif "CONFLICT" in out or "Automatic merging failed" in out:
+                    verdicts[n] = "MERGE-CONFLICT"
+                else:
+                    verdicts[n] = "MERGE-ERROR: " + out.strip().splitlines()[-1][:120]
+            except subprocess.CalledProcessError as e:
+                verdicts[n] = "SETUP-FAIL: " + (e.stderr or "")[-160:]
+            finally:
+                subprocess.run(["git", "-C", str(repo), "worktree", "remove", "--force", wt],
+                               capture_output=True, timeout=60)
     subprocess.run(["git", "-C", str(repo), "worktree", "prune"], capture_output=True)
     for it in items:
         if it["number"] in verdicts:
@@ -424,7 +445,7 @@ def render_board(cfg, items, clusters, verdicts, now_s):
                 "|---|---|---|---|---|---|---|---|---|---|"]
         for it in rows:
             out.append("| #%d | %s | %s | %sd | +%d | %d | %s | %d | %d | %s |" % (
-                it["number"], it["title"].replace("|", "\\|"), it["author"], it["age_days"],
+                it["number"], (it.get("title") or "").replace("\r", " ").replace("\n", " ").replace("|", "\\|"), it["author"], it["age_days"],
                 it["additions"], it["files"], "Y" if it["tests_included"] else "-",
                 it["behind_by"], it["score"], it["action"]))
         out.append("")
@@ -485,8 +506,14 @@ def cmd_scan(args):
 def cmd_approve(args):
     cfg = load_cfg()
     gh = Gh(cfg["repo"], load_token(args))
+    if args.max is not None and args.max < 0:
+        raise ValueError("--max must be non-negative")
     prs = gh.paginate("/repos/%s/pulls?state=open&per_page=100" % gh.repo)
-    heads = {pr["head"]["sha"]: pr["number"] for pr in prs}
+    heads = {
+        pr["head"]["sha"]: pr["number"]
+        for pr in prs
+        if isinstance(pr.get("head"), dict) and pr["head"].get("sha")
+    }
     runs = gh.paginate("/repos/%s/actions/runs?event=pull_request&status=action_required&per_page=100" % gh.repo,
                        key="workflow_runs")
     todo, seen = [], set()
@@ -667,8 +694,16 @@ def main():
     p.set_defaults(fn=cmd_board)
 
     args = ap.parse_args()
+    if getattr(args, "jobs", 1) <= 0:
+        ap.error("--jobs must be positive")
+    if getattr(args, "verify", 0) < 0:
+        ap.error("--verify must be non-negative")
+    if getattr(args, "pareto", None) is not None and args.pareto < 0:
+        ap.error("--pareto must be non-negative")
     if args.cmd == "approve" and args.max is None:
         args.max = load_cfg()["approve_max_per_run"]
+    if args.cmd == "approve" and args.max < 0:
+        ap.error("--max must be non-negative")
     if args.cmd == "labels":
         args.dry = not args.apply
     args.fn(args)
