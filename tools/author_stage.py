@@ -138,13 +138,33 @@ def chat(messages) -> str:
         return json.loads(r.read().decode())["choices"][0]["message"]["content"]
 
 
+def _strip_diff_path(raw: str) -> str:
+    # Strip optional unified-diff tab timestamp (e.g. `b/compiler/x.rs\t2026-10-01`).
+    p = raw.split("\t", 1)[0].strip()
+    if p.startswith(("a/", "b/")):
+        p = p[2:]
+    return p
+
+
 def diff_paths(d: str) -> list[str]:
     paths = []
     for line in d.splitlines():
         if line.startswith(("+++ ", "--- ")):
-            p = line[4:].strip()
-            if p.startswith(("a/", "b/")):
-                p = p[2:]
+            p = _strip_diff_path(line[4:])
+            if p != "/dev/null":
+                paths.append(p)
+        elif line.startswith("diff --git "):
+            parts = line[len("diff --git "):].strip().split()
+            if len(parts) == 2:
+                for tok in parts:
+                    p = _strip_diff_path(tok)
+                    if p != "/dev/null":
+                        paths.append(p)
+            elif parts:
+                # Quoted or space-containing git header: record raw so scope_ok fails closed.
+                paths.append(line[len("diff --git "):].strip())
+        elif line.startswith(("rename from ", "rename to ", "copy from ", "copy to ")):
+            p = _strip_diff_path(line.split(" ", 2)[2])
             if p != "/dev/null":
                 paths.append(p)
     return paths
@@ -152,9 +172,16 @@ def diff_paths(d: str) -> list[str]:
 
 def scope_ok(d: str) -> bool:
     ps = diff_paths(d)
-    return bool(ps) and all(
-        p.startswith(SCOPE_PREFIXES) and ".." not in p.split("/") and not p.startswith("/") for p in ps
-    )
+    if not ps:
+        return False
+    for p in ps:
+        if not p or p.startswith("/") or "\\" in p or '"' in p:
+            return False
+        if ".." in p.split("/"):
+            return False
+        if not p.startswith(SCOPE_PREFIXES):
+            return False
+    return True
 
 
 def render_messages(issue: dict, feedback: str, files: list[str]) -> list[dict]:
@@ -210,11 +237,18 @@ def write_blocked(issue_no: int, trace: pathlib.Path, note: str) -> int:
 
 def run_author(issue_no: int, out: pathlib.Path, max_rounds: int,
                brain: str = "api") -> int:
+    if issue_no <= 0:
+        print(f"AUTHOR-STAGE-ERROR: --issue must be positive (got {issue_no})")
+        return 2
+    if max_rounds <= 0:
+        print(f"AUTHOR-STAGE-ERROR: --max-rounds must be positive (got {max_rounds})")
+        return 2
     trace = pathlib.Path(tempfile.mkdtemp(prefix="author-stage-")) / "trace.log"
-    if not QUEUE.resolve() in out.resolve().parents and out.resolve() != QUEUE.resolve():
-        if not str(out).startswith(str(ROOT)):
-            print(f"AUTHOR-STAGE-ERROR: --out must live inside the repo ({ROOT})")
-            return 2
+    out_resolved = out.resolve()
+    root_resolved = ROOT.resolve()
+    if not out_resolved.is_relative_to(root_resolved):
+        print(f"AUTHOR-STAGE-ERROR: --out must live inside the repo ({ROOT})")
+        return 2
     if dirty():
         print("AUTHOR-STAGE-ERROR: working tree dirty — refusing to run (clean it first)")
         return 2
