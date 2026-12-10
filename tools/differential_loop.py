@@ -357,11 +357,21 @@ def main():
     if not os.path.isfile(bin_path) or not os.path.isdir(corpus_path):
         raise SystemExit(2)
 
-    files = sorted(
-        os.path.join(corpus_path, f)
-        for f in os.listdir(corpus_path)
-        if f.endswith(".hy")
-    )
+    try:
+        entries = sorted(
+            os.path.join(corpus_path, f)
+            for f in os.listdir(corpus_path)
+            if f.endswith(".hy")
+        )
+    except OSError as exc:
+        print(f"differential: cannot read corpus directory {corpus_path}: {exc}", file=sys.stderr)
+        return 2
+    files = []
+    for entry in entries:
+        if not os.path.isfile(entry):
+            print(f"differential: corpus entry is not a regular file: {entry}", file=sys.stderr)
+            return 2
+        files.append(entry)
     if not files:
         raise SystemExit(2)
 
@@ -370,8 +380,12 @@ def main():
     failures = []
 
     for path in files:
-        expected = read_expected(path)
-        expected_output = read_expected_output(path, expected)
+        try:
+            expected = read_expected(path)
+            expected_output = read_expected_output(path, expected)
+        except (OSError, UnicodeDecodeError) as exc:
+            print(f"differential: cannot read corpus file {path}: {exc}", file=sys.stderr)
+            return 2
         if expected is None:
             continue
         name = os.path.basename(path)
