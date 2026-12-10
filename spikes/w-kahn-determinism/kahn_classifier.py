@@ -24,6 +24,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
 import re
 import subprocess
 import sys
@@ -373,27 +374,40 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     if args.check:
         fixtures = {f["name"]: f for f in summary["spike_fixtures"]}
-        assert fixtures["01-pipeline-kahn-admitted.hy"]["kahn_deterministic"] is True
-        assert fixtures["02-pipeline-select-timeout-rejected.hy"]["kahn_deterministic"] is False
-        assert "HYB-E3503" in fixtures["02-pipeline-select-timeout-rejected.hy"]["diagnostics"]
-        assert fixtures["03-worker-pool-commutative-sink.hy"]["kahn_deterministic"] is False
-        assert fixtures["03-worker-pool-commutative-sink.hy"]["commutative_recoverable"] is True
+        checks = (
+            fixtures.get("01-pipeline-kahn-admitted.hy", {}).get("kahn_deterministic") is True,
+            fixtures.get("02-pipeline-select-timeout-rejected.hy", {}).get("kahn_deterministic") is False,
+            "HYB-E3503" in fixtures.get("02-pipeline-select-timeout-rejected.hy", {}).get("diagnostics", []),
+            fixtures.get("03-worker-pool-commutative-sink.hy", {}).get("kahn_deterministic") is False,
+            fixtures.get("03-worker-pool-commutative-sink.hy", {}).get("commutative_recoverable") is True,
+        )
+        if not all(checks):
+            sys.stderr.write("kahn_classifier --check failed pre-registered H1-H3 gate\n")
+            return 1
 
     if args.live_go:
-        work_dir = spike_dir / "work"
-        env = dict(os.environ)
-        env["GODEBUG"] = "asyncpreemptoff=0"
-        proc = subprocess.run(
-            ["go", "test", "-v", "./..."],
-            cwd=str(work_dir),
-            env=env,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if proc.returncode != 0:
-            sys.stderr.write(proc.stdout + "\n" + proc.stderr)
-            return 1
+        go_bin = shutil.which("go")
+        if not go_bin:
+            sys.stderr.write("kahn_classifier: go toolchain not on PATH; skipping --live-go fuzzer\n")
+        else:
+            work_dir = spike_dir / "work"
+            env = dict(os.environ)
+            env["GODEBUG"] = "asyncpreemptoff=0"
+            try:
+                proc = subprocess.run(
+                    [go_bin, "test", "-v", "./..."],
+                    cwd=str(work_dir),
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+            except OSError as exc:
+                sys.stderr.write(f"kahn_classifier: failed to execute go: {exc}\n")
+                return 1
+            if proc.returncode != 0:
+                sys.stderr.write(proc.stdout + "\n" + proc.stderr)
+                return 1
 
     print(json.dumps(summary, indent=2))
     return 0
