@@ -57,6 +57,35 @@ class TestW1942FuelMeteredCapsule(unittest.TestCase):
         self.assertFalse(res.admitted)
         self.assertEqual(res.status, "W1942_ERR_UNBOUNDED_BYTE_VEC")
 
+    def test_06_unknown_op_rejected_fail_closed_at_admission(self):
+        for op in ("syscall_exec", "net_dial", ""):
+            res = run_fuel_capsule([CapsuleStep(op)], initial_fuel=50)
+            self.assertFalse(res.admitted)
+            self.assertEqual(res.status, "W1942_ERR_UNKNOWN_OP")
+            self.assertEqual(res.transitions_executed, 0)
+
+    def test_07_negative_or_bool_byte_len_rejected_at_admission(self):
+        for bad_len in (-1, -100, True):
+            res = run_fuel_capsule([CapsuleStep("byte_scan", byte_len=bad_len)], initial_fuel=50)
+            self.assertFalse(res.admitted)
+            self.assertEqual(res.status, "W1942_ERR_INVALID_BYTE_LEN")
+
+    def test_08_invalid_config_rejected_and_return_frame_underflow_detected(self):
+        for kwargs in (
+            {"initial_fuel": -5},
+            {"initial_fuel": True},
+            {"initial_fuel": 10, "max_frame_depth": 0},
+            {"initial_fuel": 10, "max_byte_vec": -1},
+        ):
+            res = run_fuel_capsule([CapsuleStep("scalar_add", val=1)], **kwargs)
+            self.assertFalse(res.admitted)
+            self.assertEqual(res.status, "W1942_ERR_INVALID_CONFIG")
+
+        underflow = run_fuel_capsule([CapsuleStep("return_frame")], initial_fuel=10)
+        self.assertTrue(underflow.admitted)
+        self.assertEqual(underflow.status, "FrameDepthUnderflow")
+        self.assertIsNone(underflow.value)
+
 
 if __name__ == "__main__":
     unittest.main()
