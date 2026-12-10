@@ -84,6 +84,12 @@ else
         echo "Pin one manually: HYB_VERSION=v0.1.0 sh install.sh" >&2
         exit 1
     fi
+    case "$TAG" in
+        *[!a-zA-Z0-9._+-]* | .* | -* | *..*)
+            echo "install.sh: invalid release tag '$TAG' resolved from upstream" >&2
+            exit 1
+            ;;
+    esac
 fi
 echo "==> release: $TAG"
 
@@ -98,10 +104,22 @@ OLD_RUNTIME=0
 OLD_BIN=0
 NEW_RUNTIME=0
 NEW_BIN=0
+OLD_LAUNCHER=0
+NEW_LAUNCHER=0
+LAUNCHER_TMP=""
 
 rollback_install() {
     [ "$TRANSACTION_ACTIVE" -eq 1 ] || return 0
     rollback_ok=1
+    if [ -n "$LAUNCHER_TMP" ]; then
+        rm -f "$LAUNCHER_TMP" || rollback_ok=0
+    fi
+    if [ "$NEW_LAUNCHER" -eq 1 ]; then
+        rm -f "$BIN_DIR/hyb" || rollback_ok=0
+    fi
+    if [ "$OLD_LAUNCHER" -eq 1 ]; then
+        mv "$STAGE/old-launcher" "$BIN_DIR/hyb" || rollback_ok=0
+    fi
     if [ "$NEW_RUNTIME" -eq 1 ]; then
         rm -rf "$INSTALL_DIR/runtime" || rollback_ok=0
     fi
@@ -142,18 +160,36 @@ if ! fetch "$BASE_URL/$ASSET.sha256" "$TMP/$ASSET.sha256"; then
 fi
 # shasum -c can exit successfully without checking a file when its manifest
 # is empty. Require a checksum record for the downloaded archive first.
-EXPECTED_SHA="" EXPECTED_ASSET=""
-IFS=' ' read -r EXPECTED_SHA EXPECTED_ASSET < "$TMP/$ASSET.sha256" || :
+EXPECTED_SHA="" EXPECTED_ASSET="" EXTRA_RECORD=""
+SHA_RECORDS=0
+while IFS= read -r _sha_line || [ -n "$_sha_line" ]; do
+    _sha_cr="$(printf '\r')"
+    _sha_line="${_sha_line%"$_sha_cr"}"
+    [ -n "$_sha_line" ] || continue
+    SHA_RECORDS=$((SHA_RECORDS + 1))
+    if [ "$SHA_RECORDS" -eq 1 ]; then
+        IFS="$(printf ' \t')" read -r EXPECTED_SHA EXPECTED_ASSET EXTRA_RECORD <<EOF_SHA
+$_sha_line
+EOF_SHA
+    fi
+done < "$TMP/$ASSET.sha256"
 case "$EXPECTED_SHA" in
     '' | *[!0-9a-fA-F]*) EXPECTED_SHA="" ;;
 esac
-if [ "${#EXPECTED_SHA}" -ne 64 ] || [ "${EXPECTED_ASSET#\*}" != "$ASSET" ]; then
+if [ "$SHA_RECORDS" -ne 1 ] || [ -n "$EXTRA_RECORD" ] || [ "${#EXPECTED_SHA}" -ne 64 ] || [ "${EXPECTED_ASSET#\*}" != "$ASSET" ]; then
     echo "install.sh: invalid checksum record for $ASSET — aborting before installation" >&2
     exit 1
 fi
-( cd "$TMP" && sha256sum -c "$ASSET.sha256" >/dev/null 2>&1 ) \
-    || ( cd "$TMP" && shasum -a 256 -c "$ASSET.sha256" >/dev/null 2>&1 ) \
-    || { echo "install.sh: sha256 MISMATCH — aborting (do not use the download)" >&2; exit 1; }
+if command -v sha256sum >/dev/null 2>&1; then
+    ( cd "$TMP" && sha256sum -c "$ASSET.sha256" >/dev/null 2>&1 ) \
+        || { echo "install.sh: sha256 MISMATCH — aborting (do not use the download)" >&2; exit 1; }
+elif command -v shasum >/dev/null 2>&1; then
+    ( cd "$TMP" && shasum -a 256 -c "$ASSET.sha256" >/dev/null 2>&1 ) \
+        || { echo "install.sh: sha256 MISMATCH — aborting (do not use the download)" >&2; exit 1; }
+else
+    echo "install.sh: need sha256sum or shasum to verify the download" >&2
+    exit 1
+fi
 echo "==> sha256 verified"
 
 # --- extract ---
@@ -212,7 +248,6 @@ if ! mv "$STAGE/bin" "$INSTALL_DIR/bin"; then
     exit 1
 fi
 NEW_BIN=1
-TRANSACTION_ACTIVE=0
 
 # --- launcher (bakes the install path; runtime override still wins) ---
 # Encode the path as a shell literal; the launcher parses it again later.
@@ -223,7 +258,8 @@ shell_quote() {
     printf "'"
 }
 mkdir -p "$BIN_DIR"
-cat > "$BIN_DIR/hyb" <<LAUNCH
+LAUNCHER_TMP="$(mktemp "$BIN_DIR/.hyb.XXXXXX")"
+cat > "$LAUNCHER_TMP" <<LAUNCH
 #!/bin/sh
 # Hybrid launcher (installed by install.sh) — wires the packaged runtime.
 HYB_HOME=$(shell_quote "$INSTALL_DIR")
@@ -231,12 +267,26 @@ HYB_HOME=$(shell_quote "$INSTALL_DIR")
 export HYB_RUNTIME_DIR="\${HYB_RUNTIME_DIR:-\$HYB_HOME/runtime}"
 exec "\$HYB_HOME/bin/hyb" "\$@"
 LAUNCH
-chmod +x "$BIN_DIR/hyb"
+chmod +x "$LAUNCHER_TMP"
+if [ -e "$BIN_DIR/hyb" ] || [ -L "$BIN_DIR/hyb" ]; then
+    if ! mv "$BIN_DIR/hyb" "$STAGE/old-launcher"; then
+        echo "install.sh: could not back up the existing launcher" >&2
+        exit 1
+    fi
+    OLD_LAUNCHER=1
+fi
+if ! mv "$LAUNCHER_TMP" "$BIN_DIR/hyb"; then
+    echo "install.sh: could not install the new launcher" >&2
+    exit 1
+fi
+LAUNCHER_TMP=""
+NEW_LAUNCHER=1
 
 # --- verify (hyb explain exits 0; hyb --help exits 2 BY DESIGN) ---
 if "$BIN_DIR/hyb" explain E0002 >/dev/null 2>&1; then
+    TRANSACTION_ACTIVE=0
     echo "==> installed: $BIN_DIR/hyb  (runtime at $INSTALL_DIR/runtime)"
-    case ":$PATH:" in
+    case ":${PATH:-}:" in
         *":$BIN_DIR:"*) echo "==> 'hyb' is on PATH already" ;;
         *) echo "==> add to PATH:  export PATH=\"$BIN_DIR:\$PATH\"" ;;
     esac
