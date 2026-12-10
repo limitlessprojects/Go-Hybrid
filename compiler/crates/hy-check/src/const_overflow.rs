@@ -1767,6 +1767,15 @@ pub(crate) fn fold_bin(op: BinOp, l: ConstFold, r: ConstFold) -> ConstFold {
             if matches!(l, ConstFold::NotConst) || matches!(r, ConstFold::NotConst) {
                 return ConstFold::NotConst;
             }
+            if matches!(op, Mul)
+                && matches!(
+                    (&l, &r),
+                    (ConstFold::TooBig, ConstFold::Val(0))
+                        | (ConstFold::Val(0), ConstFold::TooBig)
+                )
+            {
+                return ConstFold::Val(0);
+            }
             if matches!(l, ConstFold::TooBig) || matches!(r, ConstFold::TooBig) {
                 return ConstFold::TooBig;
             }
@@ -1822,6 +1831,9 @@ pub(crate) fn fold_bin(op: BinOp, l: ConstFold, r: ConstFold) -> ConstFold {
             let Some(mag) = (a.unsigned_abs() as u128).checked_mul(base) else {
                 return ConstFold::TooBig;
             };
+            if a < 0 && mag == (i128::MAX as u128) + 1 {
+                return ConstFold::Val(i128::MIN);
+            }
             if mag > i128::MAX as u128 {
                 return ConstFold::TooBig;
             }
