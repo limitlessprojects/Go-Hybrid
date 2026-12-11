@@ -62,8 +62,22 @@ def bundle_dirs() -> list[pathlib.Path]:
     return sorted(p for p in QUEUE.iterdir() if p.is_dir() and (p / "meta.json").is_file())
 
 
+def _valid_slug(slug: str) -> bool:
+    if not slug or slug in (".", ".."):
+        return False
+    if "/" in slug or "\\" in slug or ".." in slug:
+        return False
+    return True
+
+
 def read_meta(d: pathlib.Path) -> dict:
-    return json.loads((d / "meta.json").read_text())
+    try:
+        data = json.loads((d / "meta.json").read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"invalid meta.json: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ValueError("invalid meta.json: expected a JSON object")
+    return data
 
 
 def build() -> None:
@@ -148,14 +162,24 @@ def log_event(token_env: str, event: str, verdict: str, note: str, issue: int | 
 
 
 def run_bundle(slug: str, live: bool, token_env: str) -> int:
+    if not _valid_slug(slug):
+        return die("NO-BUNDLE", slug, "invalid bundle slug (path escape rejected)", 2)
     d = QUEUE / slug
+    queue_real = QUEUE.resolve()
+    if not d.resolve().is_relative_to(queue_real) or d.resolve() == queue_real:
+        return die("NO-BUNDLE", slug, "bundle path escapes land-queue", 2)
     if not (d / "meta.json").is_file():
         return die("NO-BUNDLE", slug, "missing meta.json", 2)
-    meta = read_meta(d)
+    try:
+        meta = read_meta(d)
+    except ValueError as exc:
+        return die("INVALID-META", slug, str(exc), 2)
     if meta.get("status") == "landed":
-        print(f"AUTOLAND-SKIP: {slug} already landed at {meta.get('landedSha', '?')[:9]}")
+        print(f"AUTOLAND-SKIP: {slug} already landed at {str(meta.get('landedSha') or '?')[:9]}")
         return 0
     issue = meta.get("issue")
+    if type(issue) is not int or issue <= 0:
+        return die("INVALID-META", slug, f"meta.json issue must be a positive integer (got {issue!r})", 2)
     expected = meta.get("expected_code", "")
     repro_src = d / "repro.hy"
     if not repro_src.is_file() or not (d / "fix.patch").is_file():
@@ -213,9 +237,14 @@ def run_bundle(slug: str, live: bool, token_env: str) -> int:
         meta["landedSha"] = sha
         meta["landedAt"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         (d / "meta.json").write_text(json.dumps(meta, indent=2) + "\n")
-        sh(["git", "add", "-A"])
-        sh(["git", "commit", "--quiet", "-m", f"autoland: bundle '{slug}' consumed — landed {sha[:9]} (Fixes #{issue})"])
-        sh(["git", "push", "origin", "HEAD:main"])
+        for step, cmd in (
+            ("record git add", ["git", "add", "-A"]),
+            ("record git commit", ["git", "commit", "--quiet", "-m", f"autoland: bundle '{slug}' consumed — landed {sha[:9]} (Fixes #{issue})"]),
+            ("record git push", ["git", "push", "origin", "HEAD:main"]),
+        ):
+            rr = sh(cmd)
+            if rr is not None and rr.returncode != 0:
+                raise RuntimeError(f"{step} failed (exit {rr.returncode}): {(rr.stderr or rr.stdout)[-400:]}")
         log_event(token_env, "autoland", "landed",
                   f"#{issue}: bundle '{slug}' landed {sha[:9]} — baseline ACCEPT, patched REJECT {expected}, battery green, LAND-CONFIRMED", issue, live=live)
         print(f"AUTOLAND-LANDED: {slug} — {sha[:9]} LAND-CONFIRMED (Fixes #{issue})")
@@ -244,11 +273,17 @@ def main() -> int:
     live = mode == "live"
 
     if args.cmd == "list":
+        rc = 0
         for d in bundle_dirs():
-            m = read_meta(d)
+            try:
+                m = read_meta(d)
+            except ValueError as exc:
+                print(f"{d.name}: INVALID-META — {exc}")
+                rc = 2
+                continue
             state = m.get("status", "pending")
             print(f"{d.name}: issue={m.get('issue')} status={state} expected={m.get('expected_code')}")
-        return 0
+        return rc
 
     try:
         if args.all:

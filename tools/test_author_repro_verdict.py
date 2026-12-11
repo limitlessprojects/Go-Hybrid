@@ -415,5 +415,78 @@ class AutolandReproVerdictTests(unittest.TestCase):
         self.assertEqual(logs[0][-2:], ["--pr", "123"])
 
 
+
+class AutolandBoundaryAndMetaTests(unittest.TestCase):
+    def test_slug_traversal_and_absolute_paths_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            queue = root / "automation" / "land-queue"
+            queue.mkdir(parents=True)
+            outside = root / "outside"
+            outside.mkdir()
+            (outside / "meta.json").write_text('{"issue": 1}\n', encoding="utf-8")
+            with patch.object(AUTOLAND, "QUEUE", queue), \
+                 contextlib.redirect_stdout(io.StringIO()):
+                for bad_slug in ("../outside", "../../outside", "/etc", "a/b", "a\\b", "", ".."):
+                    with self.subTest(slug=bad_slug):
+                        self.assertEqual(AUTOLAND.run_bundle(bad_slug, False, "GITHUB_TOKEN"), 2)
+
+    def test_symlink_slug_escaping_queue_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            queue = root / "automation" / "land-queue"
+            queue.mkdir(parents=True)
+            outside = root / "outside"
+            outside.mkdir()
+            (outside / "meta.json").write_text('{"issue": 1}\n', encoding="utf-8")
+            (queue / "sym").symlink_to(outside)
+            with patch.object(AUTOLAND, "QUEUE", queue), \
+                 contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(AUTOLAND.run_bundle("sym", False, "GITHUB_TOKEN"), 2)
+
+    def test_malformed_or_missing_issue_meta_fails_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            queue = Path(tmp) / "land-queue"
+            for slug, content in (
+                ("bad-json", "{broken"),
+                ("non-dict", "[1, 2, 3]"),
+                ("no-issue", '{"status": "ready"}'),
+                ("bool-issue", '{"issue": true}'),
+                ("neg-issue", '{"issue": -3}'),
+            ):
+                with self.subTest(slug=slug):
+                    b = queue / slug
+                    b.mkdir(parents=True, exist_ok=True)
+                    (b / "meta.json").write_text(content, encoding="utf-8")
+                    with patch.object(AUTOLAND, "QUEUE", queue), \
+                         contextlib.redirect_stdout(io.StringIO()):
+                        self.assertEqual(AUTOLAND.run_bundle(slug, False, "GITHUB_TOKEN"), 2)
+
+    def test_record_push_failure_is_not_masked_as_landed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            queue = Path(tmp) / "land-queue"
+            b = queue / "b1"
+            b.mkdir(parents=True)
+            (b / "meta.json").write_text('{"issue": 42, "expected_code": "HYB-E1001"}\n', encoding="utf-8")
+            (b / "repro.hy").write_text("fn main() {}\n", encoding="utf-8")
+            (b / "fix.patch").write_text("--- a/x\n+++ b/x\n", encoding="utf-8")
+
+            def fake_sh(cmd, **kw):
+                if cmd[:2] == ["git", "push"]:
+                    return subprocess.CompletedProcess(cmd, 1, "", "remote rejected")
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+
+            with patch.object(AUTOLAND, "QUEUE", queue), \
+                 patch.object(AUTOLAND, "build"), \
+                 patch.object(AUTOLAND, "check_repro", side_effect=[(0, ""), (1, "HYB-E1001")]), \
+                 patch.object(AUTOLAND, "battery", return_value=[("workspace", True, "")]), \
+                 patch.object(AUTOLAND, "land_commit", return_value="deadbeef123456"), \
+                 patch.object(AUTOLAND, "sh", side_effect=fake_sh), \
+                 patch.object(AUTOLAND, "revert_on_failure"), \
+                 contextlib.redirect_stdout(io.StringIO()):
+                with self.assertRaises(RuntimeError) as cm:
+                    AUTOLAND.run_bundle("b1", True, "GITHUB_TOKEN")
+                self.assertIn("record git push failed", str(cm.exception))
+
 if __name__ == "__main__":
     unittest.main()
