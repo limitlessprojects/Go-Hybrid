@@ -248,6 +248,18 @@ pub(crate) struct FnState {
     /// storage with `a` too. The freeze rule (O5.2) must cover the whole
     /// connected component, not just the single-parent `aliases` chain.
     pub may_share: HashMap<String, HashSet<String>>,
+    /// #4930 alias follow-up: local binding name -> dotted curated package
+    /// variable (`os.args`) the binding's CURRENT value may alias.
+    /// Recorded at define/rebind time from the value expression (see
+    /// `record_storage_from_snapshot` in loans.rs); a rebind to a value
+    /// that does not resolve to a package variable clears the entry, so
+    /// provenance follows the binding's latest value, not its first.
+    pub pkg_var_origins: HashMap<String, String>,
+    /// Scope snapshots of `pkg_var_origins`, same discipline as
+    /// `alias_scopes`: an inner shadowing define must not wipe the outer
+    /// binding's provenance; the snapshot restores at pop (with the
+    /// rebinds of outer bindings made inside the block re-applied).
+    pub pkg_var_origin_scopes: Vec<HashMap<String, String>>,
     pub loans: Vec<Loan>,
     /// name -> last statement index that references it (Pass A result).
     pub last_use: HashMap<String, usize>,
@@ -315,6 +327,7 @@ impl FnState {
         self.scopes.push(HashMap::new());
         self.alias_scopes.push(self.aliases.clone());
         self.share_scopes.push(self.may_share.clone());
+        self.pkg_var_origin_scopes.push(self.pkg_var_origins.clone());
         self.shadow_link_scopes.push(self.shadow_links.clone());
         self.fnlit_scopes.push(Vec::new());
     }
@@ -440,9 +453,42 @@ impl FnState {
                 }
             }
         }
+        // #4930: package-variable provenance recorded against a binding
+        // that lives in an OUTER scope (a rebind inside the block, not a
+        // define) survives the pop — the block changed the outer
+        // binding's value. Bindings defined in the popped scope die with
+        // it; the snapshot restore below covers those.
+        let mut inner_pkg_var_origins: Vec<(String, Option<String>)> = Vec::new();
+        if let Some(snap) = self.pkg_var_origin_scopes.last() {
+            let mut names: std::collections::HashSet<&String> =
+                self.pkg_var_origins.keys().collect();
+            names.extend(snap.keys());
+            for n in names {
+                if popped_scope.contains_key(n) || !exists_in_outer(n, &self.env, &self.scopes) {
+                    continue;
+                }
+                let live = self.pkg_var_origins.get(n).cloned();
+                if live != snap.get(n).cloned() {
+                    inner_pkg_var_origins.push((n.clone(), live));
+                }
+            }
+        }
         self.scopes.pop();
         if let Some(outer_shadows) = self.shadow_link_scopes.pop() {
             self.shadow_links = outer_shadows;
+        }
+        if let Some(outer_pkg_var_origins) = self.pkg_var_origin_scopes.pop() {
+            self.pkg_var_origins = outer_pkg_var_origins;
+            for (n, live) in inner_pkg_var_origins {
+                match live {
+                    Some(dotted) => {
+                        self.pkg_var_origins.insert(n, dotted);
+                    }
+                    None => {
+                        self.pkg_var_origins.remove(&n);
+                    }
+                }
+            }
         }
         if let Some(outer_aliases) = self.alias_scopes.pop() {
             self.aliases = outer_aliases;
@@ -683,6 +729,37 @@ impl FnState {
 // The checker (file-level tables + accumulators)
 // ---------------------------------------------------------------------------
 
+/// One result position of a return-value provenance summary
+/// (#4930 sixth follow-up): what a file-local callee's own body may
+/// hand back at that position, computed once per file by
+/// `Checker::compute_return_summaries` (loans.rs) and instantiated at
+/// call sites. `origins` are absolute (the callee reads the variable
+/// itself, through its own locals or through a nested callee's
+/// summary); `params` are the callee's parameter indices whose
+/// argument storage flows to this position (passthrough - without
+/// it `fn id(x) { return x }` called with `os.args` stays open);
+/// `receiver` is the method twin of a passthrough index (the
+/// receiver is a method's implicit first argument).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct ReturnPositionSummary {
+    pub origins: std::collections::BTreeSet<String>,
+    pub params: std::collections::BTreeSet<usize>,
+    pub receiver: bool,
+}
+
+/// A callee's whole summary: one entry per declared result position.
+pub(crate) type ReturnSummary = Vec<ReturnPositionSummary>;
+
+/// Summary table key: a plain function by name, a method by
+/// (receiver base type, name) - the same keying as `fns` /
+/// `method_decls`, so a summary is looked up exactly where the
+/// declaration was resolved.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) enum CalleeKey {
+    Fn(String),
+    Method(String, String),
+}
+
 pub(crate) struct Checker<'a> {
     pub file: &'a File,
     /// Source path, cloned onto every diagnostic.
@@ -705,6 +782,11 @@ pub(crate) struct Checker<'a> {
     pub zd_defined: std::collections::HashSet<String>,
     /// (receiver base type name, method name) -> decl (method return-type inference).
     pub method_decls: HashMap<(String, String), &'a FnDecl>,
+    /// #4930 sixth follow-up: return-value provenance summaries for
+    /// every file-local function and method, computed by
+    /// `compute_return_summaries` after the file tables are built
+    /// and read at call sites by the provenance scan in loans.rs.
+    pub return_summaries: HashMap<CalleeKey, ReturnSummary>,
     /// file-level consts (immutable, visible in every fn).
     pub consts: HashMap<String, Binding>,
     /// File-level const literal values, for constant-folding identifier
@@ -763,6 +845,7 @@ impl<'a> Checker<'a> {
             fns: HashMap::new(),
             zd_defined: std::collections::HashSet::new(),
             method_decls: HashMap::new(),
+            return_summaries: HashMap::new(),
             consts: HashMap::new(),
             const_values: HashMap::new(),
             packages: HashSet::new(),

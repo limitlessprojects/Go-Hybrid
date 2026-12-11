@@ -110,6 +110,11 @@ pub fn check_file(file: &File) -> CheckResult {
     let mut ck = Checker::new(file);
 
     build_tables(&mut ck);
+    // #4930 sixth follow-up: return-value provenance summaries for
+    // every file-local function and method, computed once now that
+    // the declaration tables exist and read at call sites while the
+    // bodies are checked below.
+    ck.compute_return_summaries();
     ck.check_struct_decls(); // A6: borrow-handle / pointer struct fields
     ck.check_file_const_zero_divisors(); // Issue #149/#508: constant zero divisor in file consts
     ck.check_file_map_literal_duplicate_keys(); // Issue #687: duplicate constant keys in map literals
