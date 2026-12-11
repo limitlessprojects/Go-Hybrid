@@ -21,6 +21,8 @@ What the current script must guarantee:
   no directory containing cargo or cargo.exe. It also must not inherit
   HYB_RUNTIME_DIR, HYB_CARGO_BIN, or CARGO_TARGET_DIR: hyb still prefers
   those over exe-relative runtime discovery and the tarball's staticlib.
+- Smoke failure must leave a fresh dist without release files and preserve
+  any previously verified archive and checksum.
 """
 
 import hashlib
@@ -149,17 +151,23 @@ class PackageReleaseIsolationTests(unittest.TestCase):
             "HYB_PKG_ARCH": PKG_ARCH,
         }
 
-    def package(self, **extra):
-        result = subprocess.run(
+    def run_package(self, **extra):
+        return subprocess.run(
             ["sh", str(self.repo / "tools" / "package_release.sh"), VERSION],
             env={**self.env, **extra}, cwd=self.root,
             capture_output=True, text=True, timeout=60, check=False,
         )
+
+    def package(self, **extra):
+        result = self.run_package(**extra)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return result
 
     def tarball(self):
         return self.repo / "dist" / self.dist_name
+
+    def checksum(self):
+        return self.tarball().with_suffix(".gz.sha256")
 
     def shipped(self, member):
         with tarfile.open(self.tarball()) as tar:
@@ -183,7 +191,7 @@ class PackageReleaseIsolationTests(unittest.TestCase):
 
         blob = self.tarball().read_bytes()
         digest = hashlib.sha256(blob).hexdigest()
-        recorded = (self.repo / "dist" / f"{self.dist_name}.sha256").read_text()
+        recorded = self.checksum().read_text()
         self.assertIn(digest, recorded)
         self.assertIn(self.dist_name, recorded)
 
@@ -200,6 +208,29 @@ class PackageReleaseIsolationTests(unittest.TestCase):
                     newest_source = max(newest_source, member.mtime)
         self.assertIsNotNone(lib_mtime)
         self.assertGreaterEqual(lib_mtime, newest_source)
+
+    def fail_smoke(self):
+        Path(self.env["HYB_TEST_FAKE_HYB"]).write_text("#!/bin/sh\nexit 1\n")
+        result = self.run_package()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("SMOKE FAILED", result.stderr)
+
+    def test_failed_smoke_leaves_no_release_files(self):
+        self.fail_smoke()
+        self.assertEqual(list(self.tarball().parent.iterdir()), [])
+
+    def test_failed_smoke_preserves_previous_release_files(self):
+        self.package()
+        original_tarball = self.tarball().read_bytes()
+        original_checksum = self.checksum().read_bytes()
+
+        self.fail_smoke()
+
+        self.assertEqual(self.tarball().read_bytes(), original_tarball)
+        self.assertEqual(self.checksum().read_bytes(), original_checksum)
+        self.assertCountEqual(
+            self.tarball().parent.iterdir(), [self.tarball(), self.checksum()]
+        )
 
     def test_shared_cargo_target_dir_does_not_ship_stale_artifacts(self):
         # env.sh exports CARGO_TARGET_DIR. Cargo then writes there, while the
