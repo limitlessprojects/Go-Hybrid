@@ -76,8 +76,8 @@ test-quick: check
 # MVP-0 walking-skeleton acceptance: parse → Tier-0 check → emit → go build
 # → run → diff against each example's expected.txt.
 examples:
-	@cd compiler && CARGO_TARGET_DIR=$(CARGO_TARGET_DIR) CARGO_BUILD_JOBS=2 $(CARGO) build -p hyb --quiet
-	@bash tools/run_examples.sh
+	@cd compiler && CARGO_TARGET_DIR="$(CARGO_TARGET_DIR)" CARGO_BUILD_JOBS=2 $(CARGO) build -p hyb --quiet
+	@CARGO_TARGET_DIR="$(CARGO_TARGET_DIR)" bash tools/run_examples.sh
 
 workspace:
 	@cd compiler && CARGO_TARGET_DIR=$(CARGO_TARGET_DIR) CARGO_BUILD_JOBS=2 $(CARGO) check --workspace
