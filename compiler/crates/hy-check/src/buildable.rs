@@ -10728,3 +10728,40 @@ fn expr_has_try(e: &Expr) -> bool {
         Expr::Ident { .. } | Expr::Lit { .. } | Expr::FnLit { .. } => false,
     }
 }
+
+/// The HYB-E1002 registry entry lists one fix-it per original BUILDABLE shape
+/// (#134, #577), in this order, and `Diagnostic::error` attaches all six to
+/// every E1002 — a `continue` outside a loop was told to "remove the unused
+/// import". Keep only the fix-it whose quoted Go error the message names;
+/// shapes outside the six keep their own notes and no registry menu. A site
+/// that set its own fix-its is left alone.
+pub(crate) fn narrow_e1002_registry_fixits(diags: &mut [Diagnostic]) {
+    const SHAPES: [&[&str]; 6] = [
+        &["declared and not used"],
+        &["no new variables"],
+        &["imported and not used"],
+        &["repeated on left side"],
+        &["arguments in call to"],
+        &["not enough return values", "too many return values"],
+    ];
+    let Some(entry) = hy_diag::Registry::global().lookup("HYB-E1002") else {
+        return;
+    };
+    for d in diags.iter_mut().filter(|d| d.code == "HYB-E1002") {
+        let is_registry_menu = d.fixits.len() == entry.fixits.len()
+            && d.fixits
+                .iter()
+                .zip(&entry.fixits)
+                .all(|(f, r)| f.description == *r);
+        if !is_registry_menu {
+            continue;
+        }
+        let msg = &d.message;
+        let mut shape = SHAPES.iter();
+        d.fixits.retain(|_| {
+            shape
+                .next()
+                .is_some_and(|keys| keys.iter().any(|k| msg.contains(k)))
+        });
+    }
+}
