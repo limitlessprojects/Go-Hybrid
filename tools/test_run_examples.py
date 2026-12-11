@@ -25,7 +25,7 @@ PKG_EXPECTED = (ROOT / "examples" / PKG_EXAMPLE / "expected.txt").read_text(enco
 
 class ExampleExitTests(unittest.TestCase):
     def run_example(self, output=EXPECTED, exit_code=0, build_exit=0,
-                    stderr="", example=EXAMPLE):
+                    stderr="", example=EXAMPLE, missing_file_suffix=None):
         with tempfile.TemporaryDirectory(prefix="hybrid-example-test-") as directory:
             root = Path(directory)
             program = (
@@ -34,6 +34,17 @@ class ExampleExitTests(unittest.TestCase):
                 f"sys.stderr.write({stderr!r})\n"
                 f"sys.exit({exit_code})\n"
             )
+            if missing_file_suffix is not None:
+                program = (
+                    f"#!{sys.executable}\nimport sys\nfrom pathlib import Path\n"
+                    "path = Path(sys.argv[1])\n"
+                    "if path.is_file():\n"
+                    "    sys.stdout.buffer.write(path.read_bytes())\n"
+                    "    sys.exit(0)\n"
+                    "sys.stderr.write(f'cat: open {path}: no such file or directory' + "
+                    f"{missing_file_suffix!r})\n"
+                    "sys.exit(1)\n"
+                )
             builder = root / "hyb"
             builder.write_text(
                 f"#!{sys.executable}\nfrom pathlib import Path\nimport sys\n"
@@ -201,6 +212,29 @@ class PackageModeExampleExitTests(unittest.TestCase):
         result = self.run_pkg(build_exit=4)
         self.assert_result(result, 1)
         self.assertIn("FAIL 09-go-imports-hybrid (package build)", result.stdout)
+
+
+class CatMissingFileTests(unittest.TestCase):
+    run_example = ExampleExitTests.run_example
+    assert_result = ExampleExitTests.assert_result
+
+    def run_cat(self, suffix="\n"):
+        return self.run_example(example="02-cli-cat", missing_file_suffix=suffix)
+
+    def test_single_stderr_line_passes(self):
+        self.assert_result(self.run_cat(), 0)
+
+    def test_missing_or_extra_stderr_newline_fails(self):
+        for suffix in ("", "\n\n"):
+            with self.subTest(suffix=suffix):
+                result = self.run_cat(suffix=suffix)
+                self.assert_result(result, 1)
+                self.assertIn("FAIL 02-cli-cat error path", result.stdout)
+
+    def test_nul_in_stderr_fails(self):
+        result = self.run_cat(suffix="\0\n")
+        self.assert_result(result, 1)
+        self.assertIn("FAIL 02-cli-cat error path", result.stdout)
 
 
 if __name__ == "__main__":
