@@ -89,3 +89,17 @@ fn test_special_member_calls_positive_controls_accept() {
     accepts("import \"os\"\nfn main() {\n    a := os.args()\n    s := os.stdout()\n    e := os.stderr()\n    i := os.stdin()\n    _ = a\n    _ = s\n    _ = e\n    _ = i\n}\n");
     accepts("import \"encoding/hex\"\nfn main() {\n    b := []byte(\"hi\")\n    s := hex.encode(b)\n    _ = s\n}\n");
 }
+
+#[test]
+fn time_duration_rejects_float_var_and_fractional_const_issue_5180() {
+    rejects_e1002("import \"time\"\nfn main() {\n    f := 1.5\n    fmt.println(time.seconds(f))\n}\n");
+    rejects_e1002("import \"time\"\nfn main() {\n    fmt.println(time.seconds(1.5))\n}\n");
+    rejects_e1002("import \"time\"\nfn main() {\n    fmt.println(time.milliseconds(0.5))\n}\n");
+    rejects_e1002("import \"time\"\nfn main() {\n    fmt.println(time.minutes(2.25))\n}\n");
+    rejects_e1002("import \"time\"\nfn main() {\n    f := 2.0\n    fmt.println(time.hours(f))\n}\n");
+}
+
+#[test]
+fn time_duration_accepts_integral_untyped_float_const_issue_5180() {
+    accepts("import \"time\"\nfn main() {\n    d := time.hours(2.0)\n    _ = d\n}\n");
+}
