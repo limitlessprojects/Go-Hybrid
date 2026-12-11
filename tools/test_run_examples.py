@@ -25,7 +25,7 @@ PKG_EXPECTED = (ROOT / "examples" / PKG_EXAMPLE / "expected.txt").read_text(enco
 
 class ExampleExitTests(unittest.TestCase):
     def run_example(self, output=EXPECTED, exit_code=0, build_exit=0,
-                    stderr="", example=EXAMPLE):
+                    stderr="", example=EXAMPLE, mktemp_exit=0):
         with tempfile.TemporaryDirectory(prefix="hybrid-example-test-") as directory:
             root = Path(directory)
             program = (
@@ -55,8 +55,9 @@ class ExampleExitTests(unittest.TestCase):
             # macOS's system mktemp may select its per-user temp root.
             mktemp = root / "mktemp"
             mktemp.write_text(
-                f"#!{sys.executable}\nimport tempfile\n"
-                f"print(tempfile.mkdtemp(dir={str(root)!r}))\n", encoding="utf-8")
+                f"#!{sys.executable}\nimport sys, tempfile\n"
+                f"print(tempfile.mkdtemp(dir={str(root)!r}))\n"
+                f"sys.exit({mktemp_exit})\n", encoding="utf-8")
             mktemp.chmod(0o755)
             return subprocess.run(
                 ["bash", str(ROOT / "tools" / "run_examples.sh"), example],
@@ -69,6 +70,13 @@ class ExampleExitTests(unittest.TestCase):
     def assert_result(self, result, expected_code):
         self.assertEqual(result.returncode, expected_code, result.stdout + result.stderr)
         self.assertEqual("examples: ALL PASS" in result.stdout, expected_code == 0)
+
+    def test_cannot_run_examples_when_creating_scratch_fails(self):
+        # Even a path on stdout is unusable when mktemp reports failure.
+        result = self.run_example(mktemp_exit=1)
+        self.assert_result(result, 1)
+        self.assertIn("could not create a temporary directory", result.stderr)
+        self.assertEqual(result.stdout, "")
 
     def test_matching_output_with_zero_exit_passes(self):
         self.assert_result(self.run_example(), 0)
