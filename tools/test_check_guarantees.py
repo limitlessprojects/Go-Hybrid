@@ -322,6 +322,24 @@ class Misuse(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.assertEqual(MOD.main(["--root", str(root)]), 2)
 
+    def test_missing_row_keys_and_null_row_are_misuse_5254(self):
+        for mutator in [
+            lambda d: d["rows"][0].pop("surface"),
+            lambda d: d["rows"][0].pop("id"),
+            lambda d: d["rows"][0].pop("evidence_md"),
+            lambda d: d["rows"].__setitem__(0, None),
+        ]:
+            tmp, root = build()
+            self.addCleanup(tmp.cleanup)
+            table_path = root / "guarantees.json"
+            data = json.loads(table_path.read_text(encoding="utf-8"))
+            mutator(data)
+            table_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+            with self.assertRaises(MOD.Misuse):
+                MOD.check(root, table_path)
+            self.assertEqual(MOD.main(["--root", str(root)]), 2)
+            self.assertEqual(MOD.main(["--root", str(root), "--render"]), 2)
+
     def test_main_reports_violations_with_exit_1(self):
         tmp, root = build(rows=[row(rules=["HYB-E3999"])])
         self.addCleanup(tmp.cleanup)
