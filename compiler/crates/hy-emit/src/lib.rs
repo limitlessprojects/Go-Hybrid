@@ -456,17 +456,7 @@ pub(crate) fn to_go_name(name: &str) -> String {
 /// receiver tables key on this.
 /// (Go value-result count, ends in `error`) for a declared result list: a
 /// trailing `error` is the error slot, not a value (#726).
-pub(crate) fn result_shape(results: &[FnResult]) -> (usize, bool) {
-    let err = matches!(
-        results.last(),
-        Some(FnResult {
-            ty: TypeExpr::Named { name, .. },
-            ..
-        }) if name == "error"
-    );
-    let n = if err { results.len() - 1 } else { results.len() };
-    (n, err)
-}
+
 
 pub(crate) fn base_ty_name(t: &TypeExpr) -> Option<String> {
     match t {
@@ -809,6 +799,22 @@ impl Emitter {
         matches!(self.resolve_type_alias(ty), TypeExpr::Pointer { .. })
     }
 
+    pub(crate) fn is_error_type(&self, ty: &TypeExpr) -> bool {
+        !self.struct_fields.contains_key("error")
+            && matches!(
+                self.resolve_type_alias(ty),
+                TypeExpr::Named { name, .. } if name == "error"
+            )
+    }
+
+    /// (Go value-result count, ends in `error`) for a declared result list,
+    /// resolving type aliases to `error` (#726, #4818).
+    pub(crate) fn result_shape(&self, results: &[FnResult]) -> (usize, bool) {
+        let err = results.last().is_some_and(|r| self.is_error_type(&r.ty));
+        let n = if err { results.len() - 1 } else { results.len() };
+        (n, err)
+    }
+
     pub(crate) fn shadow_local_names(&mut self, names: &[String]) {
         for n in names {
             self.shadow_local_name(n);
@@ -902,7 +908,7 @@ impl Emitter {
         self.fn_ret_struct = file
             .fns()
             .filter_map(|f| {
-                if result_shape(&f.results).0 == 0 {
+                if self.result_shape(&f.results).0 == 0 {
                     return None;
                 }
                 let ret_sn = f
@@ -925,13 +931,7 @@ impl Emitter {
         self.fn_shapes = file
             .fns()
             .map(|f| {
-                let err = matches!(
-                    f.results.last(),
-                    Some(FnResult {
-                        ty: TypeExpr::Named { name, .. },
-                        ..
-                    }) if name == "error"
-                );
+                let err = f.results.last().is_some_and(|r| self.is_error_type(&r.ty));
                 let kind = f
                     .results
                     .first()
@@ -1512,10 +1512,7 @@ impl Emitter {
         }
         self.cur_fn_has_named_results = f.results.iter().any(|r| r.name.is_some());
         if !is_main && !f.results.is_empty() && !main_needs_wrapper {
-            let last_is_err = matches!(
-                &f.results.last().unwrap().ty,
-                TypeExpr::Named { name, .. } if name == "error"
-            );
+            let last_is_err = self.is_error_type(&f.results.last().unwrap().ty);
             if last_is_err {
                 let mut texts = Vec::new();
                 for (i, r) in f.results.iter().enumerate() {
