@@ -102,9 +102,12 @@ pub(crate) fn foreign_named_type(name: &str) -> Option<TypeShape> {
         "serde_json.view" => Some(TypeShape::BorrowHandle("serde_json.view".into())),
         "flate2.writer" => Some(TypeShape::OwnHandle("flate2.writer".into())),
         _ => {
-            let root = base.split('.').next().unwrap_or("");
-            if is_curated_package_root(root) {
-                Some(TypeShape::ForeignOpaque(name.to_string()))
+            if let Some((root, _member)) = base.split_once('.') {
+                if is_curated_package_root(root) {
+                    Some(TypeShape::ForeignOpaque(name.to_string()))
+                } else {
+                    None
+                }
             } else {
                 None
             }
