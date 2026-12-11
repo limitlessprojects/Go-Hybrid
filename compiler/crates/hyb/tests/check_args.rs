@@ -129,6 +129,21 @@ fn valid_single_file_still_reports_real_parse_errors() {
     let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(result["summary"]["verdict"], "reject");
     assert!(result["summary"]["errors"].as_u64().unwrap() > 0);
+
+    let diag = &result["diagnostics"][0];
+    assert_eq!(diag["code"], "HYB-E0002");
+    let fixits = diag["fixits"].as_array().unwrap();
+    assert!(!fixits.is_empty());
+
+    let plain = inputs.check(&["bad.hy"]);
+    assert_eq!(plain.status.code(), Some(1));
+    let stdout = String::from_utf8(plain.stdout).unwrap();
+    assert!(stdout.contains("error[HYB-E0002]"), "{stdout}");
+    for (i, fixit) in fixits.iter().enumerate() {
+        let description = fixit["description"].as_str().unwrap();
+        let numbered = format!("{}. {description}", i + 1);
+        assert!(stdout.lines().any(|line| line.trim() == numbered), "{stdout}");
+    }
 }
 
 #[test]
