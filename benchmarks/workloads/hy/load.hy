@@ -58,13 +58,13 @@ fn main() {
         total += tokens + chars
     }
     _ = total
-    fmt.println("load p50={pct(means, 50)}ns p99={pct(means, 99)}ns mean={sum_means(means)}ns n={len(means)}")
+    fmt.printf("load p50=%dns p99=%dns mean=%.1fns n=%d\n", pct(means, 50), pct(means, 99), mean_ns(means), len(means))
 }
 
-fn sum_means(a []int) int {
-    s := 0
-    for v in a {
-        s += v
+fn mean_ns(samples []int) float64 {
+    total := 0.0
+    for v in samples {
+        total += float64(v)
     }
-    return s / len(a)
+    return total / float64(len(samples))
 }
