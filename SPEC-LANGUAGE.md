@@ -1598,6 +1598,19 @@ else is named*). The two legitimate escapes, both explicit and auditable:
 Diagnostics teach the fix (§9.6/O17): the E3005 fix-it menu is ascribe /
 route through a known channel / take the managed hatch knowingly.
 
+**Not a fail-closed case: a conversion to a named type.** `T(x)` where `T`
+resolves — a `type` alias or definition (`type jobs = chan int`,
+`type node_id = int`) or a predeclared type — carries `T`'s shape, because
+the conversion's result *is* a `T`. `j := jobs(ch)` is a channel, sendable
+by type and legal as a send target, and it stays so at a spawn; it is not
+a value the checker could not resolve, so it never takes the E3005 path and
+needs no ascription. Only a conversion whose target type the checker cannot
+resolve stays UNPROVEN under this rule. The container case is unchanged and
+is not an exception to it: an alias of a map or a slice converts to the same
+map or slice, so the binding is still unsendable at a boundary
+(`HYB-E3001`/`HYB-E3002`) and still aliases what it was converted from
+(`HYB-E3003` on a write after the original was moved).
+
 **O4.10 — Closure bodies: boundary statements are checked; captures are
 not (resolves Finding 2).** A `task`/`send`/select-send **statement inside
 a closure body is a concurrency boundary in the emitted Go** (a goroutine
