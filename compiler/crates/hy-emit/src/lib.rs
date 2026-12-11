@@ -696,11 +696,18 @@ pub struct Emitter {
     /// IR witness table (issue #3930): concurrency-site witnesses in
     /// emission order; drained by `emit_go_with_proof`.
     pub(crate) witnesses: Vec<crate::witness::Witness>,
+    /// Option payload binding kinds (`option[map[K]V]` / `option[set[T]]` /
+    /// `option[chan T]`), keyed by local/param/var name and fn/method name,
+    /// so `match some(x)`, `.unwrap()`, and `.or(...)` preserve Map/Set/Chan
+    /// lowering (LX13 / set builtins).
+    option_payload_kinds: BTreeMap<String, BindingKind>,
+    fn_option_payload_kinds: BTreeMap<String, BindingKind>,
 }
 
 pub(crate) struct ScopeSnapshot {
     local_vars: BTreeSet<String>,
     bindings: BTreeMap<String, BindingKind>,
+    option_payload_kinds: BTreeMap<String, BindingKind>,
     var_ty: BTreeMap<String, (String, bool)>,
     var_struct: BTreeMap<String, String>,
     pointer_vars: BTreeSet<String>,
@@ -749,6 +756,8 @@ impl Emitter {
             n5_generic_structs: BTreeMap::new(),
             n5_aliases: BTreeMap::new(),
             witnesses: Vec::new(),
+            option_payload_kinds: BTreeMap::new(),
+            fn_option_payload_kinds: BTreeMap::new(),
         }
     }
 
@@ -760,6 +769,7 @@ impl Emitter {
         ScopeSnapshot {
             local_vars: self.local_vars.clone(),
             bindings: self.bindings.clone(),
+            option_payload_kinds: self.option_payload_kinds.clone(),
             var_ty: self.var_ty.clone(),
             var_struct: self.var_struct.clone(),
             pointer_vars: self.pointer_vars.clone(),
@@ -770,6 +780,7 @@ impl Emitter {
     pub(crate) fn restore_scope(&mut self, saved: ScopeSnapshot) {
         self.local_vars = saved.local_vars;
         self.bindings = saved.bindings;
+        self.option_payload_kinds = saved.option_payload_kinds;
         self.var_ty = saved.var_ty;
         self.var_struct = saved.var_struct;
         self.pointer_vars = saved.pointer_vars;
@@ -780,6 +791,7 @@ impl Emitter {
         if name != "_" {
             self.local_vars.insert(name.to_string());
             self.bindings.remove(name);
+            self.option_payload_kinds.remove(name);
             self.var_ty.remove(name);
             self.var_struct.remove(name);
             self.pointer_vars.remove(name);
@@ -957,6 +969,23 @@ impl Emitter {
                     None => f.name.clone(),
                 };
                 (key, (value_count, err, kind, ptr_params))
+            })
+            .collect();
+        self.fn_option_payload_kinds = file
+            .fns()
+            .filter_map(|f| {
+                let kind = f
+                    .results
+                    .first()
+                    .and_then(|r| self.option_payload_kind_of_ty(&r.ty))?;
+                let key = match &f.receiver {
+                    Some(recv) => base_ty_name(&recv.ty)
+                        .and_then(|n| self.resolve_to_struct_name(&n))
+                        .map(|sn| format!("{sn}.{}", f.name))
+                        .unwrap_or_else(|| f.name.clone()),
+                    None => f.name.clone(),
+                };
+                Some((key, kind))
             })
             .collect();
 
@@ -1455,6 +1484,7 @@ impl Emitter {
 
     fn emit_fn(&mut self, f: &FnDecl) -> Result<(), EmitError> {
         self.bindings.clear();
+        self.option_payload_kinds.clear();
         self.var_struct.clear();
         self.closure_shapes.clear();
         self.var_ty.clear();
@@ -1539,6 +1569,9 @@ impl Emitter {
                     if let Some(kind) = self.binding_kind_of_ty(&r.ty) {
                         self.bindings.insert(name.clone(), kind);
                     }
+                    if let Some(opt_kind) = self.option_payload_kind_of_ty(&r.ty) {
+                        self.option_payload_kinds.insert(name.clone(), opt_kind);
+                    }
                     self.register_var_ty(name, &r.ty);
                 }
             }
@@ -1554,6 +1587,11 @@ impl Emitter {
             }
             if let Some(kind) = self.binding_kind_of_ty(&recv.ty) {
                 self.bindings.insert(recv.name.clone(), kind);
+            }
+            if recv.name != "_" {
+                if let Some(opt_kind) = self.option_payload_kind_of_ty(&recv.ty) {
+                    self.option_payload_kinds.insert(recv.name.clone(), opt_kind);
+                }
             }
             self.register_var_ty(&recv.name, &recv.ty);
             if recv.is_pointer {
@@ -1760,6 +1798,11 @@ impl Emitter {
             } else if matches!(self.resolve_type_alias(&p.ty), TypeExpr::Chan { .. }) {
                 self.bindings.insert(p.name.clone(), BindingKind::Chan);
             }
+            if p.name != "_" {
+                if let Some(opt_kind) = self.option_payload_kind_of_ty(&p.ty) {
+                    self.option_payload_kinds.insert(p.name.clone(), opt_kind);
+                }
+            }
             if self.is_pointer_ty(&p.ty) {
                 self.pointer_vars.insert(p.name.clone());
             }
@@ -1803,6 +1846,17 @@ impl Emitter {
         } else if self.struct_fields.contains_key(struct_base) {
             self.var_struct
                 .insert(name.to_string(), struct_base.to_string());
+        }
+    }
+
+    fn option_payload_kind_of_ty(&self, t: &TypeExpr) -> Option<BindingKind> {
+        let t = match self.resolve_type_alias(t) {
+            TypeExpr::Pointer { to, .. } => self.resolve_type_alias(to),
+            other => other,
+        };
+        match t {
+            TypeExpr::Option { elem, .. } => self.binding_kind_of_ty(elem),
+            _ => None,
         }
     }
 
