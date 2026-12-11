@@ -445,6 +445,28 @@ impl<'a> Checker<'a> {
                                 .map(|a| self.shape_of_expr(st, &a.value))
                                 .unwrap_or(TypeShape::Unknown);
                         }
+                        // A single-argument conversion to a NAMED type —
+                        // `jobs(ch)` where `type jobs = chan int`, `n := node_id(x)`,
+                        // `s := name(base)` — produces a value of that type, so its
+                        // shape is the named type's shape, not `Unknown`.
+                        // Without this arm every binding created by such a
+                        // conversion failed closed at its next use (`j <- 1`,
+                        // `task w(j)`) with HYB-E3005 "cannot prove `j` is a
+                        // channel" / "its type did not resolve", even though the
+                        // target type resolves — a false rejection of safe code
+                        // in the language's own idiom (`type jobs = chan int`).
+                        // `make(jobs, 1)` already resolved through the `make`
+                        // arm above; the conversion spelling did not. User fns
+                        // shadow type names, and a computed/qualified callee
+                        // still falls through to the `fns` lookup.
+                        if args.len() == 1 {
+                            let names_a_type = self.type_aliases.contains_key(name.as_str())
+                                || self.structs.contains_key(name.as_str())
+                                || crate::const_init::is_conversion_type_name(name);
+                            if names_a_type && !self.fns.contains_key(name.as_str()) {
+                                return self.named_shape(name);
+                            }
+                        }
                         self.fns
                             .get(name.as_str())
                             .or_else(|| self.fns.get(head))
