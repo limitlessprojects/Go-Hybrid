@@ -19,10 +19,16 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
 # --- 1. Source of truth -----------------------------------------------------
-# shellcheck disable=SC1091
-source tools/env.sh >/dev/null 2>&1 || { echo "FAIL: cannot source tools/env.sh"; exit 1; }
-: "${PINNED_GO:?PINNED_GO missing from tools/env.sh}"
-: "${PINNED_RUST:?PINNED_RUST missing from tools/env.sh}"
+# Read the pins without replacing the caller's toolchain environment.
+if ! read -r PINNED_GO PINNED_RUST < <(
+    # shellcheck disable=SC1091
+    source tools/env.sh >/dev/null 2>&1 || exit 1
+    printf '%s %s\n' "${PINNED_GO:?PINNED_GO missing from tools/env.sh}" \
+        "${PINNED_RUST:?PINNED_RUST missing from tools/env.sh}"
+); then
+    echo "FAIL: cannot read toolchain pins from tools/env.sh"
+    exit 1
+fi
 GO_VER="${PINNED_GO#go}"   # 1.26.9 (README spells it without the leading `go`)
 
 DRIFT=0
