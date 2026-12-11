@@ -8,6 +8,7 @@
 # built as `cat` so the <prog>: prefix matches the pinned expected output).
 #
 # Usage: tools/run_examples.sh [01 02 03]   (default: all emittable)
+# Full example directory names are also accepted.
 # Exit:  0 = all green, 1 = any mismatch.
 set -uo pipefail
 
@@ -175,11 +176,23 @@ run_example() {
     esac
 }
 
+examples=(
+    01-hello 02-cli-cat 03-worker-pool 04-pipeline-backpressure 05-json-transform
+    06-http-server 07-lru-generics 08-graph-ownership 09-go-imports-hybrid 10-rust-crate-import
+)
 if [ $# -eq 0 ]; then
-    set -- 01-hello 02-cli-cat 03-worker-pool 04-pipeline-backpressure 05-json-transform 06-http-server 07-lru-generics 08-graph-ownership 09-go-imports-hybrid 10-rust-crate-import
+    set -- "${examples[@]}"
 fi
 
 for name in "$@"; do
+    if [[ "$name" == [0-9][0-9] ]]; then
+        for example in "${examples[@]}"; do
+            if [[ "$example" == "${name}-"* ]]; then
+                name="$example"
+                break
+            fi
+        done
+    fi
     dir="$ROOT/examples/$name"
     if [ ! -f "$dir/program.hy" ]; then
         note "FAIL $name (no program.hy at $dir)"
