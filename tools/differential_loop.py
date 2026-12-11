@@ -25,7 +25,6 @@ tracks it. Exit codes: 0 = full agreement; 1 = disagreement; 2 = misuse.
 """
 
 import argparse
-import json
 import os
 import re
 import shutil
@@ -33,6 +32,12 @@ import signal
 import subprocess
 import sys
 import tempfile
+
+if __package__:
+    from .checker_json import load_checker_json
+else:
+    from checker_json import load_checker_json
+
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_CORPUS = os.path.join(REPO_ROOT, "tests", "checker-corpus")
@@ -129,9 +134,9 @@ def checker_rejects(bin_path, hy_path, expected_rule):
             detail += ": " + proc.stderr.decode("utf-8", "replace").strip()[-200:]
         return False, detail
     try:
-        payload = json.loads(out)
-    except json.JSONDecodeError:
-        return False, "no/invalid checker JSON"
+        payload = load_checker_json(out)
+    except ValueError as exc:
+        return False, f"no/invalid checker JSON: {exc}"
     # Envelope validation (PR #260): a well-formed JSON scalar/list, a
     # non-dict summary, non-list diagnostics, or non-dict diagnostic items
     # used to escape as AttributeError tracebacks; a summary "errors" count

@@ -113,6 +113,8 @@ class ExactDiagnosticCliTests(unittest.TestCase):
 
 class CheckerEnvelopeCliTests(unittest.TestCase):
     def run_payload(self, payload, expected="ACCEPT", status=0):
+        if not isinstance(payload, str):
+            payload = json.dumps(payload)
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             corpus = root / "corpus"
@@ -122,8 +124,8 @@ class CheckerEnvelopeCliTests(unittest.TestCase):
             )
             checker = root / "hyb"
             checker.write_text(
-                f"#!{sys.executable}\nimport json\n"
-                f"print(json.dumps({payload!r}))\nraise SystemExit({status})\n",
+                f"#!{sys.executable}\n"
+                f"print({payload!r})\nraise SystemExit({status})\n",
                 encoding="utf-8",
             )
             checker.chmod(0o700)
@@ -138,6 +140,15 @@ class CheckerEnvelopeCliTests(unittest.TestCase):
         self.assertIn("harness-error", run.stdout)
         self.assertIn("verdict agreement: 0/1", run.stdout)
         self.assertNotIn("Traceback", run.stderr)
+
+    def test_duplicate_keys_fail_closed(self):
+        for payload in (
+            '{"summary":{"verdict":"accept","verdict":"accept"}}',
+            r'{"summary":{"verdict":"accept","errors":0,"\u0065rrors":0}}',
+            '{"summary":{"verdict":"accept"},"diagnostics":[],"diagnostics":[]}',
+        ):
+            with self.subTest(payload=payload):
+                self.assert_invalid(payload)
 
     def test_matching_counts_accept(self):
         payload = {"summary": {"verdict": "accept", "errors": 0, "warnings": 1},

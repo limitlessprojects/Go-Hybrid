@@ -24,11 +24,16 @@ Exit codes: 0 = full agreement; 1 = disagreement; 2 = harness misuse.
 """
 
 import argparse
-import json
 import os
 import re
 import subprocess
 import sys
+
+if __package__:
+    from .checker_json import load_checker_json
+else:
+    from checker_json import load_checker_json
+
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_CORPUS = os.path.join(REPO_ROOT, "tests", "checker-corpus")
@@ -142,8 +147,8 @@ def run_checker(bin_path, hy_path, report_managed=False):
             f"checker produced no JSON for {hy_path} (exit {proc.returncode}): {stderr[:400]}"
         )
     try:
-        payload = json.loads(out)
-    except json.JSONDecodeError as e:
+        payload = load_checker_json(out)
+    except ValueError as e:
         raise RuntimeError(f"checker JSON invalid for {hy_path}: {e}: {out[:400]}")
     if not isinstance(payload, dict):
         raise RuntimeError(f"checker JSON envelope invalid for {hy_path}: expected an object")
