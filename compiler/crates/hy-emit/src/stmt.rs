@@ -2189,14 +2189,27 @@ impl Emitter {
                         "for {}, {} := {}, {} <= {}; {}; {}++ {{",
                         v, cont, lo_once, lo_once, hi_once, cont, v
                     )
-                } else if (!Self::expr_mentions_ident(hi, &v) || !var_in_scope)
-                    && !Self::expr_has_call_or_recv(hi)
+                } else if (Self::expr_mentions_ident(hi, &v) && var_in_scope)
+                    || Self::expr_has_call_or_recv(hi)
                 {
-                    format!("for {} := {}; {} < {}; {}++ {{", v, lo_t, v, hi_t, v)
-                } else {
                     let hi_once = self.next_temp("hyHi");
                     self.push(&format!("{} := {}", hi_once, hi_t));
                     format!("for {} := {}; {} < {}; {}++ {{", v, lo_t, v, hi_once, v)
+                } else if self.range_bound_written(hi, body) {
+                    // #730: the bound is read once, before the loop. The body
+                    // or a closure reassigns a variable it mentions
+                    // (`limit = 5`), and `v < limit` would see the new value.
+                    // `hyHi := hyLo; hyHi = hi` types `hyHi` as the loop
+                    // variable, so an untyped bound (`1 << n`) converts
+                    // exactly as it does in `v < hi`.
+                    let lo_once = self.next_temp("hyLo");
+                    let hi_once = self.next_temp("hyHi");
+                    self.push(&format!("{} := {}", lo_once, lo_t));
+                    self.push(&format!("{} := {}", hi_once, lo_once));
+                    self.push(&format!("{} = {}", hi_once, hi_t));
+                    format!("for {} := {}; {} < {}; {}++ {{", v, lo_once, v, hi_once, v)
+                } else {
+                    format!("for {} := {}; {} < {}; {}++ {{", v, lo_t, v, hi_t, v)
                 }
             }
             ForKind::Iterate { vars, expr } => {
@@ -3813,6 +3826,18 @@ impl Emitter {
                 InterpPart::Expr(x) => Self::expr_mentions_ident(x, target),
             }),
         }
+    }
+
+    /// #730: does the loop body, or any closure in this function, assign a
+    /// name the range bound `hi` reads? (A write through a pointer alias is
+    /// not tracked.)
+    fn range_bound_written(&self, hi: &Expr, body: &Block) -> bool {
+        let mut written = BTreeSet::new();
+        Self::collect_closure_writes_block(body, true, &mut written);
+        written
+            .iter()
+            .chain(&self.closure_written)
+            .any(|n| Self::expr_mentions_ident(hi, n))
     }
 
     pub(crate) fn collect_closure_writes_block(
