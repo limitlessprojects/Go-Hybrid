@@ -1,5 +1,5 @@
 # Hybrid Language: Development Plan
-
+**#5152 validation:** On Linux/amd64 with the pinned toolchains, the parenthesized duration divisor now yields 4 rather than 4000000000000000000. The new regression failed on the base commit and the focused target passes 11/11. Full local workspace and differential validation remain open.
 ## Contributor validation — triage board target (2026-11-06)
 
 - Base `973453c5`: an offline `cmd_board` reproduction overwrote an unrelated issue that quoted the board marker and ranked first in search. Posting now validates the configured `board_issue` (940 for this repository), or requires one trusted exact-title/marker candidate from a complete search. Missing, closed, invalid and ambiguous targets fail before a write. Twelve offline tests pass; baseline produced 15 failed subtest assertions and three passing controls. No live GitHub writes or compiler tests were run; hosted CI, review and any bounty award remain pending.
