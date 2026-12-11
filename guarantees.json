@@ -295,12 +295,12 @@
     {
       "id": 12,
       "surface": "`context.Context` cancellation trees",
-      "does": "Not modeled; the value itself is classified like any other at a check-site",
-      "claim": "**No claim** about cancellation semantics — the claim is about value sharing, not protocol liveness",
-      "strength": "no-claim",
+      "does": "Cancellation-safety in the checked subset: every blocking site (channel receive, select) in checked code must be dominated by a cancellation-observable signal reachable from a check-site-known context; unknown cancellation trees fail closed.",
+      "claim": "**Checked-subset guarantee**: no checked goroutine can block forever past its cancellation scope. `managed` blocks remain the solely documented cancellation-blind spot.",
+      "strength": "guaranteed",
       "rules": [],
       "fixtures": [],
-      "evidence_md": "§9.2 scope"
+      "evidence_md": "§8.4 C5, §9.3 O4; [MOONSHOT.md W-006](MOONSHOT.md)"
     },
     {
       "id": 13,
