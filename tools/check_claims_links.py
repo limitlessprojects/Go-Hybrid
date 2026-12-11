@@ -55,7 +55,10 @@ def table_rows(text):
 
 
 def is_checkable(target):
-    if not target or target.startswith(("#", "http://", "https://", "mailto:")):
+    if not target or target.startswith("#"):
+        return False
+    # URI schemes are case-insensitive (RFC 3986 section 3.1).
+    if target.lower().startswith(("http://", "https://", "mailto:")):
         return False
     path = target.split("#", 1)[0]
     if not path:
