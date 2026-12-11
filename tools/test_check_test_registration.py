@@ -460,6 +460,91 @@ class WorkingDirectoryTests(unittest.TestCase):
                     self.assert_unregistered(root, self.workflow(mode, scope), mode)
 
 
+class StaticallyDisabledTests(unittest.TestCase):
+    """A suite that only runs under a literal-false guard is not registered."""
+
+    def run_main(self, workflow, suites):
+        with tempfile.TemporaryDirectory(prefix="hybrid-disabled-") as temporary:
+            root = Path(temporary)
+            path = root / "ci.yml"
+            path.write_text(workflow, encoding="utf-8")
+            for rel in suites:
+                target = root / rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text("# suite\n", encoding="utf-8")
+            original = guard.sys.argv
+            guard.sys.argv = ["check_test_registration.py",
+                              "--workflow", str(path), "--root", str(root)]
+            try:
+                with contextlib.redirect_stdout(io.StringIO()), \
+                        contextlib.redirect_stderr(io.StringIO()):
+                    return guard.main()
+            finally:
+                guard.sys.argv = original
+
+    GUARDED_STEP = """name: CI
+on: push
+jobs:
+  guarded:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Disabled suite
+        if: %s
+        run: python3 -m unittest discover -s tools -p test_disabled.py
+  live:
+    runs-on: ubuntu-latest
+    steps:
+      - run: python3 tests/test_live.py
+"""
+
+    GUARDED_JOB = """name: CI
+on: push
+jobs:
+  guarded:
+    runs-on: ubuntu-latest
+    if: %s
+    steps:
+      - run: python3 -m unittest discover -s tools -p test_disabled.py
+  live:
+    runs-on: ubuntu-latest
+    steps:
+      - run: python3 tests/test_live.py
+"""
+
+    def test_disabled_step_exits_one(self):
+        suites = ["tools/test_disabled.py", "tests/test_live.py"]
+        for condition in ("false", "false  # parked", "${{ false }}"):
+            with self.subTest(condition=condition):
+                self.assertEqual(
+                    self.run_main(self.GUARDED_STEP % condition, suites), 1)
+
+    def test_disabled_job_exits_one(self):
+        suites = ["tools/test_disabled.py", "tests/test_live.py"]
+        for condition in ("false", "${{ false }}"):
+            with self.subTest(condition=condition):
+                self.assertEqual(
+                    self.run_main(self.GUARDED_JOB % condition, suites), 1)
+
+    def test_enabled_conditions_still_register(self):
+        suites = ["tools/test_disabled.py", "tests/test_live.py"]
+        for condition in ("true", "github.event_name == 'push'",
+                          "'false'", '"false"', "${{ 'false' }}",
+                          "!cancelled()"):
+            with self.subTest(condition=condition):
+                self.assertEqual(
+                    self.run_main(self.GUARDED_STEP % condition, suites), 0)
+
+    def test_other_enabled_invocation_of_same_suite_registers(self):
+        workflow = self.GUARDED_STEP % "false" + """  again:
+    runs-on: ubuntu-latest
+    steps:
+      - run: python3 -m unittest discover -s tools -p test_disabled.py
+"""
+        self.assertEqual(
+            self.run_main(workflow, ["tools/test_disabled.py",
+                                     "tests/test_live.py"]), 0)
+
+
 class GuardMisuseTests(unittest.TestCase):
     def run_main(self, workflow, suites=()):
         """Run the real main() against a throwaway workflow/root pair."""

@@ -1,5 +1,12 @@
 # Hybrid Language: Development Plan
 
+## Contributor validation — literal-false test registration (2026-12-09)
+
+- `check_test_registration.py` previously counted tests in steps/jobs even when they carried an `if: false` guard. These tests never run in CI, so they cannot fail the build while the guard still certified them as registered.
+- Recognition is scoped to literal unquoted `false` and `${{ false }}`. Quoted `'false'`/`"false"` correctly remain enabled as they are truthy non-empty strings in GitHub Actions expressions.
+- Fixed `DeprecationWarning`s for positional `maxsplit` and `flags` in `re` functions to ensure compatibility with Python 3.13+.
+- On `3ce2d55`, 55/55 unit tests pass, including new `StaticallyDisabledTests` for bare/commented/braced false, and truthy quoted-string controls. Tooling-only change; compiler suite not run.
+
 ## Contributor validation — triage board target (2026-11-06)
 
 - Base `973453c5`: an offline `cmd_board` reproduction overwrote an unrelated issue that quoted the board marker and ranked first in search. Posting now validates the configured `board_issue` (940 for this repository), or requires one trusted exact-title/marker candidate from a complete search. Missing, closed, invalid and ambiguous targets fail before a write. Twelve offline tests pass; baseline produced 15 failed subtest assertions and three passing controls. No live GitHub writes or compiler tests were run; hosted CI, review and any bounty award remain pending.
