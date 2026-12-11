@@ -138,6 +138,9 @@ graph ownership moves, a Rust-crate digest service, and a Hybrid package
 consumed by plain Go — every one parses, checks, emits, builds and runs
 byte-exact in CI.
 
+For lexical highlighting and comment toggling in VS Code, see the
+[Hybrid editor extension](editors/vscode/README.md).
+
 **Windows note:** bridge programs build and run on Windows today. The
 Win64 trampolines (`call_win64.s`) landed and are fleet-proven: every
 release's Windows leg links the staticlib through mingw cgo and runs the
