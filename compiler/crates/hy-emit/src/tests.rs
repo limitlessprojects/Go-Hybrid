@@ -1487,6 +1487,25 @@ fn rust_call_lowers_to_binding_with_bytes_coerce() {
     );
 }
 
+// ---------------------------------------------------------------------------
+// crypto/rand (#4562) — the curated import emits its full Go path, and the
+// members lower to their Go spellings (`read` → `Read`, `reader` → `Reader`).
+// ---------------------------------------------------------------------------
+
+#[test]
+fn crypto_rand_emits_full_path_and_go_member_names() {
+    let go = emit(
+        "import \"crypto/rand\"\n\nfn main() {\n    b := []byte{}\n    n, err := rand.read(b)\n    _ = n\n    _ = err\n    p, pe := rand.prime(rand.reader, 256)\n    _ = p\n    _ = pe\n}\n",
+    );
+    assert!(
+        go.contains("\"crypto/rand\""),
+        "import line must carry the full path (bare `rand` is not a Go package):\n{}",
+        go
+    );
+    assert!(go.contains("rand.Read(b)"), ":\n{}", go);
+    assert!(go.contains("rand.Prime(rand.Reader, 256)"), ":\n{}", go);
+}
+
 #[test]
 fn rust_named_arg_places_by_descriptor_order() {
     // `stream_checksum(1_000_000, seed=7)` — Go has no named args; the
