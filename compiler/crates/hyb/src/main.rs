@@ -981,33 +981,16 @@ fn cmd_build(args: &[String]) -> ExitCode {
     // --- 4. Emit Go ---
     // --emit-proof (issue #3930): emit Go together with the witness proof
     // and fail closed unless a fresh parse+emit reproduces every hash.
-    let mut proof_src: Option<String> = None;
-    let go_src = if let Some(pn) = &pkg_name {
-        match hy_emit::emit_go_package(&ast, pn, &binding_prefix) {
-            Ok(g) => g,
-            Err(e) => {
-                eprintln!("error [emit]: {}", e.message);
-                return ExitCode::from(2);
-            }
-        }
-    } else if emit_proof {
-        match hy_emit::emit_go_with_proof(&ast) {
-            Ok((g, proof)) => {
-                proof_src = Some(proof);
-                g
-            }
-            Err(e) => {
-                eprintln!("error [emit]: {}", e.message);
-                return ExitCode::from(2);
-            }
-        }
-    } else {
-        match hy_emit::emit_go(&ast) {
-            Ok(g) => g,
-            Err(e) => {
-                eprintln!("error [emit]: {}", e.message);
-                return ExitCode::from(2);
-            }
+    let package = pkg_name.as_deref().map(|name| (name, binding_prefix.as_str()));
+    let hy_emit::BuildEmission {
+        source: go_src,
+        rust_bindings: bindings,
+        proof: proof_src,
+    } = match hy_emit::emit_go_for_build(&ast, package, emit_proof) {
+        Ok(output) => output,
+        Err(e) => {
+            eprintln!("error [emit]: {}", e.message);
+            return ExitCode::from(2);
         }
     };
     // --- 3b. gofmt pass (cosmetic, semantics-preserving by definition) ---
@@ -1025,10 +1008,6 @@ fn cmd_build(args: &[String]) -> ExitCode {
             go_src
         }
     };
-
-    // Which rust bindings does the emitted Go call? (M6: known crates only;
-    // the emitter errors cleanly on unknown ones, so this scan is exact.)
-    let bindings = hy_emit::used_binding_roots(&go_src);
 
     // --- 4b. Package mode: assemble the package dir + runtime pieces. ---
     if let (Some(pn), Some(od)) = (&pkg_name, &out_dir) {
