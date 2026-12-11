@@ -135,3 +135,60 @@ fn valid_elided_struct_literals_and_composite_slots_stay_accepted() {
          }\n",
     );
 }
+
+// ---------------------------------------------------------------------------
+// Issue #4872: foreign struct literals bypass duplicate-field HYB-E1002, and
+// zero-field structs fail elided slot resolution (GUARANTEES Row 13).
+// ---------------------------------------------------------------------------
+
+#[test]
+fn elided_foreign_struct_literals_reject_duplicate_fields() {
+    // `http.server` has no local field table (`self.structs`), so the
+    // duplicate check used to run only AFTER the declared-field lookup and
+    // foreign heads returned early — the accepted program then failed
+    // `go build` with `duplicate field name Addr in struct literal`.
+    for (src, needle) in [
+        (
+            "import \"net/http\"\nfn main() {\n    srv := []http.server{{addr: \":80\", addr: \":81\"}}\n    _ = srv\n}\n",
+            "duplicate field `addr` in `http.server` literal",
+        ),
+        (
+            "import \"net/http\"\nfn main() {\n    srv := []*http.server{{addr: \":80\", addr: \":81\"}}\n    _ = srv\n}\n",
+            "duplicate field `addr` in `http.server` literal",
+        ),
+        (
+            "import \"net/http\"\nfn main() {\n    m := map[string]http.server{\"a\": {addr: \":80\", addr: \":81\"}}\n    _ = m\n}\n",
+            "duplicate field `addr` in `http.server` literal",
+        ),
+    ] {
+        assert_rejects_e1002(src, needle);
+    }
+}
+
+#[test]
+fn zero_field_structs_resolve_elided_slots_and_reject_unknown_fields() {
+    // `struct empty {}` is registered in `struct_type_params` only — the
+    // `structs` insert skips zero-field decls (the `type X = int` alias
+    // comment, lib.rs) — so `[]empty{{}}` was falsely rejected while
+    // `[]empty{{nope: 1}}` falsely passed the field check.
+    assert_accepts(
+        "struct empty {}\nfn main() {\n    e := []empty{{}}\n    _ = e\n}\n",
+    );
+    assert_rejects_e1002(
+        "struct empty {}\nfn main() {\n    e := []empty{{nope: 1}}\n    _ = e\n}\n",
+        "unknown field `nope` in `empty` literal",
+    );
+    // The same slot rules apply through pointers and maps.
+    assert_accepts(
+        "struct empty {}\nfn main() {\n    es := []*empty{{}}\n    _ = es\n}\n",
+    );
+    assert_rejects_e1002(
+        "struct empty {}\nfn main() {\n    m := map[string]empty{\"a\": {nope: 1}}\n    _ = m\n}\n",
+        "unknown field `nope` in `empty` literal",
+    );
+    // A repeated field name is a duplicate even on a zero-field head.
+    assert_rejects_e1002(
+        "struct empty {}\nfn main() {\n    e := []empty{{nope: 1, nope: 2}}\n    _ = e\n}\n",
+        "duplicate field `nope` in `empty` literal",
+    );
+}
