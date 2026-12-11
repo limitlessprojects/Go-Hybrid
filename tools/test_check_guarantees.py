@@ -328,6 +328,58 @@ class Misuse(unittest.TestCase):
         self.assertEqual(MOD.main(["--root", str(root)]), 1)
 
 
+class BoundaryEscapes(unittest.TestCase):
+    def test_fixture_traversal_absolute_and_symlink_outside_corpus_fail(self):
+        import os
+
+        tmp, root = build()
+        self.addCleanup(tmp.cleanup)
+        outside = Path(tmp.name) / "outside.hy"
+        outside.write_text("// EXPECTED-VERDICT: ACCEPT\n", encoding="utf-8")
+
+        cases = [
+            ("traversal", "tests/checker-corpus/../../outside.hy"),
+            ("absolute", str(outside)),
+        ]
+        sym = root / "tests" / "checker-corpus" / "sym.hy"
+        try:
+            sym.symlink_to(outside)
+            cases.append(("symlink", "tests/checker-corpus/sym.hy"))
+        except OSError:
+            pass
+
+        for label, bad_path in cases:
+            with self.subTest(case=label):
+                table_path = root / "guarantees.json"
+                data = json.loads(table_path.read_text(encoding="utf-8"))
+                data["rows"][0]["fixtures"] = [{"path": bad_path, "expect": "accept"}]
+                table_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+                probs = MOD.check(root, table_path)
+                self.assertTrue(any("is outside" in p for p in probs), probs)
+
+    def test_evidence_link_escape_fails(self):
+        tmp, root = build()
+        self.addCleanup(tmp.cleanup)
+        outside = Path(tmp.name) / "secret.txt"
+        outside.write_text("secret\n", encoding="utf-8")
+        table_path = root / "guarantees.json"
+        data = json.loads(table_path.read_text(encoding="utf-8"))
+        data["rows"][0]["evidence_md"] = "[leak](../secret.txt)"
+        table_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        probs = MOD.check(root, table_path)
+        self.assertTrue(any("escapes repository root" in p for p in probs), probs)
+
+    def test_render_and_check_reject_doc_path_escape(self):
+        tmp, root = build()
+        self.addCleanup(tmp.cleanup)
+        outside_doc = Path(tmp.name) / "outside.md"
+        outside_doc.write_text("# outside\n", encoding="utf-8")
+        with self.assertRaises(MOD.Misuse):
+            MOD.write_doc(root, root / "guarantees.json", doc_override="../outside.md")
+        probs = MOD.check(root, root / "guarantees.json", doc_override="../outside.md")
+        self.assertTrue(any("escapes repository root" in p for p in probs), probs)
+
+
 if __name__ == "__main__":
     unittest.main()
 
