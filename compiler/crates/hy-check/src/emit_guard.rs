@@ -953,7 +953,14 @@ impl<'a> Checker<'a> {
                 Some("a pointer receiver may point at most one level (`**T` is not a Go receiver)")
             }
             TypeExpr::Named { name, .. } if self.type_aliases.contains_key(name) => {
-                Some("a method receiver must be a defined (named) type, not a type alias")
+                match self.resolve_type_alias(&r.ty) {
+                    TypeExpr::Named { name: target, .. }
+                        if !target.contains('[') && self.structs.contains_key(&target) =>
+                    {
+                        None
+                    }
+                    _ => Some("a method receiver must be a defined (named) type, not a type alias"),
+                }
             }
             TypeExpr::Named { name, .. }
                 if !self.structs.contains_key(name) && is_primitive_receiver(name) =>
@@ -993,9 +1000,10 @@ impl<'a> Checker<'a> {
             );
         }
         // -- C: method-set duplication (`method box.get already declared`) --
-        let base = Self::base_named_type(&r.ty)
+        let resolved_ty = self.resolve_type_alias(&r.ty);
+        let base = Self::base_named_type(&resolved_ty)
             .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| r.ty.render());
+            .unwrap_or_else(|| resolved_ty.render());
         if !self.methods.insert((base.clone(), f.name.clone())) {
             let msg = format!("method `{}.{}` already declared (HYB-E1003)", base, f.name);
             self.diags.push(
