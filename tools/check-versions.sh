@@ -19,8 +19,19 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
 # --- 1. Source of truth -----------------------------------------------------
-# shellcheck disable=SC1091
-source tools/env.sh >/dev/null 2>&1 || { echo "FAIL: cannot source tools/env.sh"; exit 1; }
+# Read the pins from tools/env.sh in an ISOLATED shell: sourcing it here would
+# leak the sandbox exports (RUSTUP_HOME, CARGO_HOME, PATH) into this shell, and
+# a caller's rustup in a custom RUSTUP_HOME would then be probed through the
+# sandbox shim (no default toolchain) — issue #5295. The probes below must keep
+# the caller's environment; only the pins are read.
+PINS="$(
+    # shellcheck disable=SC1091
+    bash -c 'source tools/env.sh >/dev/null 2>&1 && printf "%s %s" "$PINNED_GO" "$PINNED_RUST"'
+)" || PINS=""
+[ -n "$PINS" ] || { echo "FAIL: cannot source tools/env.sh"; exit 1; }
+read -r PINNED_GO PINNED_RUST <<EOF
+$PINS
+EOF
 : "${PINNED_GO:?PINNED_GO missing from tools/env.sh}"
 : "${PINNED_RUST:?PINNED_RUST missing from tools/env.sh}"
 GO_VER="${PINNED_GO#go}"   # 1.26.9 (README spells it without the leading `go`)
