@@ -2482,7 +2482,10 @@ impl<'a> Collector<'a> {
                 }
                 self.check_assign_operands(targets, *op, values, *span);
             }
-            Stmt::Expr { expr, .. } => self.expr(expr),
+            Stmt::Expr { expr, span } => {
+                self.expr(expr);
+                self.check_expr_stmt(expr, *span);
+            }
             Stmt::Send { chan, value, .. } => {
                 self.expr(chan);
                 // #887: the sent value is a single-value position. A void call
@@ -2705,6 +2708,8 @@ impl<'a> Collector<'a> {
                 // #682 U4: the deferred call's arity is checked like any other
                 // call's. `builtins.rs` owns the "must be a call" half.
                 self.check_defer_arity(call, *span);
+                // #971: reject deferred value-only builtins & type conversions.
+                self.check_defer_value_or_conversion(call, *span);
             }
             Stmt::Break { span, label } => {
                 if label.is_none() && self.loop_depth == 0 && self.select_depth == 0 {
@@ -6300,6 +6305,132 @@ impl<'a> Collector<'a> {
             ),
             "the deferred call is checked like any other call: one argument per declared parameter",
         );
+    }
+
+    /// True when `name` is shadowed by a local/parameter/closure binding, a
+    /// top-level `fn`, or a package-level `const` — in which case `name(...)`
+    /// is a user call, not a Go builtin or type conversion.
+    fn is_shadowed_by_value_or_fn(&self, name: &str) -> bool {
+        if self
+            .scopes
+            .iter()
+            .rev()
+            .any(|layer| layer.contains_key(name))
+        {
+            return true;
+        }
+        if self.ck.consts.contains_key(name) {
+            return true;
+        }
+        let head = Checker::base_named_type_str(name);
+        self.ck.fns.contains_key(name) || self.ck.fns.contains_key(head)
+    }
+
+    /// #971 — Classifies an unshadowed `Expr::Call` callee that cannot appear
+    /// in expression-statement or `defer` position in Go:
+    ///   - value-only builtins (`append`, `cap`, `complex`, `imag`, `len`,
+    ///     `make`, `max`, `min`, `new`, `real`)
+    ///   - type conversions (`int(x)`, `string(s)`, declared struct/enum/alias)
+    /// Returns `Some((name, is_value_builtin))`.
+    fn uncallable_stmt_or_defer_callee<'b>(&self, callee: &'b Expr) -> Option<(&'b str, bool)> {
+        let Expr::Ident { name, .. } = unwrap_parens(callee) else {
+            return None;
+        };
+        if self.is_shadowed_by_value_or_fn(name) {
+            return None;
+        }
+        let is_value_builtin = matches!(
+            name.as_str(),
+            "append"
+                | "cap"
+                | "complex"
+                | "imag"
+                | "len"
+                | "make"
+                | "max"
+                | "min"
+                | "new"
+                | "real"
+        );
+        if is_value_builtin {
+            return Some((name.as_str(), true));
+        }
+        let head = Checker::base_named_type_str(name);
+        let is_type_conv = self.ck.structs.contains_key(name)
+            || self.ck.struct_type_params.contains_key(head)
+            || self.ck.enums.contains_key(name)
+            || self.ck.type_aliases.contains_key(name)
+            || name == "any"
+            || name == "error"
+            || crate::const_init::is_conversion_type_name(name);
+        if is_type_conv {
+            return Some((name.as_str(), false));
+        }
+        None
+    }
+
+    /// #971 — Go expression statements only allow function/method calls (except
+    /// value-only builtins and type conversions) and channel receives (`<-ch`),
+    /// optionally parenthesized (and in Hybrid, postfix `?` on a call).
+    fn check_expr_stmt(&mut self, expr: &Expr, span: Span) {
+        let mut e = unwrap_parens(expr);
+        if let Expr::Try { operand, .. } = e {
+            e = unwrap_parens(operand);
+        }
+        match e {
+            Expr::Receive { .. } => {}
+            Expr::Call { callee, .. } => {
+                if let Some((name, is_builtin)) = self.uncallable_stmt_or_defer_callee(callee) {
+                    let msg = if is_builtin {
+                        format!(
+                            "builtin `{name}` cannot be used as an expression statement — Go refuses `{name}(...) is not used` (HYB-E1002)"
+                        )
+                    } else {
+                        format!(
+                            "type conversion `{name}(...)` cannot be used as an expression statement — Go refuses `{name}(...) is not used` (HYB-E1002)"
+                        )
+                    };
+                    self.emit_e1002(
+                        span,
+                        msg,
+                        "assign the result to a binding or `_`, or remove the unused expression statement",
+                    );
+                }
+            }
+            _ => {
+                self.emit_e1002(
+                    span,
+                    "expression cannot be used as a statement — Go refuses `evaluated but not used` (HYB-E1002)".to_string(),
+                    "only function/method calls and channel receives (`<-ch`) are valid expression statements in Go",
+                );
+            }
+        }
+    }
+
+    /// #971 — Go `defer` forbids value-only builtins (`len`, `cap`, `make`,
+    /// `new`, `append`, ...) and type conversions (`int(x)`, ...), refusing
+    /// `defer discards result of ...`.
+    fn check_defer_value_or_conversion(&mut self, call: &Expr, span: Span) {
+        let mut e = unwrap_parens(call);
+        if let Expr::Try { operand, .. } = e {
+            e = unwrap_parens(operand);
+        }
+        let Expr::Call { callee, .. } = e else {
+            return;
+        };
+        if let Some((name, is_builtin)) = self.uncallable_stmt_or_defer_callee(callee) {
+            let msg = if is_builtin {
+                format!("defer discards result of value-only builtin `{name}` (HYB-E2001)")
+            } else {
+                format!("defer discards result of type conversion `{name}(...)` (HYB-E2001)")
+            };
+            self.diags.push(
+                Diagnostic::error("HYB-E2001", self.path.clone(), span, msg).with_notes(vec![
+                    "Go forbids deferring value-only builtins and type conversions (`defer discards result of ...`)".to_string(),
+                    "defer a function or method call with side effects instead".to_string(),
+                ]),
+            );
+        }
     }
 
     fn check_match_lit_pattern(
