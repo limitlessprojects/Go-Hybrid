@@ -221,6 +221,45 @@ class RunnerFailureTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertFalse(summary['ok'])
 
+    def test_parent_escape_is_rejected(self):
+        # Issue #5278: `results/../artifact.json` walks above the results
+        # directory; a pre-existing file there must NOT certify the job.
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            (root / 'artifact.json').write_text('{}', encoding='utf-8')
+            code, summary = self.run_job(
+                [], [step('noop', 'pass')], ['results/../artifact.json'])
+            self.assertEqual(code, 1)
+            self.assertFalse(summary['ok'])
+            tail = summary['steps'][-1]
+            self.assertEqual(tail['name'], 'expected-result')
+            self.assertIn('escapes the results directory', tail.get('out_tail', ''))
+
+    def test_absolute_remainder_is_rejected(self):
+        # An absolute remainder makes os.path.join discard results_dir.
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            stray = root / 'stray.json'
+            stray.write_text('{}', encoding='utf-8')
+            code, summary = self.run_job(
+                [], [step('noop', 'pass')],
+                ['results/{}'.format(stray.resolve())])
+            self.assertEqual(code, 1)
+            self.assertFalse(summary['ok'])
+            self.assertEqual(summary['steps'][-1]['name'], 'expected-result')
+
+    def test_nested_traversal_back_inside_is_accepted(self):
+        # `results/nested/../measurement.json` resolves back INSIDE the
+        # results directory — normalization must accept it (only true
+        # escapes are rejected).
+        code, summary = self.run_job(
+            [], [step('mkdir',
+                "import os,pathlib; p=pathlib.Path(os.environ['RESULTS_DIR'])/'nested'; "
+                "p.mkdir(); (p.parent/'measurement.json').write_text('{}')")],
+            ['results/nested/../measurement.json'])
+        self.assertEqual(code, 0)
+        self.assertTrue(summary['ok'])
+
     def test_generated_summary_is_a_valid_expected_result(self):
         code, summary = self.run_job([], [step('noop', 'pass')], ['results/summary.json'])
         self.assertEqual(code, 0)

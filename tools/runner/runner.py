@@ -296,6 +296,20 @@ def main():
         # This file is generated below, after the final verdict is known.
         if os.path.abspath(target) == os.path.abspath(path):
             continue
+        # Issue #5278: an escaping declaration must not certify a file the
+        # worker never produced. `results/../x` walks above the results
+        # directory and an absolute remainder (`results/<abs>`) makes
+        # os.path.join discard results_dir entirely — both resolve outside
+        # the worker's output root, so reject them as failed checks.
+        # abspath (not realpath): a symlinked results root must still count
+        # as "inside" when both sides resolve through the same symlink.
+        resolved_root = os.path.abspath(results_dir)
+        resolved_target = os.path.abspath(target)
+        if (resolved_target != resolved_root
+                and not resolved_target.startswith(resolved_root + os.sep)):
+            record("expected-result", "check", 1, 0.0,
+                   "expected result escapes the results directory: {}".format(expected))
+            continue
         if not os.path.isfile(target):
             record("expected-result", "check", 1, 0.0,
                    "missing expected result file: {}".format(expected))
