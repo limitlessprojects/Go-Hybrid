@@ -1264,6 +1264,133 @@ impl<'a> Collector<'a> {
         }
     }
 
+    /// First in-scope generic type parameter mentioned by a rendered type
+    /// name (`t`, `[]t`, `map[k]v`, `*box[t]`). Boundary calls need concrete
+    /// descriptors (SPEC-LANGUAGE §4 G4 / HYB-E7002).
+    fn type_name_mentions_fn_type_param(&self, ty: &str) -> Option<String> {
+        ty.split(|c: char| !c.is_alphanumeric() && c != '_')
+            .find(|tok| !tok.is_empty() && self.fn_type_params.contains(*tok))
+            .map(str::to_string)
+    }
+
+    /// The declared type spelling of a value expression, when the collector
+    /// tracks it (`Ident` bindings, struct fields, and container projections).
+    fn declared_type_name_of_expr(&self, e: &Expr) -> Option<String> {
+        match unwrap_parens(e) {
+            Expr::Ident { name, .. } => self.lookup_type_name(name),
+            Expr::Field { base, name, .. } => {
+                let bk = self.kind_of_expr(base);
+                self.struct_field_type_name(&bk, name)
+            }
+            Expr::Index { base, .. } => self.indexed_element_type_name(base),
+            Expr::Slice { base, .. } => self.declared_type_name_of_expr(base),
+            Expr::AddrOf { operand, .. }
+            | Expr::Unary { op: hy_syntax::UnOp::Addr, operand, .. } => {
+                self.declared_type_name_of_expr(operand)
+            }
+            _ => None,
+        }
+    }
+
+    /// Element/value type of `base[index]` when the base's declared type is a
+    /// slice, array, channel, map, or pointer-to-array.
+    fn indexed_element_type_name(&self, base: &Expr) -> Option<String> {
+        let ty = self.declared_type_name_of_expr(base)?;
+        let mut cur = ty.trim();
+        loop {
+            match CompFamily::split(cur)? {
+                CompFamily::Slice { elem }
+                | CompFamily::Array { elem, .. }
+                | CompFamily::Chan { elem, .. } => return Some(elem.to_string()),
+                CompFamily::Map { value, .. } => return Some(value.to_string()),
+                CompFamily::Pointer { base } => cur = base.trim(),
+            }
+        }
+    }
+
+    /// The free type parameter carried by a boundary-call argument, if any.
+    fn boundary_arg_type_param(&self, e: &Expr) -> Option<String> {
+        if let Some(tp) = self.expr_type_param(e) {
+            return Some(tp);
+        }
+        match unwrap_parens(e) {
+            Expr::Ident { name, .. } => self
+                .lookup_type_name(name)
+                .and_then(|ty| self.type_name_mentions_fn_type_param(&ty)),
+            Expr::SliceLit { elem: Some(t), .. } => {
+                self.type_name_mentions_fn_type_param(&t.render())
+            }
+            Expr::MapLit { key, value, .. } => self
+                .type_name_mentions_fn_type_param(&key.render())
+                .or_else(|| self.type_name_mentions_fn_type_param(&value.render())),
+            Expr::StructLit { ty: Some(t), .. } => {
+                self.type_name_mentions_fn_type_param(&t.render())
+            }
+            Expr::Index { .. } | Expr::Slice { .. } => self
+                .declared_type_name_of_expr(e)
+                .and_then(|ty| self.type_name_mentions_fn_type_param(&ty)),
+            Expr::AddrOf { operand, .. }
+            | Expr::Unary { op: hy_syntax::UnOp::Addr, operand, .. } => {
+                self.boundary_arg_type_param(operand)
+            }
+            Expr::Call { callee, args, .. } => {
+                if let Expr::Ident { name, .. } = unwrap_parens(callee) {
+                    if name == "some" {
+                        return args
+                            .first()
+                            .and_then(|a| self.boundary_arg_type_param(&a.value));
+                    }
+                }
+                self.call_result_mentions_fn_type_param(callee, args)
+            }
+            _ => None,
+        }
+    }
+
+    /// A call expression whose result is a free caller type parameter
+    /// (`w := id(v)` in `fn f[t](v t)`), for local type-name tracking.
+    fn call_result_type_param(&self, e: &Expr) -> Option<String> {
+        let Expr::Call { callee, args, .. } = unwrap_parens(e) else {
+            return None;
+        };
+        self.call_result_mentions_fn_type_param(callee, args)
+    }
+
+    /// A call to a generic user fn whose result mentions one of the callee's
+    /// type parameters, with an argument that carries a free caller type
+    /// parameter, yields a generic value at the boundary.
+    fn call_result_mentions_fn_type_param(
+        &self,
+        callee: &Expr,
+        args: &[CallArg],
+    ) -> Option<String> {
+        let Expr::Ident { name, .. } = unwrap_parens(callee) else {
+            return None;
+        };
+        let f = *self
+            .ck
+            .fns
+            .get(name)
+            .or_else(|| self.ck.fns.get(Checker::base_named_type_str(name)))?;
+        if f.type_params.is_empty() {
+            return None;
+        }
+        let caller_tp = args
+            .iter()
+            .find_map(|a| self.boundary_arg_type_param(&a.value))?;
+        let callee_tp: HashSet<&str> = f.type_params.iter().map(|p| p.name.as_str()).collect();
+        for r in &f.results {
+            let ty = r.ty.render();
+            let mentions = ty
+                .split(|c: char| !c.is_alphanumeric() && c != '_')
+                .any(|tok| !tok.is_empty() && callee_tp.contains(tok));
+            if mentions {
+                return Some(caller_tp);
+            }
+        }
+        None
+    }
+
     /// #2771 — the declared Go spelling of a simple local assignment target.
     fn place_type_name(&self, p: &Place) -> Option<String> {
         match &p.kind {
@@ -2233,8 +2360,16 @@ impl<'a> Collector<'a> {
                     self.bind_type_name(name, tn);
                 } else if let Some(elem) = self.slice_element_type_name(val) {
                     self.bind_type_name(name, format!("[]{}", elem));
-                } else if let Some(tp) = self.expr_type_param(val) {
+                } else if let Some(tp) = self
+                    .expr_type_param(val)
+                    .or_else(|| self.call_result_type_param(val))
+                {
                     self.bind_type_name(name, tp);
+                } else if let Expr::MapLit { key, value, .. } = unwrap_parens(val) {
+                    self.bind_type_name(
+                        name,
+                        format!("map[{}]{}", key.render(), value.render()),
+                    );
                 }
             }
         }
@@ -4713,6 +4848,13 @@ impl<'a> Collector<'a> {
     fn emit_e2005(&mut self, span: Span, msg: String, note: &str) {
         self.diags.push(
             Diagnostic::error("HYB-E2005", self.path.clone(), span, msg)
+                .with_notes(vec![note.to_string()]),
+        );
+    }
+
+    fn emit_e7002(&mut self, span: Span, msg: String, note: &str) {
+        self.diags.push(
+            Diagnostic::error("HYB-E7002", self.path.clone(), span, msg)
                 .with_notes(vec![note.to_string()]),
         );
     }
@@ -8707,6 +8849,26 @@ impl<'a> Collector<'a> {
                         let head = Checker::base_named_type_str(name);
                         let assoc_key = format!("{}.{}", pkg, head);
                         self.check_fn_type_arg_arity(&assoc_key, name, span);
+                    }
+                    // SPEC-LANGUAGE §4 G4 / HYB-E7002: a free type parameter
+                    // may not cross the Rust boundary — the descriptor must be
+                    // monomorphic. The emitter lowers the argument to the
+                    // binding's concrete Go parameter type, so `go build`
+                    // rejects the generic value (Row 13 BUILDABLE).
+                    if self.lookup_kind(pkg).is_none() && self.ck.boundary_packages.contains(pkg) {
+                        if let Some((arg, tp)) = args
+                            .iter()
+                            .find_map(|a| self.boundary_arg_type_param(&a.value).map(|tp| (a, tp)))
+                        {
+                            self.emit_e7002(
+                                arg.value.span(),
+                                format!(
+                                    "generic type parameter `{}` crosses the Rust boundary in a call to `{}.{}` — instantiate the generic first (HYB-E7002)",
+                                    tp, pkg, name
+                                ),
+                                "boundary descriptors are per-signature and unparameterized: make the enclosing function concrete, or convert the value to a concrete boundary type before the call",
+                            );
+                        }
                     }
                 }
                 if let Some(m) = self.method_expr_decl(base, name) {
