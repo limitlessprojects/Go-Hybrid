@@ -869,10 +869,338 @@ pub(crate) fn check_buildable(ck: &mut Checker<'_>) {
             }
         }
         c.check_imports(file);
+        check_recursive_value_types(file, &c.path, &mut c.diags);
         c.finish();
         c.diags
     };
     ck.diags.extend(diags);
+}
+
+fn check_recursive_value_types(file: &File, path: &str, diags: &mut Vec<Diagnostic>) {
+    let mut structs: HashMap<&str, &hy_syntax::StructDecl> = HashMap::new();
+    let mut enums: HashMap<&str, &hy_syntax::EnumDecl> = HashMap::new();
+    let mut aliases: HashMap<&str, &TypeExpr> = HashMap::new();
+    for d in &file.decls {
+        match d {
+            Decl::Struct(s) => {
+                structs.insert(s.name.as_str(), s);
+            }
+            Decl::Enum(e) => {
+                enums.insert(e.name.as_str(), e);
+            }
+            Decl::TypeAlias(t) => {
+                aliases.insert(t.name.as_str(), &t.ty);
+            }
+            _ => {}
+        }
+    }
+
+    // 1. Type aliases cannot refer to themselves anywhere (even behind [] / * / map).
+    for d in &file.decls {
+        if let Decl::TypeAlias(ta) = d {
+            let mut visited = HashSet::new();
+            if alias_refers_to(&ta.ty, ta.name.as_str(), &aliases, &structs, &enums, &mut visited) {
+                diags.push(
+                    Diagnostic::error(
+                        "HYB-E1002",
+                        path.to_string(),
+                        ta.span,
+                        format!(
+                            "invalid recursive type: `{}` refers to itself (HYB-E1002)",
+                            ta.name
+                        ),
+                    )
+                    .with_notes(vec![
+                        "why: Go forbids recursive type aliases (`invalid recursive type`), so an accepted Hybrid program would emit unbuildable Go (issue #3252, GUARANTEES row 13 BUILDABLE)".to_string(),
+                        "fix: declare a named `struct` with a slice/map/chan indirection instead of a self-referential `type` alias".to_string(),
+                    ]),
+                );
+            }
+        }
+    }
+
+    // 2. Structs and enums cannot contain themselves by value (including via [N]T, option[T], or generics).
+    for d in &file.decls {
+        match d {
+            Decl::Struct(s) => {
+                for f in &s.fields {
+                    let subst = HashMap::new();
+                    let mut visiting = HashSet::new();
+                    if ty_has_value_cycle(&f.ty, s.name.as_str(), &subst, &aliases, &structs, &enums, &mut visiting) {
+                        diags.push(
+                            Diagnostic::error(
+                                "HYB-E1002",
+                                path.to_string(),
+                                f.ty.span(),
+                                format!(
+                                    "invalid recursive type `{}`: field `{}` contains `{}` by value (HYB-E1002)",
+                                    s.name, f.name, s.name
+                                ),
+                            )
+                            .with_notes(vec![
+                                "why: Go rejects a struct that embeds itself by value (directly, via `[N]T`, `option[T]`, or generic instantiation) with `invalid recursive type` (issues #1566 / #3252, GUARANTEES row 13 BUILDABLE)".to_string(),
+                                format!("fix: break the value cycle with a slice (`[]{}`), `map`, or `chan`", s.name),
+                            ]),
+                        );
+                    }
+                }
+            }
+            Decl::Enum(e) => {
+                for v in &e.variants {
+                    if let Some(payload) = &v.payload {
+                        let subst = HashMap::new();
+                        let mut visiting = HashSet::new();
+                        if ty_has_value_cycle(payload, e.name.as_str(), &subst, &aliases, &structs, &enums, &mut visiting) {
+                            diags.push(
+                                Diagnostic::error(
+                                    "HYB-E1002",
+                                    path.to_string(),
+                                    payload.span(),
+                                    format!(
+                                        "invalid recursive type `{}`: variant `{}` contains `{}` by value (HYB-E1002)",
+                                        e.name, v.name, e.name
+                                    ),
+                                )
+                                .with_notes(vec![
+                                    "why: Go rejects an enum/struct that embeds itself by value (`invalid recursive type`, issues #1566 / #3252)".to_string(),
+                                    format!("fix: break the value cycle with a slice (`[]{}`), `map`, or `chan`", e.name),
+                                ]),
+                            );
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn split_named_generic(name: &str) -> (&str, Vec<&str>) {
+    if let Some(open) = name.find('[') {
+        if name.ends_with(']') {
+            let base = &name[..open];
+            let inner = &name[open + 1..name.len() - 1];
+            return (base, split_top_level_type_args(inner));
+        }
+    }
+    (name, Vec::new())
+}
+
+fn alias_refers_to(
+    ty: &TypeExpr,
+    target: &str,
+    aliases: &HashMap<&str, &TypeExpr>,
+    structs: &HashMap<&str, &hy_syntax::StructDecl>,
+    enums: &HashMap<&str, &hy_syntax::EnumDecl>,
+    visited: &mut HashSet<String>,
+) -> bool {
+    match ty {
+        TypeExpr::Named { name, .. } => alias_str_refers_to(name, target, aliases, structs, enums, visited),
+        TypeExpr::Pointer { to, .. }
+        | TypeExpr::Slice { elem: to, .. }
+        | TypeExpr::Array { elem: to, .. }
+        | TypeExpr::Chan { elem: to, .. }
+        | TypeExpr::Option { elem: to, .. } => {
+            alias_refers_to(to, target, aliases, structs, enums, visited)
+        }
+        TypeExpr::Map { key, value, .. } => {
+            alias_refers_to(key, target, aliases, structs, enums, visited)
+                || alias_refers_to(value, target, aliases, structs, enums, visited)
+        }
+        TypeExpr::Fn { params, results, .. } => {
+            params.iter().any(|p| alias_refers_to(&p.ty, target, aliases, structs, enums, visited))
+                || results.iter().any(|r| alias_refers_to(r, target, aliases, structs, enums, visited))
+        }
+    }
+}
+
+fn alias_str_refers_to(
+    s: &str,
+    target: &str,
+    aliases: &HashMap<&str, &TypeExpr>,
+    structs: &HashMap<&str, &hy_syntax::StructDecl>,
+    enums: &HashMap<&str, &hy_syntax::EnumDecl>,
+    visited: &mut HashSet<String>,
+) -> bool {
+    let s = s.trim();
+    if s.is_empty() {
+        return false;
+    }
+    if let Some(rest) = s.strip_prefix('*') {
+        return alias_str_refers_to(rest, target, aliases, structs, enums, visited);
+    }
+    if let Some(rest) = s.strip_prefix("[]") {
+        return alias_str_refers_to(rest, target, aliases, structs, enums, visited);
+    }
+    if s.starts_with('[') {
+        if let Some(close) = s.find(']') {
+            return alias_str_refers_to(&s[close + 1..], target, aliases, structs, enums, visited);
+        }
+    }
+    if let Some(rest) = s.strip_prefix("<-chan ").or_else(|| s.strip_prefix("chan<- ")).or_else(|| s.strip_prefix("chan ")) {
+        return alias_str_refers_to(rest, target, aliases, structs, enums, visited);
+    }
+    if let Some(rest) = s.strip_prefix("map[") {
+        // Find matching ']' for key
+        let mut depth = 1usize;
+        for (i, ch) in rest.char_indices() {
+            match ch {
+                '[' => depth += 1,
+                ']' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        let k = &rest[..i];
+                        let v = &rest[i + 1..];
+                        return alias_str_refers_to(k, target, aliases, structs, enums, visited)
+                            || alias_str_refers_to(v, target, aliases, structs, enums, visited);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let (base, args) = split_named_generic(s);
+    if base == target {
+        return true;
+    }
+    if args.iter().any(|a| alias_str_refers_to(a, target, aliases, structs, enums, visited)) {
+        return true;
+    }
+    if !visited.insert(base.to_string()) {
+        return false;
+    }
+    if let Some(rhs) = aliases.get(base) {
+        if alias_refers_to(rhs, target, aliases, structs, enums, visited) {
+            return true;
+        }
+    }
+    if let Some(sd) = structs.get(base) {
+        if sd.fields.iter().any(|f| alias_refers_to(&f.ty, target, aliases, structs, enums, visited)) {
+            return true;
+        }
+    }
+    if let Some(ed) = enums.get(base) {
+        if ed.variants.iter().any(|v| v.payload.as_ref().is_some_and(|p| alias_refers_to(p, target, aliases, structs, enums, visited))) {
+            return true;
+        }
+    }
+    false
+}
+
+fn ty_has_value_cycle(
+    ty: &TypeExpr,
+    target: &str,
+    subst: &HashMap<String, String>,
+    aliases: &HashMap<&str, &TypeExpr>,
+    structs: &HashMap<&str, &hy_syntax::StructDecl>,
+    enums: &HashMap<&str, &hy_syntax::EnumDecl>,
+    visiting: &mut HashSet<String>,
+) -> bool {
+    match ty {
+        TypeExpr::Pointer { .. }
+        | TypeExpr::Slice { .. }
+        | TypeExpr::Map { .. }
+        | TypeExpr::Chan { .. }
+        | TypeExpr::Fn { .. } => false,
+        TypeExpr::Array { elem, .. } | TypeExpr::Option { elem, .. } => {
+            ty_has_value_cycle(elem, target, subst, aliases, structs, enums, visiting)
+        }
+        TypeExpr::Named { name, .. } => {
+            str_has_value_cycle(name, target, subst, aliases, structs, enums, visiting)
+        }
+    }
+}
+
+fn apply_subst_str(s: &str, subst: &HashMap<String, String>) -> String {
+    let s = s.trim();
+    if let Some(rep) = subst.get(s) {
+        return rep.clone();
+    }
+    if let Some(rest) = s.strip_prefix("[]") {
+        return format!("[]{}", apply_subst_str(rest, subst));
+    }
+    if let Some(rest) = s.strip_prefix('*') {
+        return format!("*{}", apply_subst_str(rest, subst));
+    }
+    if s.starts_with('[') {
+        if let Some(close) = s.find(']') {
+            return format!("{}{}", &s[..=close], apply_subst_str(&s[close + 1..], subst));
+        }
+    }
+    if let Some(open) = s.find('[') {
+        if s.ends_with(']') {
+            let base = &s[..open];
+            let inner = &s[open + 1..s.len() - 1];
+            let mapped: Vec<String> = split_top_level_type_args(inner)
+                .into_iter()
+                .map(|a| apply_subst_str(a, subst))
+                .collect();
+            return format!("{}[{}]", base, mapped.join(", "));
+        }
+    }
+    s.to_string()
+}
+
+fn str_has_value_cycle(
+    raw: &str,
+    target: &str,
+    subst: &HashMap<String, String>,
+    aliases: &HashMap<&str, &TypeExpr>,
+    structs: &HashMap<&str, &hy_syntax::StructDecl>,
+    enums: &HashMap<&str, &hy_syntax::EnumDecl>,
+    visiting: &mut HashSet<String>,
+) -> bool {
+    let resolved = apply_subst_str(raw, subst);
+    let s = resolved.trim();
+    if s.starts_with('*')
+        || s.starts_with("[]")
+        || s.starts_with("map[")
+        || s.starts_with("chan ")
+        || s.starts_with("<-chan ")
+        || s.starts_with("chan<- ")
+        || s.starts_with("fn(")
+    {
+        return false;
+    }
+    if s.starts_with('[') {
+        if let Some(close) = s.find(']') {
+            return str_has_value_cycle(&s[close + 1..], target, &HashMap::new(), aliases, structs, enums, visiting);
+        }
+    }
+    let (base, args) = split_named_generic(s);
+    if base == target {
+        return true;
+    }
+    if base == "option" && !structs.contains_key("option") && !enums.contains_key("option") {
+        return args.iter().any(|a| {
+            str_has_value_cycle(a, target, &HashMap::new(), aliases, structs, enums, visiting)
+        });
+    }
+    if !visiting.insert(s.to_string()) {
+        return false;
+    }
+    let found = if let Some(rhs) = aliases.get(base) {
+        ty_has_value_cycle(rhs, target, &HashMap::new(), aliases, structs, enums, visiting)
+    } else if let Some(sd) = structs.get(base) {
+        let mut inner_subst = HashMap::new();
+        for (tp, arg) in sd.type_params.iter().zip(args.iter()) {
+            inner_subst.insert(tp.name.clone(), arg.trim().to_string());
+        }
+        sd.fields.iter().any(|f| {
+            ty_has_value_cycle(&f.ty, target, &inner_subst, aliases, structs, enums, visiting)
+        })
+    } else if let Some(ed) = enums.get(base) {
+        let empty_subst = HashMap::new();
+        ed.variants.iter().any(|v| {
+            v.payload.as_ref().is_some_and(|p| {
+                ty_has_value_cycle(p, target, &empty_subst, aliases, structs, enums, visiting)
+            })
+        })
+    } else {
+        false
+    };
+    visiting.remove(s);
+    found
 }
 
 impl<'a> Collector<'a> {
