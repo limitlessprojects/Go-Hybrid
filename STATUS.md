@@ -1,4 +1,5 @@
 # STATUS (for the human — 15 lines max)
+- Contributor #3125: numeric aliases preserve T2 scalar widths in bindings/conversions; ARM64 Rust 1.99.0/Go 1.26.9: 6 regressions pass, workspace 3299/0 failed, corpus 139/139, differential 47/47+92/92. Hosted CI/review and any award/payment pending.
 
 - Contributor (2026-11-07): runtime Cargo builds now resolve relative `CARGO_TARGET_DIR` from the caller, matching staticlib discovery. Four CLI regressions pass (two failed before); real Cargo smoke passes all four path modes and fresh reuse. Pinned macOS validation on `4cda40a`: workspace 2945/2945, corpus 135/135, differential 45/45 + 90/90 and guards pass. Hosted CI/review pending; see PLAN.md.
 - Contributor (2026-11-07): `hyb build` preserves unmarked/unreadable Go sidecars before compilation; marked outputs remain reusable, while legacy unmarked output requires explicit migration. Six CLI regressions, pinned macOS workspace 2947/2947, corpus 135/135 and differential 45/45 + 90/90 pass. Hosted CI/review pending; see PLAN.md.

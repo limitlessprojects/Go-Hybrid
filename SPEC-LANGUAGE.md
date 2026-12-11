@@ -699,6 +699,10 @@ types** (`struct node { … }`) are nominal. `[TBD]`: Go's `type name T`
 derived-type form (methods on a named primitive) — deferred until the
 differential corpus ports code needing it. [decided: corpus silence]
 
+Numeric aliases (including alias chains and conversion callees) retain the
+underlying scalar width for T2 checks; an alias does not introduce an implicit
+numeric conversion (#3125).
+
 ### 2.11 `result[T, E]` — considered, deferred
 
 **T26 — No first-class `result` type in MVP.** The error model is Go-shaped
