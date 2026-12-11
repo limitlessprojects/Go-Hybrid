@@ -23,6 +23,7 @@ import sys
 from pathlib import Path
 
 TABLE_HEADING = "## The claims table"
+FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 ROW_RE = re.compile(r"^\|\s*(\d+)\s*\|")
 LINK_RE = re.compile(r"\[([^\]]*)\]\((<[^<>\r\n]*>|[^)\s]+)(?:\s+\"[^\"]*\")?\)")
 INLINE_CORPUS_RE = re.compile(r"`(\d{2}-[a-z0-9][a-z0-9-]*(?:\.hy)?)`")
@@ -37,7 +38,19 @@ CHECKED_SUFFIXES = {
 def table_rows(text):
     """Yield (row_number, evidence_cell) for every numeric row of the claims table."""
     in_table = False
+    fence = None
     for line in text.splitlines():
+        delimiter = FENCE_RE.match(line)
+        if delimiter:
+            run, tail = delimiter.groups()
+            if fence is None:
+                if run[0] == "~" or "`" not in tail:
+                    fence = run
+            elif run.startswith(fence) and not tail.strip(" \t"):
+                fence = None
+            continue
+        if fence is not None:
+            continue
         stripped = line.strip()
         if stripped.startswith("## "):
             in_table = stripped.startswith(TABLE_HEADING)
