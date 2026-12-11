@@ -24,12 +24,22 @@ query($cursor: String) {
         number title createdAt updatedAt isDraft
         author { login }
         mergeable mergeStateStatus
-        labels(first: 20) { nodes { name } }
+        labels(first: 20) { nodes { name } pageInfo { hasNextPage endCursor } }
         comments { totalCount }
         commits(last: 1) { nodes { commit {
           statusCheckRollup { state }
         } } }
       }
+    }
+  }
+}
+""" % (REPO_OWNER, REPO_NAME)
+
+LABEL_QUERY = """
+query($number: Int!, $cursor: String!) {
+  repository(owner: "%s", name: "%s") {
+    pullRequest(number: $number) {
+      labels(first: 100, after: $cursor) { nodes { name } pageInfo { hasNextPage endCursor } }
     }
   }
 }
@@ -60,6 +70,26 @@ def gql(query, variables):
             print(f"  retry after err: {ex}", flush=True); time.sleep(10 * (attempt + 1))
     raise SystemExit("GraphQL failed after retries")
 
+def all_label_nodes(pr):
+    page = pr["labels"]
+    nodes = list(page["nodes"])
+    seen = set()
+    number = pr["number"]
+    while page["pageInfo"]["hasNextPage"]:
+        cursor = page["pageInfo"]["endCursor"]
+        if not cursor or cursor in seen:
+            raise SystemExit(f"Invalid label cursor for PR #{number}")
+        seen.add(cursor)
+        result = gql(LABEL_QUERY, {"number": number, "cursor": cursor})
+        if result.get("errors"):
+            raise SystemExit(f"GraphQL label query for PR #{number} failed: {result['errors'][:2]}")
+        followup = result["data"]["repository"]["pullRequest"]
+        if followup is None:
+            raise SystemExit(f"PR #{number} disappeared while reading its labels")
+        page = followup["labels"]
+        nodes.extend(page["nodes"])
+    return nodes
+
 prs, cursor, pages = [], None, 0
 while True:
     d = gql(QUERY, {"cursor": cursor})
@@ -74,6 +104,7 @@ while True:
 
 now = datetime.now(timezone.utc)
 for p in prs:
+    p["labels"] = {"nodes": all_label_nodes(p)}
     p["_age_days"] = round((now - datetime.fromisoformat(p["createdAt"].replace("Z", "+00:00"))).total_seconds() / 86400, 1)
     p["_idle_days"] = round((now - datetime.fromisoformat(p["updatedAt"].replace("Z", "+00:00"))).total_seconds() / 86400, 1)
     cs = p["commits"]["nodes"][0]["commit"] if p["commits"]["nodes"] else None
