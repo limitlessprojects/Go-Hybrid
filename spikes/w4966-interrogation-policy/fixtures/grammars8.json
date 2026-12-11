@@ -1,0 +1,61 @@
+{
+ "name": "grammars8",
+ "source": "PR #4877 RESULTS.md (spikes/w4807-recognizer-probe-pack): eight revisions, each realizing a different three-bit answer code over probes +0, 0, _ . Bit order here: [+0, 0, _] = code digits left to right.",
+ "candidates": [
+  "grammar-000",
+  "grammar-001",
+  "grammar-010",
+  "grammar-011",
+  "grammar-100",
+  "grammar-101",
+  "grammar-110",
+  "grammar-111"
+ ],
+ "tests": [
+  "+0",
+  "0",
+  "_"
+ ],
+ "answers": [
+  [
+   0,
+   0,
+   0
+  ],
+  [
+   0,
+   0,
+   1
+  ],
+  [
+   0,
+   1,
+   0
+  ],
+  [
+   0,
+   1,
+   1
+  ],
+  [
+   1,
+   0,
+   0
+  ],
+  [
+   1,
+   0,
+   1
+  ],
+  [
+   1,
+   1,
+   0
+  ],
+  [
+   1,
+   1,
+   1
+  ]
+ ]
+}
