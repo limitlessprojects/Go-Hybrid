@@ -2924,8 +2924,8 @@ fn main() {
 "#;
     let go = emit(src);
     assert!(
-        go.contains("err := fmt.Errorf(\"%s: %w\", \"opening config\", not_found)"),
-        "expected errors.wrap to lower to fmt.Errorf with msg and err, got:\n{}",
+        go.contains("err := fmt.Errorf(\"%[2]s: %[1]w\", not_found, \"opening config\")"),
+        "expected errors.wrap to lower to fmt.Errorf with err and msg, got:\n{}",
         go
     );
     assert!(
@@ -2953,7 +2953,7 @@ fn wrap_it(err error) error {
 "#;
     let go = emit(src);
     assert!(
-        go.contains("return fmt.Errorf(\"%s: %w\", \"context\", err)"),
+        go.contains("return fmt.Errorf(\"%[2]s: %[1]w\", err, \"context\")"),
         "expected errors.wrap to lower to fmt.Errorf, got:\n{}",
         go
     );
