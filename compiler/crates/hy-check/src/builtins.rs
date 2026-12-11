@@ -718,23 +718,286 @@ impl<'a> Checker<'a> {
         let sa = match &site_sa { Some(s) => s, None => { eff_sa = StateAt::new(st.clone()); &eff_sa } };
         let direct = self.callee_reaches_foreign(sa, Some(span), callee, &[], &[], 0, &mut HashSet::new());
         let name = direct.then(|| args.iter().find_map(|a| self.arg_closure_captured_write(st, &a.value).or_else(|| (!self.closure_bound.is_empty()).then(|| self.arg_closure_captured_write(&sa.st, &a.value)).flatten()).or_else(|| self.expr_escape_root(sa, Some(span), &a.value, 0)))).flatten().or_else(|| self.paired_caller_escape_root(sa, span, callee, args));
-        let Some(name) = name else { return; };
-        self.diags.push(
-            Diagnostic::error(
-                "HYB-E3013",
-                self.path.clone(),
-                span,
-                format!(
-                    "closure writes the captured binding `{name}` and is passed to a foreign Go call — the escape must be explicit (HYB-E3013)"
-                ),
-            )
-            .with_notes(vec![
-                "SPEC-LANGUAGE §8.5 C9: a closure that writes a captured mutable binding and \
-                 escapes into foreign Go code must take `managed(\"...\", \"interop\")` at the call \
-                 site, or the capture must be `const`/non-`may_share`"
-                    .to_string(),
-            ]),
-        );
+        if let Some(name) = name {
+            self.diags.push(
+                Diagnostic::error(
+                    "HYB-E3013",
+                    self.path.clone(),
+                    span,
+                    format!(
+                        "closure writes the captured binding `{name}` and is passed to a foreign Go call — the escape must be explicit (HYB-E3013)"
+                    ),
+                )
+                .with_notes(vec![
+                    "SPEC-LANGUAGE §8.5 C9: a closure that writes a captured mutable binding and \
+                     escapes into foreign Go code must take `managed(\"...\", \"interop\")` at the call \
+                     site, or the capture must be `const`/non-`may_share`"
+                        .to_string(),
+                ]),
+            );
+            return;
+        }
+        if direct && !self.is_sync_foreign_callback_callee(&sa.st, callee) {
+            if let Some(name) = args.iter().find_map(|a| {
+                self.arg_method_value_receiver_outer_write(&sa.st, span, &a.value)
+            }) {
+                self.diags.push(
+                    Diagnostic::error(
+                        "HYB-E3013",
+                        self.path.clone(),
+                        span,
+                        format!(
+                            "method value captures mutable receiver `{name}` which is mutated after escaping into a foreign Go call — the escape must be explicit (HYB-E3013)"
+                        ),
+                    )
+                    .with_notes(vec![
+                        "SPEC-LANGUAGE §8.5 C9: an escaped method value referencing a receiver \
+                         that the enclosing function concurrently mutates is a data race; wrap the \
+                         call in `managed(\"...\", \"interop\")` or avoid mutating `{name}` after escape"
+                            .to_string(),
+                    ]),
+                );
+            }
+        }
+    }
+
+    fn is_sync_foreign_callback_callee(&self, st: &FnState, callee: &Expr) -> bool {
+        let Expr::Field { base, name, .. } = unwrap_parens(callee) else {
+            return false;
+        };
+        let Expr::Ident { name: pkg, .. } = unwrap_parens(base) else {
+            return false;
+        };
+        if self.lookup_binding(st, pkg).is_some() || !self.packages.contains(pkg.as_str()) {
+            return false;
+        }
+        matches!(
+            (pkg.as_str(), name.as_str()),
+            (
+                "sort",
+                "slice"
+                    | "slice_stable"
+                    | "slice_is_sorted"
+                    | "search"
+                    | "find"
+                    | "Slice"
+                    | "SliceStable"
+                    | "SliceIsSorted"
+                    | "Search"
+                    | "Find"
+            ) | (
+                "strings" | "bytes",
+                "map"
+                    | "trim_func"
+                    | "trim_left_func"
+                    | "trim_right_func"
+                    | "index_func"
+                    | "last_index_func"
+                    | "contains_func"
+                    | "fields_func"
+                    | "Map"
+                    | "TrimFunc"
+                    | "TrimLeftFunc"
+                    | "TrimRightFunc"
+                    | "IndexFunc"
+                    | "LastIndexFunc"
+                    | "ContainsFunc"
+                    | "FieldsFunc"
+            ) | ("filepath", "walk" | "walk_dir" | "Walk" | "WalkDir")
+        )
+    }
+
+    fn arg_method_value_receiver_outer_write(
+        &self,
+        st: &FnState,
+        site_span: Span,
+        arg: &Expr,
+    ) -> Option<String> {
+        let mut method_vals: Vec<(&Expr, &str)> = Vec::new();
+        self.collect_arg_method_values(arg, site_span, &mut method_vals);
+        for (base, mname) in method_vals {
+            let b_expr = unwrap_parens_and_move(base);
+            let Some((decl, _, _)) = self.resolve_method_decl(st, b_expr, mname) else {
+                continue;
+            };
+            let is_ptr_recv = decl.receiver.as_ref().is_some_and(|r| r.is_pointer);
+            let base_shape = self.shape_of_expr(st, b_expr);
+            if !is_ptr_recv && !self.may_share_or_unk(&base_shape) {
+                continue;
+            }
+            let Some(root) = b_expr.root_ident() else {
+                continue;
+            };
+            if root == "_" {
+                continue;
+            }
+            if let Some(b) = self.lookup_binding(st, root) {
+                if b.immutable || matches!(b.shape, TypeShape::Chan(_)) {
+                    continue;
+                }
+                if let TypeShape::ForeignOpaque(ty)
+                | TypeShape::OwnHandle(ty)
+                | TypeShape::BorrowHandle(ty) = &b.shape
+                {
+                    if ty.starts_with("sync.") || ty.starts_with("atomic.") {
+                        continue;
+                    }
+                }
+            }
+            if self.enclosing_fn_mutates_after_escape(site_span, root) {
+                return Some(root.to_string());
+            }
+        }
+        None
+    }
+
+    fn collect_arg_method_values<'b>(
+        &'b self,
+        arg: &'b Expr,
+        site_span: Span,
+        out: &mut Vec<(&'b Expr, &'b str)>,
+    ) {
+        match unwrap_parens_and_move(arg) {
+            Expr::Field { base, name, .. } => out.push((base, name.as_str())),
+            Expr::Call { args, .. } => {
+                for a in args {
+                    self.collect_arg_method_values(&a.value, site_span, out);
+                }
+            }
+            Expr::Ident { name, .. } => {
+                if let Some(ef) = self.enclosing_fn(site_span) {
+                    if let Some(eb) = &ef.body {
+                        let mut defs = Vec::new();
+                        let _ = Self::collect_reaching(&eb.stmts, Some(site_span), name, &[], 0, &mut defs);
+                        for (rv, _, _) in defs {
+                            if let Expr::Field { base, name: mn, .. } = unwrap_parens_and_move(rv) {
+                                out.push((base, mn.as_str()));
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn enclosing_fn_mutates_after_escape(&self, site_span: Span, target: &str) -> bool {
+        let Some(ef) = self.enclosing_fn(site_span) else {
+            return false;
+        };
+        let Some(body) = &ef.body else {
+            return false;
+        };
+        let mut enclosing_loops: Vec<Span> = Vec::new();
+        let flat = crate::walk::flatten(body);
+        for (stmt, _) in &flat.stmts {
+            if let Stmt::For { span: lspan, .. } = stmt {
+                if span_contains(*lspan, site_span) {
+                    enclosing_loops.push(*lspan);
+                }
+            }
+        }
+        let is_after_or_loop = |sp: Span| -> bool {
+            if span_contains(site_span, sp) {
+                return false;
+            }
+            let after = sp.start.line > site_span.end.line
+                || (sp.start.line == site_span.end.line && sp.start.col > site_span.end.col);
+            after || enclosing_loops.iter().any(|ls| span_contains(*ls, sp))
+        };
+        for (stmt, _) in &flat.stmts {
+            let sp = stmt.span();
+            let relevant = matches!(stmt, Stmt::Defer { .. }) || is_after_or_loop(sp);
+            if !relevant {
+                continue;
+            }
+            if self.stmt_mutates_binding(stmt, target) {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn stmt_mutates_binding(&self, stmt: &Stmt, target: &str) -> bool {
+        match stmt {
+            Stmt::Assign { targets, .. } => targets.iter().any(|t| place_root(t) == Some(target)),
+            Stmt::Defer { call, .. } => self.expr_mutates_binding(call, target),
+            _ => {
+                let mut calls = Vec::new();
+                crate::walk::own_calls(stmt, &mut calls);
+                calls
+                    .into_iter()
+                    .any(|cr| self.call_mutates_binding(cr.callee, cr.args, target))
+            }
+        }
+    }
+
+    fn expr_mutates_binding(&self, expr: &Expr, target: &str) -> bool {
+        match unwrap_parens_and_move(expr) {
+            Expr::Call { callee, args, .. } => {
+                if self.call_mutates_binding(callee, args, target) {
+                    return true;
+                }
+                if let Expr::FnLit { body, .. } = unwrap_parens_and_move(callee) {
+                    let flat = crate::walk::flatten(body);
+                    return flat
+                        .stmts
+                        .iter()
+                        .any(|(s, _)| self.stmt_mutates_binding(s, target));
+                }
+                false
+            }
+            _ => false,
+        }
+    }
+
+    fn call_mutates_binding(
+        &self,
+        callee: &Expr,
+        args: &[hy_syntax::CallArg],
+        target: &str,
+    ) -> bool {
+        let arg_is_target = |a: &hy_syntax::CallArg| -> bool {
+            unwrap_parens_and_move(&a.value).root_ident() == Some(target)
+        };
+        match unwrap_parens(callee) {
+            Expr::Ident { name, .. }
+                if !self.fns.contains_key(name.as_str())
+                    && matches!(name.as_str(), "delete" | "clear" | "copy" | "append") =>
+            {
+                if args.first().is_some_and(arg_is_target) {
+                    return true;
+                }
+            }
+            Expr::Field { base, name, .. } => {
+                if let Expr::Ident { name: pkg, .. } = unwrap_parens(base) {
+                    if self.packages.contains(pkg.as_str()) || self.known_package(pkg) {
+                        if matches!(
+                            crate::foreign::package_mode(pkg, name),
+                            crate::foreign::CallMode::Mutate | crate::foreign::CallMode::Consume
+                        ) && args.first().is_some_and(arg_is_target)
+                        {
+                            return true;
+                        }
+                        if let Some(idx) = crate::foreign::package_mutated_arg(pkg, name) {
+                            if args.get(idx).is_some_and(arg_is_target) {
+                                return true;
+                            }
+                        }
+                    }
+                }
+                if matches!(
+                    name.as_str(),
+                    "insert" | "remove" | "pop" | "set" | "push_string" | "array_push_string"
+                        | "write" | "finish"
+                ) && unwrap_parens_and_move(base).root_ident() == Some(target)
+                {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+        false
     }
 
     fn is_foreign_escape_callee(&self, st: &FnState, callee: &Expr) -> bool {
