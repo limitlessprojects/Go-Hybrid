@@ -118,7 +118,8 @@ run_example() {
         # Same contract as the standard examples: a non-zero `go run` is a
         # run failure with its output, not an output diff.
         local rc
-        (cd "$ws" && go run . >"$WORK/$name.out" 2>"$WORK/$name.err")
+        # The throwaway consumer module is independent of the caller's go.work.
+        (cd "$ws" && GOWORK=off go run . >"$WORK/$name.out" 2>"$WORK/$name.err")
         rc=$?
         if [ "$rc" -ne 0 ]; then
             note "FAIL $name (run exit $rc)"
