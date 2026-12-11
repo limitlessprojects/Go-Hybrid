@@ -239,5 +239,66 @@ class MultipleCurrentBreakdownTests(_ProblemsMixin, unittest.TestCase):
         self.assertTrue(all("line " in hit for hit in hits))
 
 
+
+
+class StrictVerdictAndEntryBoundaryTests(_ProblemsMixin, unittest.TestCase):
+    """Malformed/duplicate headers, non-files, escaping symlinks, and bad UTF-8 must fail closed."""
+
+    def test_malformed_and_duplicate_verdict_headers_are_rejected(self):
+        cases = (
+            ("hyphenated-unknown", "// EXPECTED-VERDICT: ACCEPT-UNKNOWN\nfn main() {}\n"),
+            ("reject-missing-rule", "// EXPECTED-VERDICT: REJECT\nfn main() {}\n"),
+            ("accept-with-extra-token", "// EXPECTED-VERDICT: ACCEPT bogus\nfn main() {}\n"),
+            (
+                "duplicate-headers",
+                "// EXPECTED-VERDICT: ACCEPT\n// EXPECTED-VERDICT: REJECT A1c\nfn main() {}\n",
+            ),
+        )
+        for label, content in cases:
+            with self.subTest(label=label):
+                files = consistent_tree()
+                files["tests/checker-corpus/f00.hy"] = content
+                tmp, root = make_tree(files)
+                self.addCleanup(tmp.cleanup)
+                problems, _, counts = MOD.collect_problems(root)
+                self.assertEqual(counts["INVALID-VERDICT"], 1)
+                self.assertTrue(
+                    any("malformed or duplicate EXPECTED-VERDICT" in p for p in problems),
+                    problems,
+                )
+
+    def test_directory_named_dot_hy_fails_closed_without_traceback(self):
+        files = consistent_tree()
+        tmp, root = make_tree(files)
+        self.addCleanup(tmp.cleanup)
+        (root / "tests/checker-corpus/subdir.hy").mkdir()
+        problems, _, counts = MOD.collect_problems(root)
+        self.assertEqual(counts["INVALID-ENTRY"], 1)
+        self.assertTrue(any("non-files, escaping symlinks" in p for p in problems), problems)
+
+    def test_escaping_symlink_and_broken_symlink_fail_closed(self):
+        files = consistent_tree()
+        tmp, root = make_tree(files)
+        self.addCleanup(tmp.cleanup)
+        outside = tempfile.TemporaryDirectory(prefix="census-outside-")
+        self.addCleanup(outside.cleanup)
+        ext_file = Path(outside.name) / "external.hy"
+        ext_file.write_text("// EXPECTED-VERDICT: ACCEPT\nfn main() {}\n", encoding="utf-8")
+        (root / "tests/checker-corpus/escape.hy").symlink_to(ext_file)
+        (root / "tests/checker-corpus/broken.hy").symlink_to(root / "does-not-exist.hy")
+        problems, _, counts = MOD.collect_problems(root)
+        self.assertEqual(counts["INVALID-ENTRY"], 2)
+        self.assertTrue(any("non-files, escaping symlinks" in p for p in problems), problems)
+
+    def test_non_utf8_corpus_file_fails_closed_without_traceback(self):
+        files = consistent_tree()
+        tmp, root = make_tree(files)
+        self.addCleanup(tmp.cleanup)
+        (root / "tests/checker-corpus/f00.hy").write_bytes(b"\xff\xfe\x00")
+        problems, _, counts = MOD.collect_problems(root)
+        self.assertEqual(counts["INVALID-ENTRY"], 1)
+        self.assertTrue(any("unreadable UTF-8" in p for p in problems), problems)
+
+
 if __name__ == "__main__":
     unittest.main()
