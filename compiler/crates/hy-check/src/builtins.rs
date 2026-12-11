@@ -854,6 +854,72 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// The captured binding origin of a closure argument, if it writes one.
+    /// Used to seed a returned closure's captured parameter (`trampoline(f)`).
+    fn closure_arg_origin(&self, sa: &StateAt, arg: &Expr) -> Option<Orig> {
+        match unwrap_parens_and_move(arg) {
+            Expr::FnLit { params, results, body, .. } => {
+                self.closure_writes_captured(&sa.st, params, results, body, None)
+            }
+            Expr::Ident { name, .. } => {
+                let resolved = crate::freeze::resolve_alias(&sa.st, name);
+                if let Some((params, results, body)) = sa
+                    .st
+                    .closure_defs
+                    .get(name.as_str())
+                    .or_else(|| sa.st.closure_defs.get(&resolved))
+                {
+                    self.closure_writes_captured(&sa.st, params, results, body, None)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// Resolve a returned closure binding (including alias/reaching chains)
+    /// and hand its params/results/body to `f`. Used by the A5 trampoline seed.
+    fn visit_returned_closure<F: FnMut(&[hy_syntax::Param], &[hy_syntax::FnResult], &hy_syntax::Block)>(
+        &self,
+        r_sa: &StateAt,
+        ef: &hy_syntax::FnDecl,
+        rspan: Span,
+        name: &str,
+        depth: usize,
+        f: &mut F,
+    ) -> bool {
+        if depth > 8 {
+            return false;
+        }
+        if let Some((rp, rr, rb)) = r_sa.st.closure_defs.get(name) {
+            f(rp, rr, rb);
+            return true;
+        }
+        let resolved = crate::freeze::resolve_alias(&r_sa.st, name);
+        if resolved.as_str() != name {
+            return self.visit_returned_closure(r_sa, ef, rspan, &resolved, depth + 1, f);
+        }
+        let Some(eb) = &ef.body else { return false; };
+        let mut defs = Vec::new();
+        let _ = Self::collect_reaching(&eb.stmts, Some(rspan), name, &[], 0, &mut defs);
+        for (v, _, _) in defs {
+            match unwrap_parens_and_move(v) {
+                Expr::FnLit { params, results, body, .. } => {
+                    f(params, results, body);
+                    return true;
+                }
+                Expr::Ident { name: n, .. } => {
+                    if self.visit_returned_closure(r_sa, ef, rspan, n, depth + 1, f) {
+                        return true;
+                    }
+                }
+                _ => {}
+            }
+        }
+        false
+    }
+
     fn arg_closure_captured_write(&self, st: &FnState, arg: &Expr) -> Option<String> {
         match unwrap_parens_and_move(arg) {
             Expr::FnLit {
@@ -1152,6 +1218,50 @@ impl<'a> Checker<'a> {
                         if !values.is_empty() {
                             let (rv, rp) = if values.len() == 1 && results.len() > 1 && matches!(proj.first(), Some(Proj::Tuple(_))) { (&values[0], proj) } else { let Some(v) = values.get(t_idx) else { continue }; (v, sub_proj) };
                             if let (None, Expr::Ident { name, .. }) = (decl_recv, unwrap_parens_and_move(rv)) { if let Some((i, _)) = params.iter().enumerate().find(|(_, p)| r_sa.lookup_orig(self, name).contains(&(p.name.clone(), p.span))) { if let Some(a) = args.get(i) { self.expr_method_escape(sa, cspan, &a.value, rp, dep + 1, octx, seen, out); } continue; } }
+                            // A returned closure that calls a *parameter* (a
+                            // trampoline) captures the call-site argument's
+                            // origins, not the trampoline's own locals. Seed
+                            // those parameter origins before walking the
+                            // returned body; otherwise `f()` resolves to
+                            // `EscapeHit::Param("f")` with no frame and the
+                            // capture write is dropped (#4381 residual).
+                            let mut analyze_returned = |rp: &[hy_syntax::Param], rr: &[hy_syntax::FnResult], rb: &hy_syntax::Block| {
+                                let (so, st_f, es, frs) = octx.unwrap_or((&[], false, None, &[]));
+                                let mut fsc = HashMap::new();
+                                let mut fso = so.to_vec();
+                                let mut fargs = Vec::new();
+                                for (i, p) in params.iter().enumerate() {
+                                    if let Some(a) = args.get(i) {
+                                        let mapped = if matches!(self.shape_of_type(&p.ty), TypeShape::Closure) {
+                                            self.closure_arg_origin(sa, &a.value)
+                                        } else {
+                                            let mut os = Vec::new();
+                                            self.collect_shared_origins(sa, &a.value, &mut os);
+                                            os.into_iter().next()
+                                        };
+                                        if let Some(orig) = mapped {
+                                            fsc.insert(p.name.clone(), Some((orig.clone(), false)));
+                                            fso.push(((p.name.clone(), p.span), orig));
+                                        }
+                                        fargs.push((p.name.clone(), a.value.clone()));
+                                    }
+                                }
+                                let mut nfr = frs.to_vec();
+                                nfr.push(CallerFrame { args: fargs, sa: sa.clone(), esc_span: es, seed_origins: so.to_vec(), strict: st_f, is_decl: false });
+                                let seed = (fsc, dep + 1, es.unwrap_or(cfn_sp), fso, st_f, r_sa.clone(), nfr);
+                                if let Some(hit) = self.closure_writes_captured(&r_sa.st, rp, rr, rb, Some(seed)) {
+                                    push_hit(out, EscapeHit::Root(hit));
+                                }
+                            };
+                            if let Expr::FnLit { params: rp, results: rr, body: rb, .. } = unwrap_parens_and_move(rv) {
+                                analyze_returned(rp, rr, rb);
+                                continue;
+                            }
+                            if let Expr::Ident { name, .. } = unwrap_parens_and_move(rv) {
+                                if self.visit_returned_closure(&r_sa, ef, *rspan, name, 0, &mut analyze_returned) {
+                                    continue;
+                                }
+                            }
                             self.expr_method_escape(&r_sa, Some(*rspan), rv, rp, dep + 1, None, &mut HashSet::new(), &mut chits);
                         } else if let Some(rn) = results.get(t_idx).and_then(|r| r.name.as_deref()) { self.flow_var_in_fn(&r_sa, ef, *rspan, rn, sub_proj, dep + 1, None, &mut HashSet::new(), &mut chits); }
                         for hit in chits { match hit {
