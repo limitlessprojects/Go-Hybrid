@@ -51,6 +51,23 @@ class CheckClaimsLinksTest(unittest.TestCase):
         self.assertEqual(report["refs"], 2)
         self.assertEqual(report["issues"], [])
 
+    def test_numbered_reference_requires_a_corpus_file(self):
+        corpus = self.root / "tests" / "checker-corpus"
+        corpus.rename(self.root / "original-corpus")
+        (self.root / "GUARANTEES.md").write_text(
+            "## The claims table\n| 1 | task | checker | claim | corpus 16 |\n",
+            encoding="utf-8",
+        )
+        for situation in ("absent corpus directory", "matching directory instead of file"):
+            with self.subTest(situation=situation):
+                if situation == "matching directory instead of file":
+                    (corpus / "16-move.hy").mkdir(parents=True)
+                result = self.run_tool()
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertEqual(json.loads(result.stdout)["issues"], [
+                    {"row": 1, "kind": "missing-corpus-number", "target": "16"}
+                ])
+
     def test_missing_file_is_reported(self):
         (self.root / "tests" / "checker-corpus" / "15-good.hy").unlink()
         result = self.run_tool()
