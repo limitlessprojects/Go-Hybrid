@@ -88,8 +88,8 @@ def scan_file(path):
         # An unterminated `<<<<<<<` is still a marker that must not ship.
         if open_start is not None:
             hits.append(open_start)
-    except (UnicodeDecodeError, OSError):
-        return []
+    except (UnicodeDecodeError, OSError) as e:
+        return [(0, f"<unreadable file: {e}>")]
     return hits
 
 
@@ -121,8 +121,8 @@ def scan_workflow_file(path):
                 if TOP_LEVEL_KEY_RE.match(stripped):
                     continue
                 hits.append((n, stripped))
-    except (UnicodeDecodeError, OSError):
-        return []
+    except (UnicodeDecodeError, OSError) as e:
+        return [(0, f"<unreadable workflow file: {e}>")]
     return hits
 
 
@@ -140,7 +140,10 @@ def scan(root):
     `kind` is "marker" for a conflict block or "workflow" for a column-zero
     line that cannot parse as workflow YAML.
     """
-    for dirpath, dirnames, filenames in os.walk(root):
+    def _onerror(e):
+        raise e
+
+    for dirpath, dirnames, filenames in os.walk(root, onerror=_onerror):
         dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
         for fn in filenames:
             full = os.path.join(dirpath, fn)
@@ -159,7 +162,16 @@ def main():
     if not os.path.isdir(args.root):
         print(f"usage error: {args.root} is not a directory", file=sys.stderr)
         return 2
-    found = list(scan(args.root))
+    try:
+        os.listdir(args.root)
+    except OSError as e:
+        print(f"usage error: cannot read {args.root}: {e}", file=sys.stderr)
+        return 2
+    try:
+        found = list(scan(args.root))
+    except OSError as e:
+        print(f"usage error: cannot read {args.root}: {e}", file=sys.stderr)
+        return 2
     if not found:
         print("conflict markers: none")
         return 0

@@ -258,3 +258,30 @@ class CliTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WorkflowUnreadableHardeningTests(unittest.TestCase):
+    def test_non_utf8_workflow_fails_closed(self):
+        with tempfile.TemporaryDirectory() as td:
+            wf_dir = os.path.join(td, ".github", "workflows")
+            os.makedirs(wf_dir)
+            wf = os.path.join(wf_dir, "ci.yml")
+            with open(wf, "wb") as f:
+                f.write(b"name: ci\n\xff\xfe\n")
+            hits = MOD.scan_workflow_file(wf)
+            self.assertEqual(len(hits), 1)
+            self.assertIn("unreadable workflow file", hits[0][1])
+
+    def test_unreadable_workflow_dir_entry_fails_cli(self):
+        with tempfile.TemporaryDirectory() as td:
+            wf_dir = os.path.join(td, ".github", "workflows")
+            os.makedirs(wf_dir)
+            wf = os.path.join(wf_dir, "bad.yml")
+            with open(wf, "wb") as f:
+                f.write(b"\xff\xfe")
+            r = subprocess.run(
+                [sys.executable, "tools/check_conflict_markers.py", "--root", td],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("workflow structure:", r.stderr)
