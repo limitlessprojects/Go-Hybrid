@@ -1244,6 +1244,26 @@ impl<'a> Collector<'a> {
         }
     }
 
+    /// Resolve a surface type spelling through `type` aliases until it stops
+    /// changing, so `mymap` and `map[string]int` compare by their underlying
+    /// spelling. Robust against alias-of-alias; leaves non-alias spellings
+    /// untouched.
+    fn resolve_type_spelling(&self, s: &str) -> String {
+        let mut cur = s.trim().to_string();
+        for _ in 0..8 {
+            let base = Checker::base_named_type_str(&cur).to_string();
+            let Some(ty) = self.ck.type_aliases.get(base.as_str()) else {
+                break;
+            };
+            let rendered = self.ck.resolve_type_alias(ty).render();
+            if rendered == cur {
+                break;
+            }
+            cur = rendered;
+        }
+        cur
+    }
+
     /// Returns the type parameter name if `e` statically evaluates to an in-scope generic type parameter.
     fn expr_type_param(&self, e: &Expr) -> Option<String> {
         let bare = unwrap_parens(e);
@@ -4863,20 +4883,34 @@ impl<'a> Collector<'a> {
                     };
                     let container_or_alias_mismatch = match (&got_type_name, &want, &got) {
                         (Some(gname), OpKind::Chan(_), OpKind::Chan(_))
-                        | (Some(gname), OpKind::Map(_, _), OpKind::Map(_, _))
                         | (Some(gname), OpKind::Slice(_), OpKind::Slice(_))
                         | (Some(gname), OpKind::Pointer(_), OpKind::Pointer(_))
                         | (Some(gname), OpKind::Array(_), OpKind::Array(_)) => {
-                            // A map literal types itself `map[K]V`; a field
-                            // spelled with a *named* map type accepts it
-                            // (unnamed→named assignability), so only two
-                            // concrete `map[…]` spellings are compared.
-                            let both_literal_maps =
-                                field_type_name.starts_with("map[") && gname.starts_with("map[");
                             if field_type_name == gname.as_str()
                                 || is_generic_ty(field_type_name)
                                 || is_generic_ty(gname)
-                                || (matches!(&want, OpKind::Map(_, _)) && !both_literal_maps)
+                            {
+                                false
+                            } else {
+                                true
+                            }
+                        }
+                        (Some(gname), OpKind::Map(_, _), OpKind::Map(_, _)) => {
+                            // #5310 + falsifier: compare the *resolved* spelling,
+                            // not the surface name. Hybrid spells every named
+                            // type as an alias (`type m = map[K]V`), so a field
+                            // declared `m` and a literal written `map[K]V` must
+                            // be judged by the alias target -- otherwise the
+                            // width-blind `OpKind::Int` lets `map[string]byte`
+                            // through a `map[string]int` field.
+                            let resolved_field = self.resolve_type_spelling(field_type_name);
+                            let resolved_got = self.resolve_type_spelling(gname);
+                            let both_literal_maps =
+                                resolved_field.starts_with("map[") && resolved_got.starts_with("map[");
+                            if resolved_field == resolved_got
+                                || is_generic_ty(field_type_name)
+                                || is_generic_ty(gname)
+                                || !both_literal_maps
                             {
                                 false
                             } else {
