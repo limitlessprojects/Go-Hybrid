@@ -247,7 +247,9 @@ def registered_patterns(workflow_text):
 
 
 def is_registered_discover(name, patterns):
-    return any(fnmatch.fnmatch(name, pattern) for pattern in patterns)
+    # unittest discovery on Linux CI matches filename case exactly.  fnmatch()
+    # normalizes case on Windows, falsely registering tests CI will not run.
+    return any(fnmatch.fnmatchcase(name, pattern) for pattern in patterns)
 
 
 def is_reached_discover(root, relpath, start, pattern):

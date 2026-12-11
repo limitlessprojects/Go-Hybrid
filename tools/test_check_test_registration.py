@@ -143,6 +143,22 @@ class RegistrationTests(unittest.TestCase):
             "tools/test_job_artifacts.py", "tools/test_job_cli.py", "tools/test_job_payload.py"])
         self.assertEqual(guard.unregistered(root, text), [])
 
+    def test_discover_case_mismatch_is_not_registered(self):
+        # GitHub Actions' Linux runner matches discovery patterns case-sensitively.
+        # Windows fnmatch.fnmatch() would otherwise normalize both names.
+        workflow = "python3 -m unittest discover -s tools -p test_audit.py\n"
+        root, text = self.build(workflow, ["tools/test_Audit.py"])
+        missing = guard.unregistered(root, text)
+        self.assertEqual([rel for rel, _ in missing], ["tools/test_Audit.py"])
+
+    def test_discover_case_sensitive_glob_and_exact_positive(self):
+        self.assertFalse(guard.is_registered_discover(
+            "test_Parser.py", ["test_parser.py"]))
+        self.assertFalse(guard.is_registered_discover(
+            "test_Audit.py", ["test_a*.py"]))
+        self.assertTrue(guard.is_registered_discover(
+            "test_audit.py", ["test_a*.py"]))
+
     def test_unregistered_suite_is_detected(self):
         workflow = "          python3 -m unittest discover -s tools -p test_job_cli.py -v\n"
         root, text = self.build(workflow, ["tools/test_job_cli.py", "tools/test_job_payload.py"])
