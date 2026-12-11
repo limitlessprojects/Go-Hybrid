@@ -167,6 +167,28 @@ pub(crate) fn package_mutated_arg(pkg: &str, method: &str) -> Option<usize> {
     }
 }
 
+/// First argument index from which a variadic package-level call mutates every
+/// subsequent destination argument IN PLACE (e.g. Go's `fmt.Scan*`/`Sscan*`/`Fscan*`
+/// family writes into every trailing pointer destination).
+pub(crate) fn package_mutated_args_from(pkg: &str, method: &str) -> Option<usize> {
+    match (pkg, method) {
+        ("fmt", "scan" | "scanln" | "Scan" | "Scanln") => Some(0),
+        (
+            "fmt",
+            "scanf" | "sscan" | "sscanln" | "fscan" | "fscanln" | "Scanf" | "Sscan" | "Sscanln"
+            | "Fscan" | "Fscanln",
+        ) => Some(1),
+        ("fmt", "sscanf" | "fscanf" | "Sscanf" | "Fscanf") => Some(2),
+        _ => None,
+    }
+}
+
+/// True iff argument `idx` of `pkg.method(...)` is mutated in place.
+pub(crate) fn package_mutates_arg(pkg: &str, method: &str, idx: usize) -> bool {
+    package_mutated_arg(pkg, method) == Some(idx)
+        || package_mutated_args_from(pkg, method).is_some_and(|start| idx >= start)
+}
+
 /// Result shape of a package-level call (for defines / loop variables).
 pub(crate) fn package_result(pkg: &str, method: &str) -> TypeShape {
     match (pkg, method) {
