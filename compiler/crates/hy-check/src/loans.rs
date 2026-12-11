@@ -9853,15 +9853,47 @@ impl<'a> Checker<'a> {
             ..
         } = callee
         {
-            let recv_base = match self.shape_of_expr(st, base) {
-                TypeShape::Struct(Some(s)) => Some(s),
-                TypeShape::Pointer(inner) => match *inner {
-                    TypeShape::Struct(Some(s)) => Some(s),
+            let base_shape = self.shape_of_expr(st, base);
+            let recv_base = match &base_shape {
+                TypeShape::Struct(Some(s)) => Some(s.clone()),
+                TypeShape::Pointer(inner) => match &**inner {
+                    TypeShape::Struct(Some(s)) => Some(s.clone()),
                     _ => None,
                 },
                 _ => None,
             };
-            if let Some(rname) = recv_base {
+            if self.is_prelude_set_shape(&base_shape)
+                && matches!(method_name.as_str(), "insert" | "remove")
+            {
+                let recv_const = base
+                    .root_ident()
+                    .filter(|root| !declared.contains(*root))
+                    .and_then(|root| {
+                        self.const_write_root(
+                            st,
+                            &Place {
+                                kind: PlaceKind::Ident(root.to_string()),
+                                span: base.span(),
+                            },
+                        )
+                    })
+                    .or_else(|| self.const_arg_root(st, base, declared))
+                    .or_else(|| {
+                        let base_inner = crate::model::unwrap_parens(base);
+                        let (roots, const_roots) =
+                            self.collect_ref_and_callee_const_roots(st, base_inner);
+                        self.find_const_write_in_roots(
+                            st,
+                            &roots,
+                            &const_roots,
+                            base.span(),
+                            Some(declared),
+                        )
+                    });
+                if let Some(const_name) = recv_const {
+                    hits.push((const_name, base.span()));
+                }
+            } else if let Some(rname) = recv_base {
                 let rbase = Self::base_named_type_str(&rname).to_string();
                 if let Some(decl) = self
                     .method_decls
@@ -9902,14 +9934,12 @@ impl<'a> Checker<'a> {
                 }
             } else if method_name == "pop"
                 && cr.args.is_empty()
-                && (matches!(
-                    self.shape_of_expr(st, base),
-                    TypeShape::Slice(_) | TypeShape::Unknown
-                ) || matches!(
-                    self.shape_of_expr(st, base),
-                    TypeShape::Pointer(ref inner)
-                        if matches!(**inner, TypeShape::Slice(_) | TypeShape::Unknown)
-                ))
+                && (matches!(base_shape, TypeShape::Slice(_) | TypeShape::Unknown)
+                    || matches!(
+                        base_shape,
+                        TypeShape::Pointer(ref inner)
+                            if matches!(**inner, TypeShape::Slice(_) | TypeShape::Unknown)
+                    ))
             {
                 let recv_const = base
                     .root_ident()
@@ -12238,6 +12268,176 @@ fn main() {
         assert!(
             check_codes(src_const_alias).iter().any(|c| c == "HYB-E3006"),
             "expected HYB-E3006 when mutating slice alias y := xs followed by [0] on next line"
+        );
+    }
+
+    #[test]
+    fn const_set_insert_and_remove_enforce_e3006() {
+        let cases = [
+            (
+                "file-level const set .insert in task race shape",
+                "\
+const s = set[int]{}
+
+fn worker(done chan bool) {
+    for i in 0..10 {
+        _ = s.contains(i)
+    }
+    done <- true
+}
+
+fn main() {
+    done := make(chan bool, 1)
+    task worker(done)
+    for i in 0..10 {
+        _ = s.insert(i)
+    }
+    <-done
+}
+",
+            ),
+            (
+                "file-level const set .remove",
+                "\
+const s = set[int]{}
+
+fn main() {
+    s.remove(1)
+}
+",
+            ),
+            (
+                "const struct field set .insert",
+                "\
+struct bag {
+    seen set[int]
+}
+
+const b = bag{seen: set[int]{}}
+
+fn main() {
+    _ = b.seen.insert(1)
+}
+",
+            ),
+            (
+                "const struct field set .remove",
+                "\
+struct bag {
+    seen set[int]
+}
+
+const b = bag{seen: set[int]{}}
+
+fn main() {
+    b.seen.remove(1)
+}
+",
+            ),
+            (
+                "local alias of const set .insert",
+                "\
+const s = set[int]{}
+
+fn main() {
+    a := s
+    _ = a.insert(1)
+}
+",
+            ),
+            (
+                "closure capturing const set .insert",
+                "\
+const s = set[int]{}
+
+fn main() {
+    f := fn() {
+        _ = s.insert(1)
+    }
+    f()
+}
+",
+            ),
+            (
+                "local const set .insert",
+                "\
+fn main() {
+    const s = set[int]{}
+    _ = s.insert(1)
+}
+",
+            ),
+            (
+                "type alias of const set .insert",
+                "\
+type int_set = set[int]
+
+const s = int_set{}
+
+fn main() {
+    _ = s.insert(1)
+}
+",
+            ),
+            (
+                "const map of sets index .insert",
+                "\
+const m = map[string]set[int]{}
+
+fn main() {
+    _ = m[\"k\"].insert(1)
+}
+",
+            ),
+            (
+                "const slice of sets index .insert",
+                "\
+const xs = []set[int]{set[int]{}}
+
+fn main() {
+    _ = xs[0].insert(1)
+}
+",
+            ),
+            (
+                "interprocedural helper mutating const set",
+                "\
+const s = set[int]{}
+
+fn add_one(x set[int]) {
+    _ = x.insert(1)
+}
+
+fn main() {
+    add_one(s)
+}
+",
+            ),
+        ];
+
+        for (label, src) in cases {
+            let codes = check_codes(src);
+            assert!(
+                codes.iter().any(|c| c == "HYB-E3006"),
+                "expected HYB-E3006 for {label}, got {codes:?}"
+            );
+        }
+
+        let src_readonly_ok = "\
+const s = set[int]{}
+
+fn main() {
+    _ = s.contains(1)
+    _ = s.len()
+    m := set[int]{}
+    _ = m.insert(1)
+    m.remove(1)
+}
+";
+        let ok_codes = check_codes(src_readonly_ok);
+        assert!(
+            ok_codes.is_empty(),
+            "expected read-only const set queries and mutable local set writes to pass, got {ok_codes:?}"
         );
     }
 }
