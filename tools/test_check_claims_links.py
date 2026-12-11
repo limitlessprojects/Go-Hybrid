@@ -7,6 +7,20 @@ from pathlib import Path
 
 TOOL = Path(__file__).resolve().parent / "check_claims_links.py"
 
+def strip_trailing_pipes(text):
+    return "\n".join(
+        line[:-1].rstrip() if line.strip().endswith("|") else line
+        for line in text.splitlines()
+    ) + "\n"
+
+
+def strip_leading_pipes(text):
+    return "\n".join(
+        line[1:] if line.strip().startswith("|") else line
+        for line in text.splitlines()
+    ) + "\n"
+
+
 CLAIMS = """# GUARANTEES
 
 ## The claims table
@@ -157,6 +171,72 @@ class CheckClaimsLinksTest(unittest.TestCase):
                 self.assertFalse(report["ok"])
                 self.assertEqual(report["rows"], 0)
                 self.assertIn("no-claims-rows", [i["kind"] for i in report["issues"]])
+
+    def test_all_four_border_pipe_combinations_check_every_link(self):
+        stripped_trailing = strip_trailing_pipes(CLAIMS)
+        variants = (
+            ("leading+trailing", CLAIMS),
+            ("trailing-only", strip_leading_pipes(CLAIMS)),
+            ("leading-only", stripped_trailing),
+            ("none", strip_leading_pipes(stripped_trailing)),
+        )
+        for label, claims in variants:
+            with self.subTest(label=label):
+                (self.root / "GUARANTEES.md").write_text(claims, encoding="utf-8")
+                result = self.run_tool()
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                report = json.loads(result.stdout)
+                self.assertEqual(report["rows"], 2)
+                self.assertEqual(report["links"], 4)
+                self.assertEqual(report["refs"], 2)
+                self.assertEqual(report["issues"], [])
+
+    def test_missing_file_reported_without_closing_pipe(self):
+        (self.root / "GUARANTEES.md").write_text(
+            strip_trailing_pipes(CLAIMS), encoding="utf-8")
+        (self.root / "tests" / "checker-corpus" / "15-good.hy").unlink()
+        result = self.run_tool()
+        self.assertEqual(result.returncode, 1)
+        report = json.loads(result.stdout)
+        self.assertEqual([i["kind"] for i in report["issues"]], ["missing"])
+        self.assertIn("15-good.hy", report["issues"][0]["target"])
+        self.assertEqual(report["issues"][0]["row"], 1)
+
+    def test_missing_file_reported_without_leading_pipe(self):
+        (self.root / "GUARANTEES.md").write_text(
+            strip_leading_pipes(CLAIMS), encoding="utf-8")
+        (self.root / "tests" / "checker-corpus" / "15-good.hy").unlink()
+        result = self.run_tool()
+        self.assertEqual(result.returncode, 1)
+        report = json.loads(result.stdout)
+        self.assertEqual([i["kind"] for i in report["issues"]], ["missing"])
+        self.assertEqual(report["issues"][0]["row"], 1)
+
+    def test_mixed_border_table_reports_missing_link_on_the_right_row(self):
+        no_closing = strip_trailing_pipes(CLAIMS)
+        (self.root / "GUARANTEES.md").write_text(
+            no_closing.replace("](tests/checker-corpus/15-good.hy)", "](gates-G2.md)"),
+            encoding="utf-8")
+        (self.root / "tests" / "checker-corpus" / "15-good.hy").unlink()
+        result = self.run_tool()
+        self.assertEqual(result.returncode, 1)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["rows"], 2)
+        self.assertEqual(report["links"], 4)
+        self.assertEqual([i["kind"] for i in report["issues"]], ["missing"])
+        self.assertEqual(report["issues"][0]["row"], 1)
+        self.assertEqual(report["issues"][0]["target"], "gates-G2.md")
+
+    def test_row_number_parsed_when_leading_pipe_is_absent(self):
+        (self.root / "GUARANTEES.md").write_text(
+            strip_leading_pipes(CLAIMS), encoding="utf-8")
+        (self.root / "tests" / "checker-corpus" / "01-bad.hy").unlink()
+        result = self.run_tool()
+        self.assertEqual(result.returncode, 1)
+        report = json.loads(result.stdout)
+        self.assertEqual([i["kind"] for i in report["issues"]], ["missing"])
+        self.assertEqual(report["issues"][0]["row"], 1)
+        self.assertEqual(report["issues"][0]["target"], "tests/checker-corpus/01-bad.hy")
 
 
 if __name__ == "__main__":
