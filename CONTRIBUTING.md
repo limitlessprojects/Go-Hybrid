@@ -34,6 +34,16 @@ Repro culture: every behavior change ships with a test that fails without
 it. Tests are never weakened to pass. See [AGENTS.md](AGENTS.md) for how
 the repo runs.
 
+### Check the active file in VS Code
+
+With `hyb` on your PATH, copy [the example task](docs/editors/vscode-tasks.json)
+to `.vscode/tasks.json` in your workspace. If you already have tasks, append
+the entry to your existing `tasks` array. Open a saved `.hy` file, choose
+**Tasks: Run Test Task** from the Command Palette and select **Hybrid: check
+active file**. Errors and warnings appear in the Problems panel with their
+Hybrid codes. Select a problem to jump to its source line. The task terminal
+shows the compiler's exact column, notes and suggested fixes.
+
 ## Pull requests
 
 1. Small and focused beats large and sweeping.
