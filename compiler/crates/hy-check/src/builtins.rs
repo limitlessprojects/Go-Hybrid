@@ -954,7 +954,7 @@ impl<'a> Checker<'a> {
         match unwrap_parens(callee) {
             Expr::Ident { name, .. } if !sc.contains_key(name.as_str()) && !self.fns.contains_key(name.as_str()) && matches!(name.as_str(), "delete" | "clear" | "copy") => return args.first().and_then(|a| ref_of(&a.value)),
             Expr::Field { base, name, .. } => {
-                if let Expr::Ident { name: pkg, .. } = unwrap_parens(base) { if !sc.contains_key(pkg.as_str()) && self.lookup_binding(&sa.st, pkg).is_none() && (self.packages.contains(pkg.as_str()) || self.known_package(pkg)) { return if matches!(crate::foreign::package_mode(pkg, name), crate::foreign::CallMode::Mutate | crate::foreign::CallMode::Consume) { args.first().and_then(|a| ref_of(&a.value)) } else { crate::foreign::package_mutated_arg(pkg, name).and_then(|idx| args.get(idx)).and_then(|a| ref_of(&a.value)) }; } }
+                if let Expr::Ident { name: pkg, .. } = unwrap_parens(base) { if !sc.contains_key(pkg.as_str()) && self.lookup_binding(&sa.st, pkg).is_none() && (self.packages.contains(pkg.as_str()) || self.known_package(pkg)) { return if matches!(crate::foreign::package_mode(pkg, name), crate::foreign::CallMode::Mutate | crate::foreign::CallMode::Consume) { args.first().and_then(|a| ref_of(&a.value)) } else { crate::foreign::package_mutated_arg(pkg, name).and_then(|idx| args.get(idx)).and_then(|a| { let v = unwrap_parens_and_move(&a.value); ref_of(crate::model::as_addr_of(v).unwrap_or(v)) }) }; } }
                 if matches!(name.as_str(), "insert" | "remove" | "pop" | "set" | "push_string" | "array_push_string" | "write" | "finish") { return ref_of(unwrap_parens(base)); }
             }
             _ => {}

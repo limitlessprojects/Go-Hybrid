@@ -163,6 +163,31 @@ pub(crate) fn package_mutated_arg(pkg: &str, method: &str) -> Option<usize> {
         ) => Some(0),
         ("io", "read_full" | "read_at_least" | "ReadFull" | "ReadAtLeast") => Some(1),
         ("io", "copy_buffer" | "CopyBuffer") => Some(2),
+        ("hex" | "encoding/hex", "decode" | "Decode") => Some(0),
+        ("json" | "encoding/json", "unmarshal" | "Unmarshal") => Some(1),
+        (
+            "strconv",
+            "append_int"
+            | "append_uint"
+            | "append_bool"
+            | "append_float"
+            | "append_quote"
+            | "append_quote_to_ascii"
+            | "append_quote_to_graphic"
+            | "append_quote_rune"
+            | "append_quote_rune_to_ascii"
+            | "append_quote_rune_to_graphic"
+            | "AppendInt"
+            | "AppendUint"
+            | "AppendBool"
+            | "AppendFloat"
+            | "AppendQuote"
+            | "AppendQuoteToASCII"
+            | "AppendQuoteToGraphic"
+            | "AppendQuoteRune"
+            | "AppendQuoteRuneToASCII"
+            | "AppendQuoteRuneToGraphic",
+        ) => Some(0),
         _ => None,
     }
 }
