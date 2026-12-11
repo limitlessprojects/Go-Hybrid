@@ -54,11 +54,8 @@ def table_rows(text):
         yield int(match.group(1)), "|".join(cells[5:-1]).strip()
 
 
-def is_checkable(target):
-    if not target or target.startswith(("#", "http://", "https://", "mailto:")):
-        return False
-    path = target.split("#", 1)[0]
-    if not path:
+def is_checkable(path):
+    if not path or path.startswith(("http://", "https://", "mailto:")):
         return False
     return "/" in path or Path(path).suffix.lower() in CHECKED_SUFFIXES
 
@@ -101,10 +98,11 @@ def check(root):
             # Angle-delimited Markdown destinations may contain spaces or parentheses.
             if target.startswith("<") and target.endswith(">"):
                 target = target[1:-1]
-            if not is_checkable(target):
+            # GitHub source-line links use ?plain=1#L14 after the filename.
+            path = re.split(r"[?#]", target, maxsplit=1)[0]
+            if not is_checkable(path):
                 continue
             links += 1
-            path = target.split("#", 1)[0]
             resolved = root / path
             if not resolved.is_file():
                 issues.append({"row": row_number, "kind": "missing", "target": path})
