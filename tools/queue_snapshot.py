@@ -63,7 +63,10 @@ def gql(query, variables):
 prs, cursor, pages = [], None, 0
 while True:
     d = gql(QUERY, {"cursor": cursor})
-    if d.get("errors"): print("GraphQL errors:", d["errors"][:2]); break
+    if d.get("errors"):
+        # The caller can fall back to a previous survey on a nonzero exit.
+        # Even a response containing data may describe only part of this page.
+        raise SystemExit(f"GraphQL survey failed on page {pages + 1}: {d['errors'][:2]}")
     conn = d["data"]["repository"]["pullRequests"]
     prs.extend(conn["nodes"])
     pages += 1

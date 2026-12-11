@@ -29,6 +29,7 @@ jobs:
           # workflow unparseable and take every run (and every PR) down.
           python3 tools/check_conflict_markers.py
           python3 -m unittest discover -s tools -p test_check_conflict_markers.py -v
+          python3 -m unittest discover -s tools -p test_queue_snapshot.py -v
           # GUARANTEES.md is rendered from guarantees.json (issue #710): this fails
           # closed on a row whose rule is gone, a fixture whose EXPECTED-VERDICT
           # contradicts the row that pins it, a scoped rule in no row, an evidence
