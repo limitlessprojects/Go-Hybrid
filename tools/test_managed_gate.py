@@ -480,6 +480,66 @@ gate.main()
             self.assertNotIn(f'{prog_a}:1', saved)
             self.assertEqual(saved.get('unrelated.hy:10'), block('unrelated_stay'))
 
+    def test_audit_checker_oserror_and_timeout_fail_closed(self):
+        for exc in (FileNotFoundError('missing hyb'), subprocess.TimeoutExpired(['hyb'], 120)):
+            with self.subTest(exc=type(exc).__name__), tempfile.TemporaryDirectory() as directory:
+                prog = pathlib.Path(directory) / 'test.hy'
+                prog.write_text('fn main() {}', encoding='utf-8')
+                out = io.StringIO()
+                with patch.object(gate.subprocess, 'run', side_effect=exc), \
+                        contextlib.redirect_stdout(out), \
+                        self.assertRaises(SystemExit) as error:
+                    gate.audit('hyb', str(prog))
+                self.assertEqual(error.exception.code, 2)
+                self.assertIn('GATE ERROR', out.getvalue())
+
+    def test_audit_passes_utf8_encoding_to_subprocess(self):
+        seen_kwargs = []
+        with tempfile.TemporaryDirectory() as directory:
+            prog = pathlib.Path(directory) / 'test.hy'
+            prog.write_text('fn main() {}', encoding='utf-8')
+            report = {'summary': {'managed': {'managed_blocks': 0, 'blocks': []}}}
+
+            def fake_run(cmd, **kwargs):
+                seen_kwargs.append(kwargs)
+                return subprocess.CompletedProcess(cmd, 0, json.dumps(report), '')
+
+            with patch.object(gate.subprocess, 'run', side_effect=fake_run):
+                self.assertEqual(gate.audit('hyb', str(prog)), {})
+        self.assertEqual(seen_kwargs[0].get('encoding'), 'utf-8')
+        self.assertEqual(seen_kwargs[0].get('errors'), 'replace')
+
+    def test_audit_unreadable_source_fails_closed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            prog = pathlib.Path(directory) / 'bad.hy'
+            prog.write_bytes(b'\xff\xfeinvalid')
+            report = {'summary': {'managed': {'managed_blocks': 0, 'blocks': []}}}
+            proc = subprocess.CompletedProcess([], 0, json.dumps(report), '')
+            for target in (str(prog), str(pathlib.Path(directory) / 'missing.hy')):
+                out = io.StringIO()
+                with patch.object(gate.subprocess, 'run', return_value=proc), \
+                        contextlib.redirect_stdout(out), \
+                        self.assertRaises(SystemExit) as error:
+                    gate.audit('hyb', target)
+                self.assertEqual(error.exception.code, 2)
+                self.assertIn('GATE ERROR', out.getvalue())
+
+    def test_unreadable_baseline_directory_fails_closed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            baseline_dir = root / 'baseline_dir'
+            baseline_dir.mkdir()
+            prog = root / 'test.hy'
+            prog.write_text('fn main() {}', encoding='utf-8')
+            out = io.StringIO()
+            argv = ['managed_gate.py', 'hyb', str(baseline_dir), str(prog)]
+            with patch.object(gate.sys, 'argv', argv), \
+                    contextlib.redirect_stdout(out), \
+                    self.assertRaises(SystemExit) as error:
+                gate.main()
+            self.assertEqual(error.exception.code, 2)
+            self.assertIn('GATE ERROR', out.getvalue())
+
 
 if __name__ == '__main__':
     unittest.main()
