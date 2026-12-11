@@ -23,6 +23,148 @@ fn emit_err(src: &str) -> String {
 }
 
 // ---------------------------------------------------------------------------
+// `none` in typed `option[T]` expected-value slots (issue #4793)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn none_in_typed_option_var_slot_lowers_to_zero_value() {
+    // `var o option[int] = none` — the zero value of `option[int]` IS
+    // none; emitting the bare identifier died in go build (`undefined: none`).
+    let go = emit(
+        "fn main() {\n    var o option[int] = none\n    _ = o\n}\n",
+    );
+    assert!(go.contains("var o option[int] = option[int]{}"), ":\n{}", go);
+    assert!(!go.contains("= none\n"), "bare `none` leaked into the var decl:\n{}", go);
+}
+
+#[test]
+fn none_in_typed_option_var_slot_uses_the_declared_payload() {
+    let go = emit(
+        "fn main() {\n    var s option[string] = none\n    _ = s\n}\n",
+    );
+    assert!(go.contains("var s option[string] = option[string]{}"), ":\n{}", go);
+}
+
+#[test]
+fn none_in_struct_literal_option_field_lowers_to_zero_value() {
+    // `cfg{v: none}` — struct_lit_body already propagates the field's
+    // declared type as the expected type; `none` now answers it.
+    let go = emit(
+        "struct cfg {\n    v option[int]\n}\n\nfn main() {\n    c := cfg{v: none}\n    _ = c\n}\n",
+    );
+    assert!(go.contains("v: option[int]{}"), ":\n{}", go);
+    assert!(!go.contains("v: none"), "bare `none` leaked into the field:\n{}", go);
+}
+
+#[test]
+fn none_in_typed_slice_literal_element_lowers_to_zero_value() {
+    let go = emit("fn main() {\n    l := []option[int]{none}\n    _ = l\n}\n");
+    assert!(go.contains("[]option[int]{option[int]{}}"), ":\n{}", go);
+    assert!(!go.contains("{none}"), "bare `none` leaked into the slice:\n{}", go);
+}
+
+#[test]
+fn none_in_typed_map_literal_value_lowers_to_zero_value() {
+    let go = emit(
+        "fn main() {\n    m := map[string]option[int]{\"a\": none}\n    _ = m\n}\n",
+    );
+    assert!(go.contains("\"a\": option[int]{}"), ":\n{}", go);
+    assert!(!go.contains(": none}"), "bare `none` leaked into the map:\n{}", go);
+}
+
+#[test]
+fn none_parenthesized_in_option_slot_lowers_to_zero_value() {
+    // `[]option[int]{(none)}` — parentheses are transparent, exactly as
+    // hy-check's slot acceptance and `emit_expr_exp`'s elided-literal
+    // peeling treat them.
+    let go = emit("fn main() {\n    l := []option[int]{(none)}\n    _ = l\n}\n");
+    assert!(go.contains("[]option[int]{option[int]{}}"), ":\n{}", go);
+}
+
+#[test]
+fn none_assigned_to_typed_option_var_lowers_to_zero_value() {
+    // `var o option[int] = none` then `o = none` — the target's declared
+    // type is the expected type on the assign path too.
+    let go = emit(
+        "fn main() {\n    var o option[int] = none\n    o = none\n    _ = o\n}\n",
+    );
+    assert!(go.contains("var o option[int] = option[int]{}"), ":\n{}", go);
+    assert!(go.contains("o = option[int]{}"), "assign kept bare `none`:\n{}", go);
+}
+
+#[test]
+fn none_assigned_to_option_map_element_lowers_to_zero_value() {
+    let go = emit(
+        "fn main() {\n    var m map[string]option[int] = map[string]option[int]{}\n    m[\"a\"] = none\n    _ = m\n}\n",
+    );
+    assert!(go.contains("m[\"a\"] = option[int]{}"), ":\n{}", go);
+    assert!(!go.contains("[\"a\"] = none"), "bare `none` leaked into the map slot:\n{}", go);
+}
+
+#[test]
+fn none_assigned_to_struct_option_field_lowers_to_zero_value() {
+    let go = emit(
+        "struct cfg {\n    v option[int]\n}\n\nfn main() {\n    c := cfg{}\n    c.v = none\n    _ = c\n}\n",
+    );
+    assert!(go.contains("c.v = option[int]{}"), ":\n{}", go);
+}
+
+#[test]
+fn parenthesized_none_return_lowers_like_bare_none() {
+    // `return (none)` — the return path already special-cases bare `none`
+    // against the declared option result; the parens are transparent.
+    let go = emit(
+        "fn pick(flag bool) option[int] {\n    if flag {\n        return (none)\n    }\n    return some(1)\n}\n\nfn main() {\n    o := pick(false)\n    _ = o\n}\n",
+    );
+    assert_eq!(go.matches("return option[int]{}").count(), 1, ":\n{}", go);
+    assert!(!go.contains("return (none)"), ":\n{}", go);
+    assert!(!go.contains("return none"), ":\n{}", go);
+}
+
+#[test]
+fn none_in_main_wrapper_return_lowers_to_zero_value() {
+    // A main with a result (or `?`) routes its body through the E6 wrapper
+    // closure — that path's `return` must lower `none` identically.
+    let go = emit(
+        "fn main() option[int] {\n    return (none)\n}\n",
+    );
+    assert!(go.contains("return option[int]{}, nil"), ":\n{}", go);
+    assert!(!go.contains("return none"), ":\n{}", go);
+}
+
+#[test]
+fn none_without_option_context_keeps_the_honest_refusal() {
+    // A slot with no expected type (untyped define) still refuses — the
+    // zero-value lowering needs the declared `option[T]`.
+    let msg = emit_err("fn main() {\n    x := none\n}\n");
+    assert!(msg.contains("`none` outside a return"), ":\n{}", msg);
+}
+
+#[test]
+fn none_end_to_end_builds_and_runs() {
+    // The issue's full surface in one program: var slot, struct field,
+    // slice element, map value, parenthesized return, plus a real read of
+    // each so `go run` exercises the zero values.
+    let src = "\
+struct cfg {\n    v option[int]\n}\n\
+fn pick(flag bool) option[int] {\n    var o option[int] = none\n    if flag {\n        return (none)\n    }\n    o = some(1)\n    return o\n}\n\
+fn main() {\n    c := cfg{v: none}\n    fmt.println(c.v.ok)\n    l := []option[int]{none}\n    fmt.println(l[0].ok)\n    var m map[string]option[int] = map[string]option[int]{}\n    m[\"a\"] = none\n    fmt.println(m[\"a\"].ok)\n    q := pick(false)\n    fmt.println(q.ok)\n}\n";
+    let go = emit(src);
+    let go_file = std::env::temp_dir().join("hy_none_option_4793.go");
+    std::fs::write(&go_file, &go).expect("write");
+    let out = std::process::Command::new("go")
+        .args(["run", go_file.to_str().unwrap()])
+        .output()
+        .expect("go run");
+    let _ = std::fs::remove_file(&go_file);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).trim(),
+        "false\nfalse\nfalse\ntrue"
+    );
+}
+
+// ---------------------------------------------------------------------------
 // The two recovered MVP-0 bugs — named regression tests
 // ---------------------------------------------------------------------------
 
