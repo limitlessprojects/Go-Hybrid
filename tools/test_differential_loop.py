@@ -327,6 +327,32 @@ class CheckerUtf8Tests(unittest.TestCase):
         ok, detail = self.call_checker("ascii.hy")
         self.assertTrue(ok, detail)
 
+    def test_duplicate_keys_fail_closed(self):
+        payload = (
+            b'{"summary":{"verdict":"reject","errors":1},'
+            b'"diagnostics":[{"severity":"error","tier0_rule":"A1","tier0_rule":"A1"}]}'
+        )
+        result = subprocess.CompletedProcess([], 1, stdout=payload, stderr=b"")
+        with patch.object(HARNESS_MOD.subprocess, "run", return_value=result):
+            ok, detail = HARNESS_MOD.checker_rejects("hyb", "case.hy", "A1")
+        self.assertFalse(ok, detail)
+        self.assertIn("duplicate checker JSON key", detail)
+
+    def test_same_keys_in_separate_diagnostics_are_valid(self):
+        payload = {
+            "summary": {"verdict": "reject", "errors": 2},
+            "diagnostics": [
+                {"severity": "error", "tier0_rule": "A1"},
+                {"severity": "error", "tier0_rule": "A2"},
+            ],
+        }
+        result = subprocess.CompletedProcess(
+            [], 1, stdout=json.dumps(payload).encode("utf-8"), stderr=b"",
+        )
+        with patch.object(HARNESS_MOD.subprocess, "run", return_value=result):
+            ok, detail = HARNESS_MOD.checker_rejects("hyb", "case.hy", "A1")
+        self.assertTrue(ok, detail)
+
     def test_invalid_utf8_output_is_reported_not_raised(self):
         ok, detail = self.call_checker("invalid.hy")
         self.assertFalse(ok)
