@@ -1,0 +1,10 @@
+main.FillFixed
+main.ChecksumFixed
+main.MixColumns
+main.MatVec4
+main.CopyFixed
+main.AppendOne
+main.FormatValue
+main.CallIndirect
+main.CallIface
+main.SumRecursive
