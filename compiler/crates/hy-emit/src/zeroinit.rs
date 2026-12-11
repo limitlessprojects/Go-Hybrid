@@ -21,6 +21,8 @@
 //!   * `make([]bag, n[, c])`      → `hy_n5_make(func() bag { return bag{…} }, n[, c])`
 //!     (N5_MAKE_PRELUDE: every slot up to the capacity is allocated)
 //!   * `var a [2]bag` / `[2]bag{}` → an IIFE that fills every element (#1206 part 1)
+//!   * `var s set[t]` / `set[t]{}` → `set[t]{m: map[t]struct{}{}}` (T9: copies
+//!     of a set share its elements whether or not it was inserted into yet)
 //!
 //! Generic structs (`box[t]{}`) keep Go's zero value: their field types
 //! need the literal's type arguments substituted, which the folded
@@ -64,6 +66,16 @@ impl Emitter {
             TypeExpr::Array { len: Some(_), elem, .. } => {
                 let (init, arr) = (self.n5_zero_init_at(&elem, depth + 1)?, self.type_text(ty));
                 Some(format!("func() (hyArr {arr}) {{ for hyIdx := range hyArr {{ hyArr[hyIdx] = {init} }}; return hyArr }}()"))
+            }
+            // `set[T]` (SET_PRELUDE) wraps a map: allocate it like one, or a
+            // copy taken before the first insert stops sharing its elements.
+            TypeExpr::Named { name, span } if name.starts_with("set[") => {
+                let go = self.type_text(&TypeExpr::Named { name, span });
+                let elem = go.strip_prefix("set[")?.strip_suffix(']')?;
+                Some(format!(
+                    "{}{{m: map[{elem}]struct{{}}{{}}}}",
+                    self.type_text(ty)
+                ))
             }
             TypeExpr::Named { name, .. } => {
                 let fields = self.n5_structs.get(&name)?.clone();
