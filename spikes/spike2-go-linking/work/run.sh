@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
 # Spike 2 driver: E1..E8. Prints PASS/FAIL per test with evidence; see ../RESULTS.md.
-set -u
+set -uo pipefail
 cd "$(dirname "$0")"
+GO_BIN="$(command -v go || true)"
+if [ -z "$GO_BIN" ]; then
+  echo "FAIL: go binary not found on PATH" >&2
+  exit 1
+fi
 W="$(pwd)"
 PASS=(); FAIL=()
 ok()   { PASS+=("$1"); echo "PASS: $1 ${2:-}"; }
@@ -9,7 +14,7 @@ bad()  { FAIL+=("$1"); echo "FAIL: $1 ${2:-}"; }
 
 echo "== E1: Go-source emission + //line round-trip =="
 rm -rf emitted && mkdir -p emitted/hygen
-python3 emit.py "$W/sample.hy" "$W/emitted/hygen/hello.hy.go" hygen
+python3 emit.py "$W/sample.hy" "$W/emitted/hygen/hello.hy.go" hygen || bad "E1 emit.py failed"
 cat > emitted/go.mod <<'EOF'
 module emitmod
 
@@ -64,7 +69,7 @@ echo "$OUT" | grep -q "asmDouble(21) = 42" && ok "E2 emitted .s builds+runs" || 
   && ok "E1c panic stack maps to sample.hy" \
   || bad "E1c stack trace does not mention sample.hy"
 # E1d: compile error maps back to .hy
-mkdir -p errgen && python3 emit.py "$W/sample.hy" "$W/errgen/hello.hy.go" main
+rm -rf errgen && mkdir -p errgen && python3 emit.py "$W/sample.hy" "$W/errgen/hello.hy.go" main || bad "E1d emit.py failed"
 printf 'package main\nfunc main(){ }\n' > errgen/main.go 2>/dev/null || true
 printf 'module errgen\n\ngo 1.26\n' > errgen/go.mod
 # break the generated file at a mapped line (line 10 area => Greet body)
@@ -103,12 +108,13 @@ func main() {
 	fmt.Println("rustlink: hybrid_add(40,2) =", uint64(C.hybrid_add(40, 2)))
 }
 EOF
+R4=""
 (cd rustlink && go build -o app .) && R4="$(cd rustlink && ./app)" \
-  && echo "$R4" | grep -q "42" && ok "E4 single go build links Rust staticlib" || bad "E4 failed: $R4"
+  && echo "$R4" | grep -q "42" && ok "E4 single go build links Rust staticlib" || bad "E4 failed: ${R4:-build failed}"
 
 echo "== E5: zero-install (no Rust toolchain on PATH; gcc present; CGO on) =="
 rm -rf zeroinstall && mkdir -p zeroinstall/hybridpkg/lib zeroinstall/downer
-cp "$LIBDIR/librustrt.a" zeroinstall/hybridpkg/lib/
+if [ -f "$LIBDIR/librustrt.a" ]; then cp "$LIBDIR/librustrt.a" zeroinstall/hybridpkg/lib/; fi
 cat > zeroinstall/hybridpkg/go.mod <<'EOF'
 module hybridpkg
 
@@ -149,7 +155,7 @@ import (
 func main() { fmt.Println("downer: 40+2 =", hybridpkg.Add(40, 2)) }
 EOF
 # simulate "machine without Rust": strip cargo/rustc from PATH (keep go + gcc)
-CLEANPATH="$(dirname "$(command -v go)"):/usr/bin:/bin"
+CLEANPATH="$(dirname "$GO_BIN"):/usr/bin:/bin"
 ENVOUT="$(cd zeroinstall/downer && env PATH="$CLEANPATH" bash -lc 'command -v cargo; command -v rustc' 2>&1 || true)"
 echo "PATH check (should be empty): [$ENVOUT]"
 (cd zeroinstall/downer && env PATH="$CLEANPATH" CGO_ENABLED=1 go build -o app .) \
@@ -161,10 +167,14 @@ echo "== E6: CGO_ENABLED=0 (pure-Go vs Rust-calling packages) =="
 G6="$(cd zeroinstall/downer && env PATH="$CLEANPATH" CGO_ENABLED=0 go build -o app . 2>&1 || true)"
 echo "$G6" | grep -qiE "cgo|build constraints exclude" && ok "E6 Rust-calling pkg fails under CGO_ENABLED=0 (as registered)" || bad "E6 unexpected: $G6"
 # pure-Go emitted package (no .s) DOES cross-build:
-rm -rf puremod && mkdir -p puremod/hygen && python3 emit.py "$W/sample.hy" "$W/puremod/hygen/hello.hy.go" hygen
-printf 'module puremod\n\ngo 1.26\n' > puremod/go.mod
-(cd puremod && env CGO_ENABLED=0 GOARCH=arm64 go build ./... ) \
-  && ok "E6b pure-Go emitted pkg cross-builds (CGO=0, arm64)" || bad "E6b pure cross failed"
+rm -rf puremod && mkdir -p puremod/hygen
+if python3 emit.py "$W/sample.hy" "$W/puremod/hygen/hello.hy.go" hygen; then
+  printf 'module puremod\n\ngo 1.26\n' > puremod/go.mod
+  (cd puremod && env CGO_ENABLED=0 GOARCH=arm64 go build ./... ) \
+    && ok "E6b pure-Go emitted pkg cross-builds (CGO=0, arm64)" || bad "E6b pure cross failed"
+else
+  bad "E6b emit.py failed"
+fi
 # asm-bearing package on a foreign arch: expected to FAIL (per-arch asm gating is an emitter requirement)
 X6="$(cd emitted && env CGO_ENABLED=0 GOARCH=arm64 go build ./... 2>&1 || true)"
 echo "$X6" | grep -qiE "undefined|asmDouble|build|missing function body" && ok "E6c asm-bearing pkg fails on foreign arch (finding: gate per-arch asm)" || bad "E6c unexpected: $X6"
