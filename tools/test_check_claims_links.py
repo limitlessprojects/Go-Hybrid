@@ -143,7 +143,19 @@ class CheckClaimsLinksTest(unittest.TestCase):
         result = self.run_tool()
         self.assertEqual(result.returncode, 1)
         report = json.loads(result.stdout)
+        self.assertEqual(report["refs"], 0)
         self.assertEqual(report["issues"][0]["kind"], "missing-claims-file")
+        text_result = subprocess.run(
+            [sys.executable, str(TOOL), "--root", str(self.root)],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(text_result.returncode, 1)
+        self.assertEqual(text_result.stderr, "")
+        self.assertIn(
+            "GUARANTEES evidence: 0 row(s), 0 link(s), 0 inline ref(s), 1 issue(s)",
+            text_result.stdout,
+        )
+        self.assertIn("missing-claims-file", text_result.stdout)
 
     def test_empty_or_unrecognized_table_fails_closed(self):
         for text in ("", "# GUARANTEES\n", CLAIMS.replace(
