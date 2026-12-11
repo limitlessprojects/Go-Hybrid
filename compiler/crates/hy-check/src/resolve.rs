@@ -91,6 +91,38 @@ impl<'a> Scan<'a> {
         self.local_decls.insert(name.to_string());
     }
 
+    /// Receiver/parameter/result signature types of one `FnDecl`, walked
+    /// with those names deliberately OUT of scope (Go: the scope of a
+    /// receiver/parameter/result name begins after the FunctionSignature —
+    /// issue #3876). The caller runs this BEFORE seeding the signature
+    /// names, so an array length like `fn foo(n int, a [n + 1]int)` is
+    /// diagnosed `undefined: n` instead of failing at `go build`.
+    fn check_sig_types_unseeded(&mut self, f: &FnDecl) {
+        let mut sig_names = HashSet::new();
+        if let Some(r) = &f.receiver {
+            sig_names.insert(r.name.clone());
+        }
+        for p in &f.params {
+            sig_names.insert(p.name.clone());
+        }
+        for r in &f.results {
+            if let Some(n) = &r.name {
+                sig_names.insert(n.clone());
+            }
+        }
+        self.allowed.retain(|n| !sig_names.contains(n));
+        self.local_decls.retain(|n| !sig_names.contains(n));
+        if let Some(r) = &f.receiver {
+            self.run_type(&r.ty);
+        }
+        for p in &f.params {
+            self.run_type(&p.ty);
+        }
+        for r in &f.results {
+            self.run_type(&r.ty);
+        }
+    }
+
     fn ident(&mut self, name: &str, span: Span) {
         if self.allowed.contains(name) {
             return;
@@ -501,17 +533,53 @@ impl<'a> Scan<'a> {
                 body,
                 ..
             } => {
-                let mut fn_allowed = self.allowed.clone();
-                let mut fn_locals = self.local_decls.clone();
+                // Go scoping: a closure's parameter/result names come into
+                // scope only INSIDE the body, never inside the closure's own
+                // signature type expressions — `fn(n int, a [n + 1]int)` is
+                // `undefined: n` at go build (issue #3876). Check the
+                // signature types first against the outer scope, then seed.
+                let mut sig_names = HashSet::new();
                 for p in params {
-                    fn_allowed.insert(p.name.clone());
-                    fn_locals.insert(p.name.clone());
+                    sig_names.insert(p.name.clone());
                 }
                 for r in results {
                     if let Some(n) = &r.name {
-                        fn_allowed.insert(n.clone());
-                        fn_locals.insert(n.clone());
+                        sig_names.insert(n.clone());
                     }
+                }
+                {
+                    let mut outer_allowed = self.allowed.clone();
+                    let mut outer_locals = self.local_decls.clone();
+                    for n in &sig_names {
+                        outer_allowed.remove(n);
+                        outer_locals.remove(n);
+                    }
+                    let mut sig_tps = self.type_params.clone();
+                    for n in &sig_names {
+                        sig_tps.remove(n);
+                    }
+                    let mut check = Scan {
+                        path: self.path,
+                        packages: self.packages,
+                        file_decls: self.file_decls,
+                        allowed: &mut outer_allowed,
+                        local_decls: &mut outer_locals,
+                        type_params: &sig_tps,
+                        uncurated_imports: self.uncurated_imports,
+                        diags: self.diags,
+                    };
+                    for p in params {
+                        check.run_type(&p.ty);
+                    }
+                    for r in results {
+                        check.run_type(&r.ty);
+                    }
+                }
+                let mut fn_allowed = self.allowed.clone();
+                let mut fn_locals = self.local_decls.clone();
+                for n in sig_names {
+                    fn_allowed.insert(n.clone());
+                    fn_locals.insert(n);
                 }
                 let mut check = Scan {
                     path: self.path,
@@ -523,12 +591,6 @@ impl<'a> Scan<'a> {
                     uncurated_imports: self.uncurated_imports,
                     diags: self.diags,
                 };
-                for p in params {
-                    check.run_type(&p.ty);
-                }
-                for r in results {
-                    check.run_type(&r.ty);
-                }
                 check.run_block(body);
             }
         }
@@ -708,6 +770,7 @@ impl<'a> Scan<'a> {
             }
         }
     }
+
 }
 
 /// Top-level declaration names (functions, structs, enums, variants, type
@@ -1058,6 +1121,27 @@ impl Checker<'_> {
             let mut fn_allowed = allowed.clone();
             let mut fn_locals = local_decls.clone();
             let fn_tps = seed_fn_type_params(f_decl);
+            // Signature types are checked BEFORE the receiver/parameter/result
+            // names enter scope: Go's scope for those names begins after the
+            // FunctionSignature, so `fn foo(n int, a [n + 1]int)` is
+            // `undefined: n` at go build (issue #3876). The scratch scan
+            // below diagnoses signature value positions (array lengths);
+            // named types are re-checked by the seeded pass right after.
+            {
+                let mut sig_allowed = allowed.clone();
+                let mut sig_locals = local_decls.clone();
+                let mut sig_scan = Scan {
+                    path,
+                    packages,
+                    file_decls: &file_decls,
+                    allowed: &mut sig_allowed,
+                    local_decls: &mut sig_locals,
+                    type_params: &fn_tps,
+                    uncurated_imports: &uncurated_imports,
+                    diags,
+                };
+                sig_scan.check_sig_types_unseeded(f_decl);
+            }
             seed_fn_scope(f_decl, &mut fn_allowed);
             seed_fn_scope(f_decl, &mut fn_locals);
             let mut scan = Scan {

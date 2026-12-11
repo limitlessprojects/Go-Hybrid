@@ -121,7 +121,7 @@ struct box[n any] {
     v int
 }
 
-fn (b *box[n]) step(k int) [k]int {
+fn (b *box[n]) step(k int) [4]int {
     var out [4]int
     return out
 }
@@ -131,6 +131,9 @@ fn main() {}
     let diags = check(src);
     assert!(
         !diags.iter().any(|d| d.code == "HYB-E1001"),
-        "expected no HYB-E1001 on fn signature referencing param/receiver scope, got: {diags:?}"
+        "receiver types still see receiver-seeded scope (incl. struct type params \
+         via seed_receiver_type_params); constant result length passes. A PARAM \
+         name in a signature type is a separate, rejecting rule (#3876, tested \
+         in resolve_fn_signature_scope_order.rs); got: {diags:?}"
     );
 }
