@@ -50,6 +50,41 @@ HAZARD_RE = re.compile(
 )
 OUTPUT_HEADER_RE = re.compile(r"^//[ \t]*EXPECTED-OUTPUT\b[^\r\n]*", re.M)
 OUTPUT_RE = re.compile(r"//[ \t]*EXPECTED-OUTPUT:[ \t]*(.*)")
+# Only these tokens can start or end a region that hides a line comment.
+# Hybrid raw strings and block comments span lines (LX7/LX8).
+CODE_DELIMITERS = re.compile(
+    r"""//[^\n]*|/\*.*?(?:\*/|\Z)|`[^`]*(?:`|\Z)|'(?:\\.|[^'\\])*(?:'|\Z)|["{}]""",
+    re.S,
+)
+STRING_DELIMITERS = re.compile(r'\\.|\{\{|\}\}|["{]', re.S)
+
+
+def output_headers(source):
+    """Yield column-zero output declarations in actual line comments."""
+    if not OUTPUT_HEADER_RE.search(source):
+        return
+    modes = []
+    pos = 0
+    while True:
+        in_string = bool(modes and modes[-1] == '"')
+        delimiter = (STRING_DELIMITERS if in_string else CODE_DELIMITERS).search(source, pos)
+        if delimiter is None:
+            return
+        pos = delimiter.end()
+        token = delimiter.group()
+        if in_string:
+            if token == '"':
+                modes.pop()
+            elif token == "{":
+                modes.append("{")  # Interpolation re-enters code.
+        elif token == '"':
+            modes.append('"')
+        elif token == "{" and modes:
+            modes.append("{")
+        elif token == "}" and modes:
+            modes.pop()
+        elif token.startswith("//") and OUTPUT_HEADER_RE.match(source, delimiter.start()):
+            yield token
 
 
 def read_expected(path):
@@ -82,7 +117,7 @@ def read_expected_output(path, expected):
     (LF or CRLF); other whitespace and extra lines remain significant.
     """
     with open(path, encoding="utf-8") as f:
-        headers = OUTPUT_HEADER_RE.findall(f.read())
+        headers = list(output_headers(f.read()))
     if not headers:
         return None
     if len(headers) != 1:
