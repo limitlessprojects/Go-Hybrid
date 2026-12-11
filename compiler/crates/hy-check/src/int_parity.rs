@@ -979,6 +979,14 @@ impl Interval {
     }
 }
 
+/// Interval covering every value of `ty` that is identical on both
+/// architectures: the full range for fixed-width types, the 32-bit range
+/// for native-width `int`/`uint` (whose 64-bit range is wider).
+fn bounded_interval(ty: IntTy) -> Interval {
+    let (lo, hi) = ty.bounds(Arch::Bit32);
+    Interval { ty, lo, hi }
+}
+
 fn prove_block_parity(
     block: &Block,
     env: &mut BTreeMap<String, Interval>,
@@ -1313,17 +1321,53 @@ fn prove_expr_interval(
             }
             BinOp::Div | BinOp::Mod => {
                 let a = prove_expr_interval(lhs, env, hint)?;
-                let _ = prove_expr_interval(rhs, env, hint)?;
+                let b = prove_expr_interval(rhs, env, hint)?;
                 if matches!(a.ty, IntTy::Int | IntTy::Uint) && !a.fits_32bit_native() {
                     return Err("division operand may overflow 32-bit".into());
                 }
-                Ok(Interval::full(a.ty))
+                if matches!(b.ty, IntTy::Int | IntTy::Uint) && !b.fits_32bit_native() {
+                    return Err("division operand may overflow 32-bit".into());
+                }
+                // Native-width min / -1 wraps on 32-bit but yields 2^31 on
+                // 64-bit; the full-width interval must not hide that.
+                if a.ty == IntTy::Int && a.lo <= i32::MIN as i128 && b.lo <= -1 && b.hi >= -1 {
+                    return Err("native-width division may hit min / -1 overflow".into());
+                }
+                Ok(bounded_interval(a.ty))
             }
             BinOp::Shl | BinOp::Shr => {
                 let a = prove_expr_interval(lhs, env, hint)?;
                 let b = prove_expr_interval(rhs, env, Some(IntTy::Int))?;
                 if b.lo < 0 || b.hi >= 32 {
                     return Err("shift amount may be negative or >= 32".into());
+                }
+                if matches!(a.ty, IntTy::Int | IntTy::Uint) {
+                    if !a.fits_32bit_native() {
+                        return Err("shift operand may exceed 32-bit".into());
+                    }
+                    if matches!(op, BinOp::Shl) {
+                        // A native-width left shift can wrap on 32-bit while
+                        // staying exact on 64-bit; only certify when every
+                        // shifted value stays inside 32-bit bounds. Returning
+                        // a full-width interval here would let a surrounding
+                        // comparison discard the overflow entirely.
+                        let lo = if a.lo < 0 {
+                            a.lo << (b.hi as u32)
+                        } else {
+                            a.lo << (b.lo as u32)
+                        };
+                        let hi = if a.hi > 0 {
+                            a.hi << (b.hi as u32)
+                        } else {
+                            a.hi << (b.lo as u32)
+                        };
+                        let out = Interval { ty: a.ty, lo, hi };
+                        if !out.fits_32bit_native() {
+                            return Err("native-width left shift may overflow 32-bit".into());
+                        }
+                        return Ok(out);
+                    }
+                    return Ok(bounded_interval(a.ty));
                 }
                 Ok(Interval::full(a.ty))
             }
@@ -1335,7 +1379,7 @@ fn prove_expr_interval(
                 {
                     return Err("bitwise operand may exceed 32-bit".into());
                 }
-                Ok(Interval::full(a.ty))
+                Ok(bounded_interval(a.ty))
             }
         },
         _ => Err("unsupported expr in prover".into()),

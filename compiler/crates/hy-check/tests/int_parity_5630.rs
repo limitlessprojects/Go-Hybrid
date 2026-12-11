@@ -214,3 +214,79 @@ func main() {
         assert_eq!(o32, o64, "exhaustive mismatch at x={x}");
     }
 }
+
+#[test]
+fn native_shift_overflow_in_comparison_is_not_certified() {
+    // Regression: the interval prover returned a full-width interval for
+    // native-width shifts and the comparison prover discarded it, so an
+    // export whose `int(x) << 1` wraps negative on 32-bit but stays
+    // positive on 64-bit was Certified whenever the concrete search pool
+    // missed the triggering input (here x = 1234567891, expressed via a
+    // derived equality so it is neither a seed nor a constant +/- 1).
+    let src = r#"
+pub fn probe(x uint32) int64 {
+    if x <= 2147483647 && x - 1000000000 == 234567891 {
+        if int(x) << 1 < 0 {
+            return 1
+        }
+        return 0
+    }
+    return 0
+}
+"#;
+    let ast = parse_file("parity_shift_cmp.hy", src).expect("parse");
+    let decl = ast.fns().next().expect("fn");
+    let o32 = eval_fn_for_arch(decl, &[1234567891], Arch::Bit32).expect("eval32");
+    let o64 = eval_fn_for_arch(decl, &[1234567891], Arch::Bit64).expect("eval64");
+    assert_ne!(o32, o64, "fixture must actually diverge");
+    let reports = check_file_int_parity(&ast, Duration::from_secs(2));
+    assert!(
+        !matches!(reports[0].verdict, ParityVerdict::Certified),
+        "divergent export must not certify, got {:?}",
+        reports[0].verdict
+    );
+
+    // Positive control: a shift that provably stays in 32-bit bounds
+    // still certifies.
+    let safe_src = r#"
+pub fn probe_safe(x uint16) int64 {
+    if int(x) << 1 < 0 {
+        return 1
+    }
+    return 0
+}
+"#;
+    let ast_safe = parse_file("parity_shift_safe.hy", safe_src).expect("parse");
+    let r_safe = check_file_int_parity(&ast_safe, Duration::from_secs(2));
+    assert_eq!(r_safe[0].verdict, ParityVerdict::Certified);
+}
+
+#[test]
+fn native_div_min_over_neg_one_in_comparison_is_not_certified() {
+    // Same discard hole via division: int32 min / -1 wraps on 32-bit,
+    // yields 2^31 on 64-bit. The a/b trigger values are boundary seeds,
+    // so a third parameter with a derived-equality trigger
+    // (c = 1234567891) keeps the concrete pool from reaching the branch.
+    let src = r#"
+pub fn probe(a int32, b int32, c uint32) int64 {
+    if b == -1 && c - 1000000000 == 234567891 {
+        if int(a) / int(b) > 0 {
+            return 1
+        }
+        return 0
+    }
+    return 0
+}
+"#;
+    let ast = parse_file("parity_div_cmp.hy", src).expect("parse");
+    let decl = ast.fns().next().expect("fn");
+    let o32 = eval_fn_for_arch(decl, &[-2147483648, -1, 1234567891], Arch::Bit32).expect("eval32");
+    let o64 = eval_fn_for_arch(decl, &[-2147483648, -1, 1234567891], Arch::Bit64).expect("eval64");
+    assert_ne!(o32, o64, "fixture must actually diverge");
+    let reports = check_file_int_parity(&ast, Duration::from_secs(2));
+    assert!(
+        !matches!(reports[0].verdict, ParityVerdict::Certified),
+        "divergent export must not certify, got {:?}",
+        reports[0].verdict
+    );
+}
