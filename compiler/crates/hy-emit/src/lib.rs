@@ -414,6 +414,7 @@ fn go_initialism(seg: &str) -> Option<&'static str> {
         "tcp" => "TCP",
         "tls" => "TLS",
         "ttl" => "TTL",
+        "tz" => "TZ",
         "udp" => "UDP",
         "ui" => "UI",
         "uid" => "UID",
