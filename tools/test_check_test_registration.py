@@ -32,6 +32,17 @@ class PatternExtractionTests(unittest.TestCase):
         self.assertEqual(guard.registered_patterns(workflow),
                          ["test_hyfuzz.py", "test_managed_gate.py"])
 
+    def test_hash_inside_shell_word_is_part_of_discovery_pattern(self):
+        command = "python3 -m unittest discover -s tools -p test_live.py#disabled"
+        self.assertEqual(guard.registered_patterns(command), ["test_live.py#disabled"])
+        self.assertFalse(guard.is_registered_direct(
+            "tests/test_live.py", "python3 tests/test_live.py#disabled"))
+        for word in ("'test_live.py'#suffix", "test_live.py\\#suffix"):
+            with self.subTest(word=word):
+                self.assertEqual(guard.registered_patterns(
+                    "python3 -m unittest discover -s tools -p " + word
+                    + " # ignore the rest"), ["test_live.py#suffix"])
+
     def test_non_discovery_python_lines_are_ignored(self):
         workflow = (
             "          python3 -m py_compile tools/job.py tools/corpus_harness.py\n"
