@@ -163,7 +163,74 @@ pub(crate) fn package_mutated_arg(pkg: &str, method: &str) -> Option<usize> {
         ) => Some(0),
         ("io", "read_full" | "read_at_least" | "ReadFull" | "ReadAtLeast") => Some(1),
         ("io", "copy_buffer" | "CopyBuffer") => Some(2),
+        // `dst` is written in place (#5049 / #5056).
+        (
+            "hex" | "encoding/hex",
+            "decode"
+            | "decode_string"
+            | "encode"
+            | "encode_to_string"
+            | "Decode"
+            | "DecodeString"
+            | "Encode"
+            | "EncodeToString",
+        ) => Some(0),
+        // `json.unmarshal(data, &v)` writes through `&v` (#5049 / #5056).
+        ("json" | "encoding/json", "unmarshal" | "Unmarshal") => Some(1),
+        // `fmt.append*` writes into `dst`'s backing array (#5056).
+        (
+            "fmt",
+            "append" | "appendf" | "appendln" | "Append" | "Appendf" | "Appendln",
+        ) => Some(0),
+        // `strconv.append_*` writes into `dst`'s backing array (#5049 / #5056).
+        (
+            "strconv",
+            "append_bool"
+            | "append_int"
+            | "append_uint"
+            | "append_float"
+            | "append_quote"
+            | "append_quote_to_ascii"
+            | "append_quote_rune"
+            | "append_quote_rune_to_ascii"
+            | "AppendBool"
+            | "AppendInt"
+            | "AppendUint"
+            | "AppendFloat"
+            | "AppendQuote"
+            | "AppendQuoteToASCII"
+            | "AppendQuoteRune"
+            | "AppendQuoteRuneToASCII",
+        ) => Some(0),
+        // `errors.as(err, &target)` writes through `target` (#5056).
+        ("errors", "as" | "As") => Some(1),
         _ => None,
+    }
+}
+
+/// The first argument index from which a package-level call mutates EVERY
+/// remaining argument in place — variadic out-params the single-index table
+/// cannot express. `fmt`'s scan family writes through every trailing pointer
+/// destination (#5054): `scan`/`scanln` take only pointers, `scanf`/`sscan`/
+/// `fscan` families take a leading input (and `sscanf`/`fscanf` a format).
+pub(crate) fn package_mutated_args_from(pkg: &str, method: &str) -> Option<usize> {
+    if pkg != "fmt" {
+        return None;
+    }
+    Some(match method.to_ascii_lowercase().as_str() {
+        "scan" | "scanln" => 0,
+        "scanf" | "sscan" | "sscanln" | "fscan" | "fscanln" => 1,
+        "sscanf" | "fscanf" => 2,
+        _ => return None,
+    })
+}
+
+/// Whether argument `idx` of a package-level call is mutated in place —
+/// either the single recorded index or inside a variadic out-param tail.
+pub(crate) fn package_mutates_arg_at(pkg: &str, method: &str, idx: usize) -> bool {
+    match package_mutated_arg(pkg, method) {
+        Some(i) => i == idx,
+        None => package_mutated_args_from(pkg, method).is_some_and(|start| idx >= start),
     }
 }
 

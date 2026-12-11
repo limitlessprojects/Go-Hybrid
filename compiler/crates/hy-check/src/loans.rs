@@ -10013,7 +10013,7 @@ impl<'a> Checker<'a> {
                     if is_pkg {
                         let mutates = match crate::model::unwrap_parens(base) {
                             Expr::Ident { name: pkg, .. } => {
-                                foreign::package_mutated_arg(pkg, method_name) == Some(i)
+                                foreign::package_mutates_arg_at(pkg, method_name, i)
                             }
                             _ => false,
                         };
