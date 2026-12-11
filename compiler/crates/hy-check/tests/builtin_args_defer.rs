@@ -131,6 +131,91 @@ fn len_string_literal_ok() {
     assert_lacks(&r, "HYB-E2005");
 }
 
+fn builtin_error(r: &hy_check::CheckResult) -> &hy_diag::Diagnostic {
+    assert_has(r, "HYB-E2005");
+    r.diagnostics
+        .iter()
+        .find(|d| d.code == "HYB-E2005")
+        .unwrap()
+}
+
+#[test]
+fn len_operand_help_includes_array_pointers_and_sets() {
+    for src in [
+        "fn size(x int) int { return len(x) }\n",
+        "fn size[t any](x t) int { return len(x) }\n",
+    ] {
+        let r = check(src);
+        let diagnostic = builtin_error(&r);
+        assert!(
+            diagnostic
+                .notes
+                .iter()
+                .any(|note| note.contains("pointer to an array") && note.contains("`set[T]`")),
+            "{src}: {:?}",
+            diagnostic.notes
+        );
+    }
+}
+
+#[test]
+fn cap_operand_help_includes_array_pointers() {
+    for src in [
+        "fn size(x string) int { return cap(x) }\n",
+        "fn size[t any](x t) int { return cap(x) }\n",
+    ] {
+        let r = check(src);
+        let diagnostic = builtin_error(&r);
+        assert!(
+            diagnostic
+                .notes
+                .iter()
+                .any(|note| note.contains("pointer to an array")),
+            "{src}: {:?}",
+            diagnostic.notes
+        );
+    }
+}
+
+#[test]
+fn len_and_cap_fixits_distinguish_the_supported_operands() {
+    let r = check("fn size() int { return cap(\"x\") }\n");
+    let diagnostic = builtin_error(&r);
+    let fixits: Vec<_> = diagnostic
+        .fixits
+        .iter()
+        .map(|fixit| fixit.description.as_str())
+        .collect();
+    assert!(
+        fixits.iter().any(|fixit| {
+            fixit.starts_with("for `len`,")
+                && fixit.contains("string")
+                && fixit.contains("`set[T]`")
+        }),
+        "{fixits:?}"
+    );
+    assert!(
+        fixits.iter().any(|fixit| {
+            fixit.starts_with("for `cap`,")
+                && fixit.contains("pointer to an array")
+                && !fixit.contains("string")
+                && !fixit.contains("map")
+                && !fixit.contains("`set[T]`")
+        }),
+        "{fixits:?}"
+    );
+    assert!(
+        !fixits.iter().any(|fixit| fixit.contains("`len`/`cap`")),
+        "{fixits:?}"
+    );
+}
+
+#[test]
+fn len_and_cap_accept_the_suggested_operand_types() {
+    let r = check("fn size(p *[2]int, s set[int]) int {\n    return len(p) + cap(p) + len(s)\n}\n");
+    assert_eq!(r.verdict, Verdict::Accept, "{:?}", r.diagnostics);
+}
+
 #[test]
 fn delete_arity_one_rejected() {
     let r = check("fn main() {\n    m := map[string]int{\"a\": 1}\n    delete(m)\n}\n");
