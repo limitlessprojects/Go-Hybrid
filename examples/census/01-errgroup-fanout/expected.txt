@@ -1,0 +1,5 @@
+success count: 3
+https://example.com/alpha -> ok
+https://example.com/bravo -> ok
+https://example.com/charlie -> ok
+expected error: invalid url: http://insecure.example/two

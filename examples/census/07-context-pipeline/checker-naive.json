@@ -1,0 +1,307 @@
+{
+  "diagnostics": [
+    {
+      "code": "HYB-E1001",
+      "name": "unresolved-name",
+      "severity": "error",
+      "file": "naive.hy",
+      "span": {
+        "start": {
+          "line": 3,
+          "col": 1
+        },
+        "end": {
+          "line": 3,
+          "col": 17
+        }
+      },
+      "message": "import \"context\" is outside the M5 curated package allowlist (allowlist: fmt, os, io, time, sort, strings, strconv, errors, sync, sync/atomic, bufio, net, net/http, net/http/httptest, net/url, encoding/json, encoding/hex, path, path/filepath, log, compress/gzip, archive/tar, rust/serde_json, rust/sha3, rust/regex) (HYB-E1001)",
+      "notes": [
+        "SPEC M5: MVP Hybrid imports a curated allowlist of Go packages and pinned Rust crates; anything outside the allowlist is a compile error naming the allowlist, not a silent link failure"
+      ],
+      "fixits": [
+        {
+          "description": "import the package that declares it"
+        },
+        {
+          "description": "check the spelling (foreign names are normalized to snake_case at binding time)"
+        }
+      ]
+    },
+    {
+      "code": "HYB-E3001",
+      "name": "not-sendable-spawn",
+      "severity": "error",
+      "file": "naive.hy",
+      "span": {
+        "start": {
+          "line": 10,
+          "col": 2
+        },
+        "end": {
+          "line": 21,
+          "col": 5
+        }
+      },
+      "message": "`fn(...) {...}` (closure) is not sendable across tasks",
+      "notes": [
+        "the spawned callee is a closure: closures capture their environment, so spawning one shares every capture with the new task (A5) — spawn a declared top-level `fn` instead",
+        "if the closure is the design (an actor loop, a worker body), wrap the site in `managed(\"why this bypass is safe\", \"actor\") { ... }` — the explicit, auditable hatch (HYB-E8001, counted by --report-managed)"
+      ],
+      "fixits": [
+        {
+          "description": "route updates through a channel instead of sharing the value"
+        },
+        {
+          "description": "copy the data the task needs and send the copy"
+        },
+        {
+          "description": "transfer ownership: `task worker(move counter)` — the binding (and every alias) must be unused afterward"
+        },
+        {
+          "description": "wrap the shared state in `managed(\"why this bypass is safe\", \"category\") { ... }` (unchecked: Go DRF-SC applies; audited by --report-managed; categories: mutex, atomic, actor, finalizer, interop, other)"
+        }
+      ],
+      "tier0_rule": "A1c"
+    },
+    {
+      "code": "HYB-E3005",
+      "name": "unproven-at-boundary",
+      "severity": "error",
+      "file": "naive.hy",
+      "span": {
+        "start": {
+          "line": 17,
+          "col": 7
+        },
+        "end": {
+          "line": 17,
+          "col": 17
+        }
+      },
+      "message": "cannot prove `ctx.done(...)` is a channel — a receive source must resolve to `chan T` (O4.9)",
+      "notes": [
+        "why: the checker cannot classify the receive source's type, and a receive from a non-channel is not valid Go (issue #409)",
+        "fix: bind the channel to a local (or parameter) with a visible `chan T` type before receiving, so the checker can resolve it"
+      ],
+      "fixits": [
+        {
+          "description": "ascribe the type at the declaration (`var x map[string]int = ...`) so the checker can classify it"
+        },
+        {
+          "description": "route the value through a channel of a known sendable element type instead of sharing it"
+        },
+        {
+          "description": "if the share is genuinely guarded, wrap the site in `managed(\"why this bypass is safe\", \"category\") { ... }` — the explicit, auditable hatch (counted by --report-managed; categories: mutex, atomic, actor, finalizer, interop, other)"
+        }
+      ],
+      "tier0_rule": "FC"
+    },
+    {
+      "code": "HYB-E3001",
+      "name": "not-sendable-spawn",
+      "severity": "error",
+      "file": "naive.hy",
+      "span": {
+        "start": {
+          "line": 28,
+          "col": 2
+        },
+        "end": {
+          "line": 38,
+          "col": 5
+        }
+      },
+      "message": "`fn(...) {...}` (closure) is not sendable across tasks",
+      "notes": [
+        "the spawned callee is a closure: closures capture their environment, so spawning one shares every capture with the new task (A5) — spawn a declared top-level `fn` instead",
+        "if the closure is the design (an actor loop, a worker body), wrap the site in `managed(\"why this bypass is safe\", \"actor\") { ... }` — the explicit, auditable hatch (HYB-E8001, counted by --report-managed)"
+      ],
+      "fixits": [
+        {
+          "description": "route updates through a channel instead of sharing the value"
+        },
+        {
+          "description": "copy the data the task needs and send the copy"
+        },
+        {
+          "description": "transfer ownership: `task worker(move counter)` — the binding (and every alias) must be unused afterward"
+        },
+        {
+          "description": "wrap the shared state in `managed(\"why this bypass is safe\", \"category\") { ... }` (unchecked: Go DRF-SC applies; audited by --report-managed; categories: mutex, atomic, actor, finalizer, interop, other)"
+        }
+      ],
+      "tier0_rule": "A1c"
+    },
+    {
+      "code": "HYB-E3005",
+      "name": "unproven-at-boundary",
+      "severity": "error",
+      "file": "naive.hy",
+      "span": {
+        "start": {
+          "line": 34,
+          "col": 7
+        },
+        "end": {
+          "line": 34,
+          "col": 17
+        }
+      },
+      "message": "cannot prove `ctx.done(...)` is a channel — a receive source must resolve to `chan T` (O4.9)",
+      "notes": [
+        "why: the checker cannot classify the receive source's type, and a receive from a non-channel is not valid Go (issue #409)",
+        "fix: bind the channel to a local (or parameter) with a visible `chan T` type before receiving, so the checker can resolve it"
+      ],
+      "fixits": [
+        {
+          "description": "ascribe the type at the declaration (`var x map[string]int = ...`) so the checker can classify it"
+        },
+        {
+          "description": "route the value through a channel of a known sendable element type instead of sharing it"
+        },
+        {
+          "description": "if the share is genuinely guarded, wrap the site in `managed(\"why this bypass is safe\", \"category\") { ... }` — the explicit, auditable hatch (counted by --report-managed; categories: mutex, atomic, actor, finalizer, interop, other)"
+        }
+      ],
+      "tier0_rule": "FC"
+    },
+    {
+      "code": "HYB-E3001",
+      "name": "not-sendable-spawn",
+      "severity": "error",
+      "file": "naive.hy",
+      "span": {
+        "start": {
+          "line": 45,
+          "col": 2
+        },
+        "end": {
+          "line": 58,
+          "col": 5
+        }
+      },
+      "message": "`fn(...) {...}` (closure) is not sendable across tasks",
+      "notes": [
+        "the spawned callee is a closure: closures capture their environment, so spawning one shares every capture with the new task (A5) — spawn a declared top-level `fn` instead",
+        "if the closure is the design (an actor loop, a worker body), wrap the site in `managed(\"why this bypass is safe\", \"actor\") { ... }` — the explicit, auditable hatch (HYB-E8001, counted by --report-managed)"
+      ],
+      "fixits": [
+        {
+          "description": "route updates through a channel instead of sharing the value"
+        },
+        {
+          "description": "copy the data the task needs and send the copy"
+        },
+        {
+          "description": "transfer ownership: `task worker(move counter)` — the binding (and every alias) must be unused afterward"
+        },
+        {
+          "description": "wrap the shared state in `managed(\"why this bypass is safe\", \"category\") { ... }` (unchecked: Go DRF-SC applies; audited by --report-managed; categories: mutex, atomic, actor, finalizer, interop, other)"
+        }
+      ],
+      "tier0_rule": "A1c"
+    },
+    {
+      "code": "HYB-E3005",
+      "name": "unproven-at-boundary",
+      "severity": "error",
+      "file": "naive.hy",
+      "span": {
+        "start": {
+          "line": 54,
+          "col": 7
+        },
+        "end": {
+          "line": 54,
+          "col": 17
+        }
+      },
+      "message": "cannot prove `ctx.done(...)` is a channel — a receive source must resolve to `chan T` (O4.9)",
+      "notes": [
+        "why: the checker cannot classify the receive source's type, and a receive from a non-channel is not valid Go (issue #409)",
+        "fix: bind the channel to a local (or parameter) with a visible `chan T` type before receiving, so the checker can resolve it"
+      ],
+      "fixits": [
+        {
+          "description": "ascribe the type at the declaration (`var x map[string]int = ...`) so the checker can classify it"
+        },
+        {
+          "description": "route the value through a channel of a known sendable element type instead of sharing it"
+        },
+        {
+          "description": "if the share is genuinely guarded, wrap the site in `managed(\"why this bypass is safe\", \"category\") { ... }` — the explicit, auditable hatch (counted by --report-managed; categories: mutex, atomic, actor, finalizer, interop, other)"
+        }
+      ],
+      "tier0_rule": "FC"
+    },
+    {
+      "code": "HYB-E1001",
+      "name": "unresolved-name",
+      "severity": "error",
+      "file": "naive.hy",
+      "span": {
+        "start": {
+          "line": 63,
+          "col": 17
+        },
+        "end": {
+          "line": 63,
+          "col": 36
+        }
+      },
+      "message": "`context.with_cancel` cannot be resolved — package `context` is outside the M5 curated allowlist (allowlist: fmt, os, io, time, sort, strings, strconv, errors, sync, sync/atomic, bufio, net, net/http, net/http/httptest, net/url, encoding/json, encoding/hex, path, path/filepath, log, compress/gzip, archive/tar, rust/serde_json, rust/sha3, rust/regex) (HYB-E1001)",
+      "notes": [
+        "SPEC M5: only packages on the curated allowlist have normalized bindings"
+      ],
+      "fixits": [
+        {
+          "description": "import the package that declares it"
+        },
+        {
+          "description": "check the spelling (foreign names are normalized to snake_case at binding time)"
+        }
+      ]
+    },
+    {
+      "code": "HYB-E1001",
+      "name": "unresolved-name",
+      "severity": "error",
+      "file": "naive.hy",
+      "span": {
+        "start": {
+          "line": 63,
+          "col": 37
+        },
+        "end": {
+          "line": 63,
+          "col": 55
+        }
+      },
+      "message": "`context.background` cannot be resolved — package `context` is outside the M5 curated allowlist (allowlist: fmt, os, io, time, sort, strings, strconv, errors, sync, sync/atomic, bufio, net, net/http, net/http/httptest, net/url, encoding/json, encoding/hex, path, path/filepath, log, compress/gzip, archive/tar, rust/serde_json, rust/sha3, rust/regex) (HYB-E1001)",
+      "notes": [
+        "SPEC M5: only packages on the curated allowlist have normalized bindings"
+      ],
+      "fixits": [
+        {
+          "description": "import the package that declares it"
+        },
+        {
+          "description": "check the spelling (foreign names are normalized to snake_case at binding time)"
+        }
+      ]
+    }
+  ],
+  "summary": {
+    "file": "naive.hy",
+    "verdict": "reject",
+    "errors": 9,
+    "warnings": 0,
+    "managed": {
+      "managed_blocks": 0,
+      "sites_via_managed": 0,
+      "total_sites": 6
+    }
+  },
+  "version": 1
+}

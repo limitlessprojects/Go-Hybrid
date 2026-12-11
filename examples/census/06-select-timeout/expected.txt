@@ -1,0 +1,2 @@
+fast: received=[10 20 30 40] timed_out=false
+stalled: received=[10 20] timed_out=true

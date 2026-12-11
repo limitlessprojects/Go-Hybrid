@@ -1,0 +1,98 @@
+{
+  "diagnostics": [
+    {
+      "code": "HYB-E8001",
+      "name": "managed-share",
+      "severity": "warning",
+      "file": "accepted.hy",
+      "span": {
+        "start": {
+          "line": 37,
+          "col": 4
+        },
+        "end": {
+          "line": 37,
+          "col": 38
+        }
+      },
+      "message": "spawn/send site inside a `managed` block: `&wg` (*sync.wait_group) shared across tasks (unchecked)",
+      "notes": [
+        "the `managed` hatch suppresses the sendability check (O6.1): the contract is Go's DRF-SC discipline with `-race` as the backstop",
+        "managed does not remove Go's own runtime fatals (concurrent map writes are still a runtime fatal) — prefer the channel redesign or add a lock",
+        "counted by --report-managed — the hatch is greppable, auditable, countable (O6.3)"
+      ],
+      "fixits": [
+        {
+          "description": "prefer the channel redesign (per-task state, merge over a channel)"
+        },
+        {
+          "description": "keep or add a lock if the share is genuinely guarded"
+        },
+        {
+          "description": "accept the hatch knowingly: audit it via --report-managed"
+        }
+      ],
+      "tier0_rule": "MANAGED"
+    },
+    {
+      "code": "HYB-E8001",
+      "name": "managed-share",
+      "severity": "warning",
+      "file": "accepted.hy",
+      "span": {
+        "start": {
+          "line": 42,
+          "col": 3
+        },
+        "end": {
+          "line": 45,
+          "col": 6
+        }
+      },
+      "message": "spawn/send site inside a `managed` block: `fn(...) {...}` (closure) shared across tasks (unchecked)",
+      "notes": [
+        "the `managed` hatch suppresses the sendability check (O6.1): the contract is Go's DRF-SC discipline with `-race` as the backstop",
+        "managed does not remove Go's own runtime fatals (concurrent map writes are still a runtime fatal) — prefer the channel redesign or add a lock",
+        "counted by --report-managed — the hatch is greppable, auditable, countable (O6.3)"
+      ],
+      "fixits": [
+        {
+          "description": "prefer the channel redesign (per-task state, merge over a channel)"
+        },
+        {
+          "description": "keep or add a lock if the share is genuinely guarded"
+        },
+        {
+          "description": "accept the hatch knowingly: audit it via --report-managed"
+        }
+      ],
+      "tier0_rule": "MANAGED"
+    }
+  ],
+  "summary": {
+    "file": "accepted.hy",
+    "verdict": "accept",
+    "errors": 0,
+    "warnings": 2,
+    "managed": {
+      "managed_blocks": 2,
+      "sites_via_managed": 2,
+      "total_sites": 4,
+      "categories": {
+        "actor": 1,
+        "atomic": 1
+      },
+      "blocks": [
+        {
+          "reason": "WaitGroup counter is internally synchronized across worker tasks",
+          "category": "atomic"
+        },
+        {
+          "reason": "closer task waits on WaitGroup and closes results after all workers exit",
+          "category": "actor"
+        }
+      ]
+    }
+  },
+  "version": 1
+}

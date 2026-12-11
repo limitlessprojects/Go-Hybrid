@@ -1,0 +1,85 @@
+{
+  "diagnostics": [
+    {
+      "code": "HYB-E3013",
+      "name": "go-escape-captured-write",
+      "severity": "error",
+      "file": "naive.hy",
+      "span": {
+        "start": {
+          "line": 24,
+          "col": 5
+        },
+        "end": {
+          "line": 29,
+          "col": 7
+        }
+      },
+      "message": "closure writes the captured binding `d` and is passed to a foreign Go call — the escape must be explicit (HYB-E3013)",
+      "notes": [
+        "SPEC-LANGUAGE §8.5 C9: a closure that writes a captured mutable binding and escapes into foreign Go code must take `managed(\"...\", \"interop\")` at the call site, or the capture must be `const`/non-`may_share`"
+      ],
+      "fixits": [
+        {
+          "description": "wrap the foreign call site in `managed(\"why\", \"interop\")` so the escape is an auditable decision"
+        },
+        {
+          "description": "make the captured binding `const` so the closure cannot write it"
+        },
+        {
+          "description": "pass a value that carries no shared reference storage (a fresh copy) instead of the captured binding"
+        }
+      ],
+      "tier0_rule": "A5"
+    },
+    {
+      "code": "HYB-E3001",
+      "name": "not-sendable-spawn",
+      "severity": "error",
+      "file": "naive.hy",
+      "span": {
+        "start": {
+          "line": 51,
+          "col": 9
+        },
+        "end": {
+          "line": 51,
+          "col": 53
+        }
+      },
+      "message": "`&d` (*dialer) is not sendable across tasks",
+      "notes": [
+        "`d` is a mutable struct shared as a live borrow — mutation through it from several tasks is a data race",
+        "this struct is guarded by sync.mutex — race-free idiomatic Go, but Tier 0 does not credit locks at spawn sites (QUESTIONS.md Q1, reading (c))",
+        "an \"externally synchronized\" amendment (checker-verified exclusive access behind a lock) is under discussion for a later tier — this rejection is expected to be revisited; it is tracked, not silent (OQ2)"
+      ],
+      "fixits": [
+        {
+          "description": "route updates through a channel instead of sharing the value"
+        },
+        {
+          "description": "copy the data the task needs and send the copy"
+        },
+        {
+          "description": "transfer ownership: `task worker(move counter)` — the binding (and every alias) must be unused afterward"
+        },
+        {
+          "description": "wrap the shared state in `managed(\"why this bypass is safe\", \"category\") { ... }` (unchecked: Go DRF-SC applies; audited by --report-managed; categories: mutex, atomic, actor, finalizer, interop, other)"
+        }
+      ],
+      "tier0_rule": "A1c"
+    }
+  ],
+  "summary": {
+    "file": "naive.hy",
+    "verdict": "reject",
+    "errors": 2,
+    "warnings": 0,
+    "managed": {
+      "managed_blocks": 0,
+      "sites_via_managed": 0,
+      "total_sites": 2
+    }
+  },
+  "version": 1
+}
