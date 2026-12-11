@@ -147,15 +147,18 @@ impl<'a> Checker<'a> {
                 return;
             }
         }
-        // Issue #201-B: a float constant is never assignable to an integer
-        // type in Go — `var x int = 2.5` fails with `(truncated)` (and a
-        // magnitude that cannot fit fails with `(overflows)`).
-        if let Some(f) = const_float_value(value).or_else(|| {
-            (!self.expr_has_local_or_binder(value) && self.is_float_const_expr_at(value, st, 0))
-                .then(|| self.const_float_fold(value, st))
-                .flatten()
-                .filter(|f| !(f.is_finite() && f.fract() == 0.0 && *f >= lo as f64 && *f <= hi as f64))
-        }) {
+        // Issue #201-B: a float constant converts to an integer type only
+        // when its value is integral and in range — `var x int = 2.0` builds,
+        // `var x int = 2.5` fails with `(truncated)`, and a magnitude that
+        // cannot fit fails with `(overflows)`.
+        if let Some(f) = const_float_value(value)
+            .or_else(|| {
+                (!self.expr_has_local_or_binder(value) && self.is_float_const_expr_at(value, st, 0))
+                    .then(|| self.const_float_fold(value, st))
+                    .flatten()
+            })
+            .filter(|f| !float_fits_int(*f, lo, hi))
+        {
             let span = value.span();
             let msg = format!(
                 "float constant `{}` assigned to integer type `{}` of `{}` (HYB-E6002)",
@@ -316,12 +319,11 @@ impl<'a> Checker<'a> {
                 return;
             }
         }
-        if const_float_value(value).is_some()
+        let truncates = |f: f64| !float_fits_int(f, lo, hi);
+        if const_float_value(value).is_some_and(truncates)
             || (!self.expr_has_local_or_binder(value)
                 && self.is_float_const_expr_at(value, st, 0)
-                && self
-                    .const_float_fold(value, st)
-                    .is_some_and(|f| !(f.is_finite() && f.fract() == 0.0 && f >= lo as f64 && f <= hi as f64)))
+                && self.const_float_fold(value, st).is_some_and(truncates))
         {
             let span = value.span();
             let msg = format!(
@@ -1225,7 +1227,7 @@ impl<'a> Checker<'a> {
                     }
                 }
                 ConvConst::Float(f) => {
-                    if !(f.fract() == 0.0 && *f >= lo as f64 && *f <= hi as f64) {
+                    if !float_fits_int(*f, lo, hi) {
                         self.emit_const_conversion_error(
                             span,
                             format!(
@@ -1558,6 +1560,14 @@ fn span_hint(span: Span) -> String {
 /// emitter/runtime targets are 64-bit; keep the policy centralized so a
 /// future target configuration can replace this constant.
 pub(crate) const TARGET_INT_WIDTH_BITS: u32 = 64;
+
+/// Is the float an integral value in `[lo, hi]`? The upper test is
+/// half-open on `hi + 1` because `i64::MAX as f64` / `u64::MAX as f64` round
+/// up to 2^63 / 2^64, which would admit those out-of-range constants. Every
+/// `lo` (0 or -2^k) and `hi + 1` (2^k) is exact in f64.
+fn float_fits_int(f: f64, lo: i128, hi: i128) -> bool {
+    f.is_finite() && f.fract() == 0.0 && f >= lo as f64 && f < (hi + 1) as f64
+}
 
 #[inline]
 pub(crate) fn target_int_range() -> (i128, i128) {
