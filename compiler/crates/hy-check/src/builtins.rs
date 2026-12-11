@@ -718,23 +718,476 @@ impl<'a> Checker<'a> {
         let sa = match &site_sa { Some(s) => s, None => { eff_sa = StateAt::new(st.clone()); &eff_sa } };
         let direct = self.callee_reaches_foreign(sa, Some(span), callee, &[], &[], 0, &mut HashSet::new());
         let name = direct.then(|| args.iter().find_map(|a| self.arg_closure_captured_write(st, &a.value).or_else(|| (!self.closure_bound.is_empty()).then(|| self.arg_closure_captured_write(&sa.st, &a.value)).flatten()).or_else(|| self.expr_escape_root(sa, Some(span), &a.value, 0)))).flatten().or_else(|| self.paired_caller_escape_root(sa, span, callee, args));
-        let Some(name) = name else { return; };
-        self.diags.push(
-            Diagnostic::error(
-                "HYB-E3013",
-                self.path.clone(),
-                span,
-                format!(
-                    "closure writes the captured binding `{name}` and is passed to a foreign Go call — the escape must be explicit (HYB-E3013)"
-                ),
-            )
-            .with_notes(vec![
-                "SPEC-LANGUAGE §8.5 C9: a closure that writes a captured mutable binding and \
-                 escapes into foreign Go code must take `managed(\"...\", \"interop\")` at the call \
-                 site, or the capture must be `const`/non-`may_share`"
-                    .to_string(),
-            ]),
-        );
+        if let Some(name) = name {
+            self.diags.push(
+                Diagnostic::error(
+                    "HYB-E3013",
+                    self.path.clone(),
+                    span,
+                    format!(
+                        "closure writes the captured binding `{name}` and is passed to a foreign Go call — the escape must be explicit (HYB-E3013)"
+                    ),
+                )
+                .with_notes(vec![
+                    "SPEC-LANGUAGE §8.5 C9: a closure that writes a captured mutable binding and \
+                     escapes into foreign Go code must take `managed(\"...\", \"interop\")` at the call \
+                     site, or the capture must be `const`/non-`may_share`"
+                        .to_string(),
+                ]),
+            );
+            return;
+        }
+        if direct && !self.is_sync_foreign_callback_callee(&sa.st, callee) {
+            if let Some(name) = args.iter().find_map(|a| {
+                self.arg_closure_captured_read_with_outer_write(&sa.st, span, &a.value)
+            }) {
+                self.diags.push(
+                    Diagnostic::error(
+                        "HYB-E3013",
+                        self.path.clone(),
+                        span,
+                        format!(
+                            "closure reads the captured binding `{name}` while the enclosing function mutates it after escaping into a foreign Go call — the escape must be explicit (HYB-E3013)"
+                        ),
+                    )
+                    .with_notes(vec![
+                        "SPEC-LANGUAGE §8.5 C9: an escaped foreign callback reading a binding that \
+                         the enclosing function concurrently mutates is a data race; wrap the call \
+                         in `managed(\"...\", \"interop\")` or avoid mutating `{name}` after escape"
+                            .to_string(),
+                    ]),
+                );
+            }
+        }
+    }
+
+    fn is_sync_foreign_callback_callee(&self, st: &FnState, callee: &Expr) -> bool {
+        let Expr::Field { base, name, .. } = unwrap_parens(callee) else {
+            return false;
+        };
+        let Expr::Ident { name: pkg, .. } = unwrap_parens(base) else {
+            return false;
+        };
+        if self.lookup_binding(st, pkg).is_some() || !self.packages.contains(pkg.as_str()) {
+            return false;
+        }
+        matches!(
+            (pkg.as_str(), name.as_str()),
+            (
+                "sort",
+                "slice"
+                    | "slice_stable"
+                    | "slice_is_sorted"
+                    | "search"
+                    | "find"
+                    | "Slice"
+                    | "SliceStable"
+                    | "SliceIsSorted"
+                    | "Search"
+                    | "Find"
+            ) | (
+                "strings" | "bytes",
+                "map"
+                    | "trim_func"
+                    | "trim_left_func"
+                    | "trim_right_func"
+                    | "index_func"
+                    | "last_index_func"
+                    | "contains_func"
+                    | "fields_func"
+                    | "Map"
+                    | "TrimFunc"
+                    | "TrimLeftFunc"
+                    | "TrimRightFunc"
+                    | "IndexFunc"
+                    | "LastIndexFunc"
+                    | "ContainsFunc"
+                    | "FieldsFunc"
+            ) | ("filepath", "walk" | "walk_dir" | "Walk" | "WalkDir")
+        )
+    }
+
+    fn arg_closure_captured_read_with_outer_write(
+        &self,
+        st: &FnState,
+        site_span: Span,
+        arg: &Expr,
+    ) -> Option<String> {
+        let mut closures: Vec<(&[hy_syntax::Param], &[hy_syntax::FnResult], &hy_syntax::Block)> =
+            Vec::new();
+        self.collect_arg_closures(arg, site_span, &mut closures);
+        for (params, results, body) in closures {
+            let mut locals: HashSet<String> = HashSet::new();
+            for p in params {
+                locals.insert(p.name.clone());
+            }
+            for r in results {
+                if let Some(n) = &r.name {
+                    locals.insert(n.clone());
+                }
+            }
+            let mut reads = Vec::new();
+            Self::collect_closure_captured_reads(body, &mut locals, &mut reads);
+            let mut seen = HashSet::new();
+            for cap in reads {
+                if !seen.insert(cap.clone()) {
+                    continue;
+                }
+                if self.packages.contains(cap.as_str())
+                    || self.fns.contains_key(cap.as_str())
+                    || self.const_values.contains_key(cap.as_str())
+                {
+                    continue;
+                }
+                if let Some(b) = self.lookup_binding(st, &cap) {
+                    if b.immutable || matches!(b.shape, TypeShape::Chan(_)) {
+                        continue;
+                    }
+                    if let TypeShape::ForeignOpaque(ty)
+                    | TypeShape::OwnHandle(ty)
+                    | TypeShape::BorrowHandle(ty) = &b.shape
+                    {
+                        if ty.starts_with("sync.") || ty.starts_with("atomic.") {
+                            continue;
+                        }
+                    }
+                }
+                if self.enclosing_fn_mutates_after_escape(site_span, &cap) {
+                    return Some(cap);
+                }
+            }
+        }
+        None
+    }
+
+    fn collect_arg_closures<'b>(
+        &'b self,
+        arg: &'b Expr,
+        site_span: Span,
+        out: &mut Vec<(&'b [hy_syntax::Param], &'b [hy_syntax::FnResult], &'b hy_syntax::Block)>,
+    ) {
+        match unwrap_parens_and_move(arg) {
+            Expr::FnLit {
+                params,
+                results,
+                body,
+                ..
+            } => out.push((params, results, body)),
+            Expr::Call { args, .. } => {
+                for a in args {
+                    self.collect_arg_closures(&a.value, site_span, out);
+                }
+            }
+            Expr::Ident { name, .. } => {
+                if let Some(ef) = self.enclosing_fn(site_span) {
+                    if let Some(eb) = &ef.body {
+                        let mut defs = Vec::new();
+                        let _ = Self::collect_reaching(&eb.stmts, Some(site_span), name, &[], 0, &mut defs);
+                        for (rv, _, _) in defs {
+                            if let Expr::FnLit {
+                                params,
+                                results,
+                                body,
+                                ..
+                            } = unwrap_parens_and_move(rv)
+                            {
+                                out.push((params, results, body));
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn collect_closure_captured_reads(
+        body: &hy_syntax::Block,
+        locals: &mut HashSet<String>,
+        out: &mut Vec<String>,
+    ) {
+        let flat = crate::walk::flatten(body);
+        for (stmt, _) in &flat.stmts {
+            match stmt {
+                Stmt::Local(l) => {
+                    for v in &l.values {
+                        Self::collect_expr_free_idents(v, locals, out);
+                    }
+                    for n in &l.names {
+                        locals.insert(n.clone());
+                    }
+                }
+                Stmt::Assign { targets, values, .. } => {
+                    for t in targets {
+                        Self::collect_place_free_idents(t, locals, out);
+                    }
+                    for v in values {
+                        Self::collect_expr_free_idents(v, locals, out);
+                    }
+                }
+                Stmt::Expr { expr, .. } | Stmt::Defer { call: expr, .. } => {
+                    Self::collect_expr_free_idents(expr, locals, out);
+                }
+                Stmt::Return { values, .. } => {
+                    for v in values {
+                        Self::collect_expr_free_idents(v, locals, out);
+                    }
+                }
+                Stmt::Send { chan, value, .. } => {
+                    Self::collect_expr_free_idents(chan, locals, out);
+                    Self::collect_expr_free_idents(value, locals, out);
+                }
+                Stmt::If { cond, .. } => {
+                    Self::collect_expr_free_idents(cond, locals, out);
+                }
+                Stmt::For { kind, .. } => match kind {
+                    ForKind::Infinite => {}
+                    ForKind::While { cond } => Self::collect_expr_free_idents(cond, locals, out),
+                    ForKind::Range { var, lo, hi, .. } => {
+                        Self::collect_expr_free_idents(lo, locals, out);
+                        Self::collect_expr_free_idents(hi, locals, out);
+                        locals.insert(var.clone());
+                    }
+                    ForKind::Iterate { vars, expr } => {
+                        Self::collect_expr_free_idents(expr, locals, out);
+                        for v in vars {
+                            locals.insert(v.clone());
+                        }
+                    }
+                },
+                Stmt::Match { subject, .. } => {
+                    Self::collect_expr_free_idents(subject, locals, out);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn collect_place_free_idents(
+        p: &hy_syntax::Place,
+        locals: &HashSet<String>,
+        out: &mut Vec<String>,
+    ) {
+        match &p.kind {
+            PlaceKind::Ident(n) => {
+                if n != "_" && !locals.contains(n) {
+                    out.push(n.clone());
+                }
+            }
+            PlaceKind::Field { base, .. } | PlaceKind::AddrOf { base } => {
+                Self::collect_place_free_idents(base, locals, out);
+            }
+            PlaceKind::Index { base, index } => {
+                Self::collect_place_free_idents(base, locals, out);
+                Self::collect_expr_free_idents(index, locals, out);
+            }
+        }
+    }
+
+    fn collect_expr_free_idents(
+        e: &Expr,
+        locals: &HashSet<String>,
+        out: &mut Vec<String>,
+    ) {
+        match e {
+            Expr::Ident { name, .. } => {
+                if name != "_" && !locals.contains(name) {
+                    out.push(name.clone());
+                }
+            }
+            Expr::Paren { inner, .. }
+            | Expr::Move { operand: inner, .. }
+            | Expr::Try { operand: inner, .. }
+            | Expr::Unary { operand: inner, .. }
+            | Expr::AddrOf { operand: inner, .. }
+            | Expr::Receive { chan: inner, .. }
+            | Expr::Field { base: inner, .. } => {
+                Self::collect_expr_free_idents(inner, locals, out);
+            }
+            Expr::Binary { lhs, rhs, .. } => {
+                Self::collect_expr_free_idents(lhs, locals, out);
+                Self::collect_expr_free_idents(rhs, locals, out);
+            }
+            Expr::Index { base, index, .. } => {
+                Self::collect_expr_free_idents(base, locals, out);
+                Self::collect_expr_free_idents(index, locals, out);
+            }
+            Expr::Slice { base, lo, hi, .. } => {
+                Self::collect_expr_free_idents(base, locals, out);
+                if let Some(l) = lo {
+                    Self::collect_expr_free_idents(l, locals, out);
+                }
+                if let Some(h) = hi {
+                    Self::collect_expr_free_idents(h, locals, out);
+                }
+            }
+            Expr::Call { callee, args, .. } => {
+                Self::collect_expr_free_idents(callee, locals, out);
+                for a in args {
+                    Self::collect_expr_free_idents(&a.value, locals, out);
+                }
+            }
+            Expr::StructLit { fields, .. } => {
+                for f in fields {
+                    Self::collect_expr_free_idents(&f.value, locals, out);
+                }
+            }
+            Expr::SliceLit { items, .. } => {
+                for it in items {
+                    Self::collect_expr_free_idents(it, locals, out);
+                }
+            }
+            Expr::MapLit { entries, .. } => {
+                for (k, v) in entries {
+                    Self::collect_expr_free_idents(k, locals, out);
+                    Self::collect_expr_free_idents(v, locals, out);
+                }
+            }
+            Expr::Interp { parts, .. } => {
+                for part in parts {
+                    if let hy_syntax::InterpPart::Expr(ex) = part {
+                        Self::collect_expr_free_idents(ex, locals, out);
+                    }
+                }
+            }
+            Expr::FnLit {
+                params,
+                results,
+                body,
+                ..
+            } => {
+                let mut inner_locals = locals.clone();
+                for p in params {
+                    inner_locals.insert(p.name.clone());
+                }
+                for r in results {
+                    if let Some(n) = &r.name {
+                        inner_locals.insert(n.clone());
+                    }
+                }
+                Self::collect_closure_captured_reads(body, &mut inner_locals, out);
+            }
+            _ => {}
+        }
+    }
+
+    fn enclosing_fn_mutates_after_escape(&self, site_span: Span, target: &str) -> bool {
+        let Some(ef) = self.enclosing_fn(site_span) else {
+            return false;
+        };
+        let Some(body) = &ef.body else {
+            return false;
+        };
+        let mut enclosing_loops: Vec<Span> = Vec::new();
+        let flat = crate::walk::flatten(body);
+        for (stmt, _) in &flat.stmts {
+            if let Stmt::For { span: lspan, .. } = stmt {
+                if span_contains(*lspan, site_span) {
+                    enclosing_loops.push(*lspan);
+                }
+            }
+        }
+        let is_after_or_loop = |sp: Span| -> bool {
+            if span_contains(site_span, sp) {
+                return false;
+            }
+            let after = sp.start.line > site_span.end.line
+                || (sp.start.line == site_span.end.line && sp.start.col > site_span.end.col);
+            after || enclosing_loops.iter().any(|ls| span_contains(*ls, sp))
+        };
+        for (stmt, _) in &flat.stmts {
+            let sp = stmt.span();
+            let relevant = matches!(stmt, Stmt::Defer { .. }) || is_after_or_loop(sp);
+            if !relevant {
+                continue;
+            }
+            if self.stmt_mutates_binding(stmt, target) {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn stmt_mutates_binding(&self, stmt: &Stmt, target: &str) -> bool {
+        match stmt {
+            Stmt::Assign { targets, .. } => targets.iter().any(|t| place_root(t) == Some(target)),
+            Stmt::Defer { call, .. } => self.expr_mutates_binding(call, target),
+            _ => {
+                let mut calls = Vec::new();
+                crate::walk::own_calls(stmt, &mut calls);
+                calls
+                    .into_iter()
+                    .any(|cr| self.call_mutates_binding(cr.callee, cr.args, target))
+            }
+        }
+    }
+
+    fn expr_mutates_binding(&self, expr: &Expr, target: &str) -> bool {
+        match unwrap_parens_and_move(expr) {
+            Expr::Call { callee, args, .. } => {
+                if self.call_mutates_binding(callee, args, target) {
+                    return true;
+                }
+                if let Expr::FnLit { body, .. } = unwrap_parens_and_move(callee) {
+                    let flat = crate::walk::flatten(body);
+                    return flat
+                        .stmts
+                        .iter()
+                        .any(|(s, _)| self.stmt_mutates_binding(s, target));
+                }
+                false
+            }
+            _ => false,
+        }
+    }
+
+    fn call_mutates_binding(
+        &self,
+        callee: &Expr,
+        args: &[hy_syntax::CallArg],
+        target: &str,
+    ) -> bool {
+        let arg_is_target = |a: &hy_syntax::CallArg| -> bool {
+            unwrap_parens_and_move(&a.value).root_ident() == Some(target)
+        };
+        match unwrap_parens(callee) {
+            Expr::Ident { name, .. }
+                if !self.fns.contains_key(name.as_str())
+                    && matches!(name.as_str(), "delete" | "clear" | "copy" | "append") =>
+            {
+                if args.first().is_some_and(arg_is_target) {
+                    return true;
+                }
+            }
+            Expr::Field { base, name, .. } => {
+                if let Expr::Ident { name: pkg, .. } = unwrap_parens(base) {
+                    if self.packages.contains(pkg.as_str()) || self.known_package(pkg) {
+                        if matches!(
+                            crate::foreign::package_mode(pkg, name),
+                            crate::foreign::CallMode::Mutate | crate::foreign::CallMode::Consume
+                        ) && args.first().is_some_and(arg_is_target)
+                        {
+                            return true;
+                        }
+                        if let Some(idx) = crate::foreign::package_mutated_arg(pkg, name) {
+                            if args.get(idx).is_some_and(arg_is_target) {
+                                return true;
+                            }
+                        }
+                    }
+                }
+                if matches!(
+                    name.as_str(),
+                    "insert" | "remove" | "pop" | "set" | "push_string" | "array_push_string"
+                        | "write" | "finish"
+                ) && unwrap_parens_and_move(base).root_ident() == Some(target)
+                {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+        false
     }
 
     fn is_foreign_escape_callee(&self, st: &FnState, callee: &Expr) -> bool {
