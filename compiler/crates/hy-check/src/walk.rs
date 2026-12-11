@@ -901,7 +901,7 @@ pub(crate) fn addr_of_index_slot_key(value: &Expr) -> Option<String> {
     lit_index_key(index)
 }
 
-fn peel_slot_loan_index(mut value: &Expr) -> Option<(&Expr, &Expr)> {
+pub(crate) fn peel_slot_loan_index(mut value: &Expr) -> Option<(&Expr, &Expr)> {
     while let Expr::Paren { inner, .. } | Expr::Move { operand: inner, .. } = value {
         value = inner;
     }
