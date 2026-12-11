@@ -257,6 +257,42 @@ fn borrow_view_iterable_stays_accepted() {
     assert_eq!(r.verdict, Verdict::Accept);
 }
 
+#[test]
+fn two_variable_range_over_view_or_handle_names_the_source() {
+    for (json, iterable, kind) in [
+        (r#"`{"users":[]}`"#, "doc.array(\"users\")?", "borrow view"),
+        (r#""[]""#, "doc", "handle"),
+    ] {
+        let src = format!(
+            "import \"rust/serde_json\"\nfn main() {{\n    doc := serde_json.parse({json})?\n    for i, u in {iterable} {{\n        _ = i\n        _ = u\n    }}\n}}\n"
+        );
+        let r = check(&src);
+        assert_eq!(r.verdict, Verdict::Reject);
+        assert_eq!(codes(&r), vec!["HYB-E2009"]);
+        let diagnostic = r
+            .diagnostics
+            .iter()
+            .find(|d| d.code == "HYB-E2009")
+            .unwrap();
+        assert!(
+            diagnostic
+                .message
+                .contains(&format!("a {kind} yields only 1 value")),
+            "{}",
+            diagnostic.message
+        );
+        assert!(
+            diagnostic
+                .notes
+                .iter()
+                .any(|note| note.contains("bind only the element")),
+            "{:?}",
+            diagnostic.notes
+        );
+        assert!(!diagnostic.notes.iter().any(|note| note.contains("T9")));
+    }
+}
+
 const USER_METHOD_CALL_ITERABLE: &str = "\
 struct cache[k comparable] {
     items []k
