@@ -33,6 +33,11 @@ The 10-minute path from [discussion #3](https://github.com/limitlessprojects/Go-
 `calc.hy.go` is plain Go: read it, diff it, review it. **Delete `calc.hy` and the
 project is a plain Go module again** — the pitch is literal.
 
+To document a function exported to Go, put `//` comment lines directly above
+its `pub fn` declaration. Start with the exported Go name, for example
+`// SumConcurrent returns the sum of xs.` above `pub fn sum_concurrent`.
+After `hyb generate .`, Go callers can read that comment with `go doc SumConcurrent`.
+
 ## CI (staleness is a build failure)
 
     hyb generate --check . && go build ./...

@@ -112,6 +112,8 @@ pub struct FnDecl {
     /// surface: M4's export mapping ValidateEmail). Contract extension
     /// (lead-owned, logged): the parser previously had no visibility flag.
     pub is_pub: bool,
+    /// Contiguous standalone line comments immediately preceding `pub`.
+    pub docs: String,
     pub name: String,
     /// Method receiver: `fn (g *graph) connect(...)`.
     pub receiver: Option<Receiver>,
