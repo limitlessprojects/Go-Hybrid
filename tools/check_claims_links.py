@@ -29,9 +29,6 @@ INLINE_CORPUS_RE = re.compile(r"`(\d{2}-[a-z0-9][a-z0-9-]*(?:\.hy)?)`")
 CORPUS_NUM_RE = re.compile(r"\bcorpus\s+(\d{1,3})\b")
 MARKER_RE = re.compile(r"^\s*\((reject|accept|managed)\)", re.IGNORECASE)
 VERDICT_RE = re.compile(r"EXPECTED-VERDICT:\s*([A-Za-z-]+)")
-CHECKED_SUFFIXES = {
-    ".md", ".py", ".rs", ".go", ".hy", ".yml", ".yaml", ".json", ".txt", ".toml",
-}
 
 
 def table_rows(text):
@@ -60,7 +57,9 @@ def is_checkable(target):
     path = target.split("#", 1)[0]
     if not path:
         return False
-    return "/" in path or Path(path).suffix.lower() in CHECKED_SUFFIXES
+    # A relative destination does not need a slash or a known extension.
+    # Makefile and install.sh must be checked just like ./Makefile.
+    return True
 
 
 def verdict_of(path):

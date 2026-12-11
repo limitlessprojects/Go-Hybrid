@@ -51,6 +51,25 @@ class CheckClaimsLinksTest(unittest.TestCase):
         self.assertEqual(report["refs"], 2)
         self.assertEqual(report["issues"], [])
 
+    def test_bare_local_filenames_match_dot_relative_destinations(self):
+        for filename in ("Makefile", "install.sh", "evidence.bin"):
+            for exists in (False, True):
+                target = self.root / filename
+                if exists:
+                    target.write_text("fixture evidence\n", encoding="utf-8")
+                for prefix in ("", "./"):
+                    with self.subTest(filename=filename, exists=exists, prefix=prefix):
+                        (self.root / "GUARANTEES.md").write_text(
+                            "## The claims table\n\n| 1 | surface | checker | claim | "
+                            + "[evidence](" + prefix + filename + ") |\n",
+                            encoding="utf-8")
+                        result = self.run_tool()
+                        report = json.loads(result.stdout)
+                        self.assertEqual(result.returncode, 0 if exists else 1)
+                        self.assertEqual(report["links"], 1)
+                        self.assertEqual([x["kind"] for x in report["issues"]],
+                                         [] if exists else ["missing"])
+
     def test_missing_file_is_reported(self):
         (self.root / "tests" / "checker-corpus" / "15-good.hy").unlink()
         result = self.run_tool()
