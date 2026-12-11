@@ -510,5 +510,131 @@ class GuardMisuseTests(unittest.TestCase):
     def test_start_directory_escaping_repo_root_is_rejected(self):
         self.assertEqual(self.run_main("python3 -m unittest discover -s .. -p 'test_*.py'\n", ["tools/test_x.py"]), 1)
 
+
+
+class FailureMaskingAndShellCwdTests(unittest.TestCase):
+    """continue-on-error, set +e, and in-block cd must not certify root tests."""
+
+    def _build_failing_tree(self):
+        tmp = tempfile.TemporaryDirectory(prefix="hybrid-reg-mask-")
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        for rel in ("tools/test_target.py", "tests/test_target.py"):
+            p = root / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(
+                "import unittest\nclass T(unittest.TestCase):\n"
+                "    def test_fail(self): self.fail('must fail CI')\n"
+                "if __name__ == '__main__': unittest.main()\n",
+                encoding="utf-8",
+            )
+        return root
+
+    def test_job_continue_on_error_true_or_expr_does_not_register(self):
+        root = self._build_failing_tree()
+        for val in ("true", "True", "'true'", "${{ matrix.experimental }}"):
+            wf = (
+                f"name: ci\non: push\njobs:\n  check:\n"
+                f"    runs-on: ubuntu-latest\n    continue-on-error: {val}\n"
+                f"    steps:\n"
+                f"      - run: python3 -m unittest discover -s tools -p test_target.py\n"
+                f"      - run: python3 tests/test_target.py\n"
+            )
+            with self.subTest(val=val):
+                self.assertEqual(
+                    [rel for rel, _ in guard.unregistered(root, wf)],
+                    ["tools/test_target.py", "tests/test_target.py"],
+                )
+
+    def test_step_continue_on_error_true_or_expr_does_not_register(self):
+        root = self._build_failing_tree()
+        for val in ("true", '"true"', "${{ inputs.soft }}"):
+            wf = (
+                f"name: ci\non: push\njobs:\n  check:\n"
+                f"    runs-on: ubuntu-latest\n    steps:\n"
+                f"      - continue-on-error: {val}\n"
+                f"        run: python3 -m unittest discover -s tools -p test_target.py\n"
+                f"      - continue-on-error: {val}\n"
+                f"        run: python3 tests/test_target.py\n"
+            )
+            with self.subTest(val=val):
+                self.assertEqual(
+                    [rel for rel, _ in guard.unregistered(root, wf)],
+                    ["tools/test_target.py", "tests/test_target.py"],
+                )
+
+    def test_explicit_continue_on_error_false_still_registers(self):
+        root = self._build_failing_tree()
+        wf = (
+            "name: ci\non: push\njobs:\n  check:\n"
+            "    runs-on: ubuntu-latest\n    continue-on-error: false\n"
+            "    steps:\n"
+            "      - continue-on-error: false\n"
+            "        run: python3 -m unittest discover -s tools -p test_target.py\n"
+            "      - continue-on-error: 'false'\n"
+            "        run: python3 tests/test_target.py\n"
+        )
+        self.assertEqual(guard.unregistered(root, wf), [])
+
+    def test_set_plus_e_masks_subsequent_test_failures_until_reenabled(self):
+        root = self._build_failing_tree()
+        for toggle in ("set +e", "set +o errexit", "set +eu"):
+            wf = (
+                "name: ci\non: push\njobs:\n  check:\n"
+                "    runs-on: ubuntu-latest\n    steps:\n"
+                "      - run: |\n"
+                f"          {toggle}\n"
+                "          python3 -m unittest discover -s tools -p test_target.py\n"
+                "          python3 tests/test_target.py\n"
+                "          echo ok\n"
+            )
+            with self.subTest(toggle=toggle):
+                self.assertEqual(
+                    [rel for rel, _ in guard.unregistered(root, wf)],
+                    ["tools/test_target.py", "tests/test_target.py"],
+                )
+        # Re-enabling set -e restores registration for subsequent lines.
+        wf_reenabled = (
+            "name: ci\non: push\njobs:\n  check:\n"
+            "    runs-on: ubuntu-latest\n    steps:\n"
+            "      - run: |\n"
+            "          set +e\n"
+            "          python3 -m unittest discover -s tools -p test_target.py\n"
+            "          set -e\n"
+            "          python3 tests/test_target.py\n"
+        )
+        self.assertEqual(
+            [rel for rel, _ in guard.unregistered(root, wf_reenabled)],
+            ["tools/test_target.py"],
+        )
+
+    def test_shell_cd_inside_run_block_invalidates_root_cwd(self):
+        root = self._build_failing_tree()
+        for chdir in ("cd nested", "pushd nested", "mkdir -p nested && cd nested"):
+            wf = (
+                "name: ci\non: push\njobs:\n  check:\n"
+                "    runs-on: ubuntu-latest\n    steps:\n"
+                "      - run: |\n"
+                f"          {chdir}\n"
+                "          python3 -m unittest discover -s tools -p test_target.py\n"
+                "          python3 tests/test_target.py\n"
+            )
+            with self.subTest(chdir=chdir):
+                self.assertEqual(
+                    [rel for rel, _ in guard.unregistered(root, wf)],
+                    ["tools/test_target.py", "tests/test_target.py"],
+                )
+        # `cd .` preserves repository root.
+        wf_dot = (
+            "name: ci\non: push\njobs:\n  check:\n"
+            "    runs-on: ubuntu-latest\n    steps:\n"
+            "      - run: |\n"
+            "          cd .\n"
+            "          python3 -m unittest discover -s tools -p test_target.py\n"
+            "          python3 tests/test_target.py\n"
+        )
+        self.assertEqual(guard.unregistered(root, wf_dot), [])
+
+
 if __name__ == "__main__":
     unittest.main()

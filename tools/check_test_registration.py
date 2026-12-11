@@ -83,10 +83,85 @@ def block_fields(node):
     return yaml_fields(body) if not value.split("#", 1)[0].strip() else None
 
 
-def root_working_directory(value):
+def yaml_scalar(value):
     quoted = re.fullmatch(r'''(['"])(.*?)\1(?:\s+#.*)?''', value.strip())
-    scalar = (quoted[2] if quoted else re.split(r"\s+#", value.strip(), 1)[0])
-    return scalar in (".", "./", "${{ github.workspace }}")
+    return quoted[2] if quoted else re.split(r"\s+#", value.strip(), 1)[0]
+
+
+def root_working_directory(value):
+    return yaml_scalar(value) in (".", "./", "${{ github.workspace }}")
+
+
+def allows_error_continuation(fields):
+    """Fail closed when continue-on-error is anything other than literal false."""
+    node = fields.get("continue-on-error")
+    if node is None:
+        return False
+    value, body = node
+    if any(line.strip() and not line.lstrip().startswith("#") for line in body):
+        return True
+    return yaml_scalar(value).lower() != "false"
+
+
+def _effective_run_lines(commands):
+    """Yield lines from a run block only while errexit and root cwd hold."""
+    errexit = True
+    at_root = True
+    for raw in commands:
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        try:
+            tokens = shell_words(stripped)
+        except ValueError:
+            continue
+        # Split into simple command segments on shell control operators.
+        segments = []
+        current = []
+        for tok in tokens:
+            if tok and all(c in ";&|<>()" for c in tok):
+                if current:
+                    segments.append(current)
+                    current = []
+            else:
+                current.append(tok)
+        if current:
+            segments.append(current)
+
+        # Evaluate state-mutating builtins (`set`, `cd`, `pushd`, `popd`).
+        state_only = False
+        for seg in segments:
+            cmd = seg[0]
+            if cmd == "set":
+                i = 1
+                while i < len(seg):
+                    arg = seg[i]
+                    if arg == "+o" and i + 1 < len(seg):
+                        if seg[i + 1] == "errexit":
+                            errexit = False
+                        i += 2
+                        continue
+                    if arg == "-o" and i + 1 < len(seg):
+                        if seg[i + 1] == "errexit":
+                            errexit = True
+                        i += 2
+                        continue
+                    if arg.startswith("+") and len(arg) > 1 and "e" in arg[1:]:
+                        errexit = False
+                    elif arg.startswith("-") and not arg.startswith("--") and len(arg) > 1 and "e" in arg[1:]:
+                        errexit = True
+                    i += 1
+                state_only = True
+            elif cmd in ("cd", "pushd", "popd"):
+                # Only `cd .` / `cd ./` / `cd ${{ github.workspace }}` preserves root.
+                if cmd == "cd" and len(seg) == 2 and seg[1] in (".", "./", "${{ github.workspace }}"):
+                    pass
+                else:
+                    at_root = False
+                state_only = True
+
+        if errexit and at_root and not state_only:
+            yield raw
 
 
 def default_root_cwd(fields, inherited):
@@ -120,7 +195,7 @@ def workflow_run_lines(workflow_text):
     lines = workflow_text.splitlines()
     workflow = yaml_fields(lines, indent=0)
     if "jobs" not in workflow:
-        yield from lines
+        yield from _effective_run_lines(lines)
         return
     jobs = block_fields(workflow["jobs"])
     if jobs is None:
@@ -128,7 +203,7 @@ def workflow_run_lines(workflow_text):
     workflow_root = default_root_cwd(workflow, True)
     for job in jobs.values():
         fields = block_fields(job)
-        if fields is None:
+        if fields is None or allows_error_continuation(fields):
             continue
         job_root = default_root_cwd(fields, workflow_root)
         steps = fields.get("steps")
@@ -152,12 +227,12 @@ def workflow_run_lines(workflow_text):
             cwd = step.get("working-directory")
             is_root = job_root if cwd is None else root_working_directory(cwd[0])
             run = step.get("run")
-            if not is_root or run is None or "<<" in step:
+            if not is_root or run is None or "<<" in step or allows_error_continuation(step):
                 continue
             value, commands = run
             scalar = re.split(r"\s+#", value.strip(), 1)[0]
             if re.fullmatch(r"\|(?:[1-9][+-]?|[+-][1-9]?)?", scalar):
-                yield from commands
+                yield from _effective_run_lines(commands)
             elif scalar.startswith(">"):
                 continue
             elif not any(line.strip() and not line.lstrip().startswith("#")
