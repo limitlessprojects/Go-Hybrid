@@ -59,6 +59,20 @@ class CheckClaimsLinksTest(unittest.TestCase):
         self.assertEqual([i["kind"] for i in report["issues"]], ["missing"])
         self.assertIn("15-good.hy", report["issues"][0]["target"])
 
+    def test_fenced_example_alone_is_not_a_claims_table(self):
+        (self.root / "GUARANTEES.md").write_text(f"```markdown\n{CLAIMS}\n```\n", encoding="utf-8")
+        result = self.run_tool()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertEqual(json.loads(result.stdout)["issues"][0]["kind"], "no-claims-rows")
+
+    def test_fenced_heading_does_not_end_the_real_table_section(self):
+        example = "  ~~~~markdown\n~~~\n## Example heading\n  ~~~~\n"
+        claims = CLAIMS.replace("| # |", example + "\n| # |")
+        (self.root / "GUARANTEES.md").write_text(claims, encoding="utf-8")
+        result = self.run_tool()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(json.loads(result.stdout)["rows"], 2)
+
     def test_angle_delimited_path_with_spaces_is_checked(self):
         for target, fragment, title in (("evidence notes.md", "", ""),
                                         ("evidence (notes).md", "", ' "Evidence title"'),
