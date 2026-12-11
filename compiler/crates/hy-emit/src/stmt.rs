@@ -1748,12 +1748,16 @@ impl Emitter {
             return super::to_go_name(name);
         }
         let root = base.root();
-        if self.is_unshadowed_pkg_root(root)
-            || matches!(
-                self.bindings.get(root),
-                Some(BindingKind::Foreign) | Some(BindingKind::ForeignTy(_))
-            )
-        {
+        if self.is_unshadowed_pkg_root(root) {
+            if let Some(go) = super::pkg_const_go_name(root, name) {
+                return go.to_string();
+            }
+            return super::to_go_name(name);
+        }
+        if matches!(
+            self.bindings.get(root),
+            Some(BindingKind::Foreign) | Some(BindingKind::ForeignTy(_))
+        ) {
             return super::to_go_name(name);
         }
         name.to_string()
@@ -1766,6 +1770,9 @@ impl Emitter {
         // a package root or a foreign binding from the spelling decision.
         if let Expr::Ident { name: root, .. } = Self::peel_parens(base) {
             if self.is_unshadowed_pkg_root(root) {
+                if let Some(go) = super::pkg_const_go_name(root, name) {
+                    return go.to_string();
+                }
                 return to_go_name(name);
             }
             if matches!(
