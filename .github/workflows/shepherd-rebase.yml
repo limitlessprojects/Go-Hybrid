@@ -57,4 +57,12 @@ jobs:
 
       - name: W7 session log
         if: always()
-        run: python3 tools/shepherd.py --token-env GITHUB_TOKEN log --event rebase-tick --note "rebase shepherd tick"
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          case "$JOB_STATUS" in
+            success) VERDICT="ok" ;;
+            cancelled) VERDICT="cancelled" ;;
+            *) VERDICT="failed" ;;
+          esac
+          python3 tools/shepherd.py --token-env GITHUB_TOKEN log --event rebase-tick --verdict "$VERDICT" --note "rebase shepherd tick"
