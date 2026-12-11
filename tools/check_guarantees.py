@@ -79,6 +79,9 @@ class Misuse(Exception):
     """Guard misuse (exit 2), not a repository violation."""
 
 
+REQUIRED_ROW_KEYS = ("surface", "id")
+
+
 def load_table(path: Path) -> dict:
     try:
         raw = path.read_text(encoding="utf-8")
@@ -90,6 +93,16 @@ def load_table(path: Path) -> dict:
         raise Misuse(f"{path} is not valid JSON: {exc}") from exc
     if not isinstance(table, dict) or not isinstance(table.get("rows"), list):
         raise Misuse(f"{path} must be an object with a `rows` list")
+    for index, row in enumerate(table["rows"], start=1):
+        if row is None:
+            raise Misuse(f"{path}: row {index} is null — every row must be an object")
+        if not isinstance(row, dict):
+            raise Misuse(
+                f"{path}: row {index} must be an object, got {type(row).__name__}"
+            )
+        for key in REQUIRED_ROW_KEYS:
+            if key not in row:
+                raise Misuse(f"{path}: row {index} is missing the `{key}` key")
     return table
 
 

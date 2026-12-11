@@ -327,6 +327,42 @@ class Misuse(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.assertEqual(MOD.main(["--root", str(root)]), 1)
 
+    def test_row_missing_a_key_is_misuse_with_exit_2(self):
+        # issue #5254: a row without "surface" or "id" must report guard misuse
+        # (exit 2) on both the check and --render paths, not a KeyError traceback.
+        no_surface = row()
+        del no_surface["surface"]
+        no_id = row()
+        del no_id["id"]
+        for rows, key in (([no_surface], "surface"), ([no_id], "id")):
+            tmp, root = build(rows=rows, render=False)
+            self.addCleanup(tmp.cleanup)
+            with self.assertRaises(MOD.Misuse):
+                MOD.check(root, root / "guarantees.json")
+            with self.assertRaises(MOD.Misuse) as ctx:
+                MOD.write_doc(root, root / "guarantees.json")
+            self.assertIn(f"row 1 is missing the `{key}` key", str(ctx.exception))
+            self.assertEqual(MOD.main(["--root", str(root)]), 2)
+            self.assertEqual(MOD.main(["--root", str(root), "--render"]), 2)
+
+    def test_null_row_is_misuse_with_exit_2(self):
+        tmp, root = build(rows=[None], render=False)
+        self.addCleanup(tmp.cleanup)
+        with self.assertRaises(MOD.Misuse) as ctx:
+            MOD.check(root, root / "guarantees.json")
+        self.assertIn("row 1 is null", str(ctx.exception))
+        self.assertEqual(MOD.main(["--root", str(root)]), 2)
+        self.assertEqual(MOD.main(["--root", str(root), "--render"]), 2)
+
+    def test_scalar_row_is_misuse_with_exit_2(self):
+        tmp, root = build(rows=["not an object"], render=False)
+        self.addCleanup(tmp.cleanup)
+        with self.assertRaises(MOD.Misuse) as ctx:
+            MOD.check(root, root / "guarantees.json")
+        self.assertIn("row 1 must be an object, got str", str(ctx.exception))
+        self.assertEqual(MOD.main(["--root", str(root)]), 2)
+        self.assertEqual(MOD.main(["--root", str(root), "--render"]), 2)
+
 
 if __name__ == "__main__":
     unittest.main()
