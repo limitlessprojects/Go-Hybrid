@@ -140,6 +140,17 @@ class StandardExampleExitTests(unittest.TestCase):
     def test_matching_output_with_zero_exit_passes(self):
         self.assert_result(self.run_std(), 0)
 
+    def test_documented_short_example_number_runs_the_same_example(self):
+        full = self.run_std()
+        short = self.run_example(output=STD_EXPECTED, example="01")
+        self.assert_result(short, 0)
+        self.assertEqual(short.stdout, full.stdout)
+
+    def test_unknown_short_example_number_is_reported(self):
+        result = self.run_example(example="00")
+        self.assert_result(result, 1)
+        self.assertIn("FAIL 00 (no program.hy", result.stdout)
+
     def test_matching_output_with_nonzero_exit_fails_as_run_exit(self):
         result = self.run_std(exit_code=7)
         self.assert_result(result, 1)
