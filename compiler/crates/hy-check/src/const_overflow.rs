@@ -524,6 +524,14 @@ impl<'a> Checker<'a> {
                 if self.is_shadowed_ident_at(name, span.start) {
                     return ConstFold::NotConst;
                 }
+                if matches!(name.as_str(), "len" | "cap") {
+                    if !crate::emit_guard::expr_contains_call_or_recv(&args[0].value) {
+                        if let Some(n) = self.const_array_len_at(&args[0].value, span.start, 0) {
+                            return ConstFold::Val(n);
+                        }
+                    }
+                    return ConstFold::NotConst;
+                }
                 let Some((lo, hi)) = fixed_width_int_range(name) else {
                     return ConstFold::NotConst;
                 };
@@ -1027,7 +1035,7 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn is_shadowed_ident_at(&self, name: &str, use_pos: hy_diag::Pos) -> bool {
+    pub(crate) fn is_shadowed_ident_at(&self, name: &str, use_pos: hy_diag::Pos) -> bool {
         self.resolve_local_binding_at(name, use_pos).is_some() || self.is_lexical_binder_at(name, use_pos) || self.fns.contains_key(name) || self.const_values.contains_key(name)
     }
 

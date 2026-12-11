@@ -7560,6 +7560,21 @@ impl<'a> Collector<'a> {
                 self.expr_has_non_const_local(lhs) || self.expr_has_non_const_local(rhs)
             }
             Expr::Call { callee, args, .. } => {
+                if args.len() == 1 && !args[0].spread {
+                    if let Expr::Ident { name, span } = unwrap_parens(callee) {
+                        if matches!(name.as_str(), "len" | "cap")
+                            && !self.is_non_const_local(name)
+                            && !self.ck.is_shadowed_ident_at(name, span.start)
+                            && !crate::emit_guard::expr_contains_call_or_recv(&args[0].value)
+                            && self
+                                .ck
+                                .const_array_len_at(&args[0].value, span.start, 0)
+                                .is_some()
+                        {
+                            return false;
+                        }
+                    }
+                }
                 self.expr_has_non_const_local(callee)
                     || args.iter().any(|a| self.expr_has_non_const_local(&a.value))
             }
