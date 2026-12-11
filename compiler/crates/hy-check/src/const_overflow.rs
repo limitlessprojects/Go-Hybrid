@@ -150,7 +150,15 @@ impl<'a> Checker<'a> {
         // Issue #201-B: a float constant is never assignable to an integer
         // type in Go — `var x int = 2.5` fails with `(truncated)` (and a
         // magnitude that cannot fit fails with `(overflows)`).
-        if let Some(f) = const_float_value(value).or_else(|| {
+        // #5174: the *literal* path must apply the same integral-and-in-range
+        // exemption as the folded path below it — Go accepts `var a int = 2.0`
+        // and `var b i64 = 1e3`; only a fractional or out-of-range literal
+        // rejects.
+        if let Some(f) = const_float_value(value)
+            .filter(|f| {
+                !(f.is_finite() && f.fract() == 0.0 && *f >= lo as f64 && *f <= hi as f64)
+            })
+            .or_else(|| {
             (!self.expr_has_local_or_binder(value) && self.is_float_const_expr_at(value, st, 0))
                 .then(|| self.const_float_fold(value, st))
                 .flatten()
@@ -316,7 +324,11 @@ impl<'a> Checker<'a> {
                 return;
             }
         }
-        if const_float_value(value).is_some()
+        // #5174: an integral, in-range float literal converts to the integer
+        // target (Go: `x = 5.0` on an `int` local builds); the folded path
+        // already carried this exemption.
+        if const_float_value(value)
+            .is_some_and(|f| !(f.is_finite() && f.fract() == 0.0 && f >= lo as f64 && f <= hi as f64))
             || (!self.expr_has_local_or_binder(value)
                 && self.is_float_const_expr_at(value, st, 0)
                 && self
@@ -1000,7 +1012,7 @@ impl<'a> Checker<'a> {
         self.file.decls.iter().any(|d| matches!(d, hy_syntax::Decl::Fn(f) if has(f.span, use_pos) && (f.receiver.as_ref().is_some_and(|r| r.name == name) || f.params.iter().any(|p| p.name == name) || f.results.iter().any(|r| r.name.as_deref() == Some(name)) || f.body.as_ref().is_some_and(|b| block_binds(b, name, use_pos)))))
     }
 
-    fn expr_has_local_or_binder(&self, e: &Expr) -> bool {
+    pub(crate) fn expr_has_local_or_binder(&self, e: &Expr) -> bool {
         self.expr_has_local_or_binder_at(e, 0)
     }
 
