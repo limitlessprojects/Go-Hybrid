@@ -183,6 +183,12 @@ jobs:
           $HYB generate .
           go build ./... && go vet ./... && go test ./... && go run .
           $HYB generate --check .
+          # A caller's Go workspace must not capture the temporary bridge module.
+          bridge_test_dir=$(mktemp -d)
+          (cd "$bridge_test_dir" && go work init "$GITHUB_WORKSPACE/examples/gomod-integration")
+          GOWORK="$bridge_test_dir/go.work" "$HYB" build ../05-json-transform/program.hy -o "$bridge_test_dir/json"
+          "$bridge_test_dir/json" > "$bridge_test_dir/actual.txt"
+          diff -u ../05-json-transform/expected.txt "$bridge_test_dir/actual.txt"
           # semantic drift must FAIL the check (staleness = build failure)
           cp calc.hy /tmp/calc.bak
           sed -i 's/acc += x/acc += 2 * x/' calc.hy
