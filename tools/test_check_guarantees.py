@@ -19,6 +19,8 @@ and the clean case, where the table, the registry, the corpus and the doc agree.
 """
 import importlib.util
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -159,6 +161,40 @@ class CleanTree(unittest.TestCase):
         self.assertIn(MOD.BEGIN, doc)
         self.assertIn(MOD.END, doc)
         self.assertEqual(problems_of(root), [])
+
+
+class RenderNewlines(unittest.TestCase):
+    def render(self, root):
+        result = subprocess.run(
+            [sys.executable, str(SCRIPT), "--root", str(root), "--render"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_render_preserves_existing_crlf_block_and_mixed_surroundings(self):
+        tmp, root = build()
+        with tmp:
+            path = root / "GUARANTEES.md"
+            doc = path.read_text(encoding="utf-8")
+            begin, end = doc.index(MOD.BEGIN), doc.index(MOD.END) + len(MOD.END) + 1
+            expected = doc[:begin] + doc[begin:end].replace("\n", "\r\n") + doc[end:]
+            path.write_bytes(expected.replace("what the checker does", "stale cell", 1).encode())
+            self.render(root)
+            self.assertEqual(path.read_bytes(), expected.encode())
+
+    def test_first_adoption_keeps_crlf(self):
+        tmp, root = build(render=False)
+        with tmp:
+            path = root / "GUARANTEES.md"
+            path.write_bytes(DOC_TEMPLATE.replace("\n", "\r\n").encode())
+            self.render(root)
+            expected = DOC_TEMPLATE.replace(
+                MOD.HEADER + "\n" + MOD.SEPARATOR + "\n",
+                MOD.render_table(MOD.load_table(root / "guarantees.json")),
+            )
+            self.assertEqual(path.read_bytes(), expected.replace("\n", "\r\n").encode())
 
 
 class Rules(unittest.TestCase):
