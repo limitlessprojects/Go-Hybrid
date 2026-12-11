@@ -127,3 +127,30 @@ fn map_element_alias_note_still_names_the_origin() {
     );
     assert!(notes.contains("`inner` aliases `m`"), "got:\n{notes}");
 }
+
+#[test]
+fn moved_binding_with_live_alias_is_not_reported_as_an_alias() {
+    for (access, expected) in [
+        ("_ = m[0]", "`m` is read after ownership was moved away"),
+        ("m[0] = 1", "`m` is used after ownership was moved away"),
+    ] {
+        let r = check(&format!(
+            "fn main() {{\n\
+                m := map[int]int{{}}\n\
+                alias := m\n\
+                _ = alias\n\
+                ch := make(chan map[int]int, 1)\n\
+                ch <- move m\n\
+                {access}\n\
+            }}\n"
+        ));
+        assert_eq!(r.verdict, Verdict::Reject);
+        e3003_notes(&r);
+        let d = r
+            .diagnostics
+            .iter()
+            .find(|d| d.code == "HYB-E3003")
+            .unwrap();
+        assert_eq!(d.message, expected);
+    }
+}
