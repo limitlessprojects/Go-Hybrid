@@ -194,6 +194,24 @@ class Fixtures(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.assertIn("does not exist", joined(problems_of(root)))
 
+    def test_fixture_outside_corpus_sibling_prefix_fails(self):
+        outside = "tests/checker-corpus-archive/fake.hy"
+        tmp, root = build(
+            rows=[row(fixtures=[{"path": outside, "expect": "reject"}])],
+            fixtures={outside: fixture("REJECT FC")},
+        )
+        self.addCleanup(tmp.cleanup)
+        self.assertIn("is outside tests/checker-corpus", joined(problems_of(root)))
+
+    def test_fixture_outside_corpus_dotdot_escape_fails(self):
+        outside = "tests/checker-corpus/../unregistered/fake.hy"
+        tmp, root = build(
+            rows=[row(fixtures=[{"path": outside, "expect": "reject"}])],
+            fixtures={outside: fixture("REJECT FC")},
+        )
+        self.addCleanup(tmp.cleanup)
+        self.assertIn("is outside tests/checker-corpus", joined(problems_of(root)))
+
     def test_fixture_pinning_an_unclaimed_rule_fails(self):
         pinned = {FIXTURE_1: fixture("REJECT FC", "HYB-E3005")}
         tmp, root = build(
