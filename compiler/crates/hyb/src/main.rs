@@ -90,6 +90,19 @@ fn cmd_explain(args: &[String]) -> ExitCode {
     }
 }
 
+fn print_check_diagnostic(d: &hy_diag::Diagnostic) {
+    println!("{}", d.render_head());
+    for note in &d.notes {
+        println!("  = {}", note);
+    }
+    if !d.fixits.is_empty() {
+        println!("  = help: choose one —");
+        for (i, fix) in d.fixits.iter().enumerate() {
+            println!("    {}. {}", i + 1, fix.description);
+        }
+    }
+}
+
 fn cmd_check(args: &[String]) -> ExitCode {
     const USAGE: &str =
         "usage: hyb check [--json] [--report-managed] [--deny-managed] [--] <file.hy>";
@@ -160,7 +173,7 @@ fn cmd_check(args: &[String]) -> ExitCode {
                 println!("{}", hy_diag::check_output_json(&diags, &summary));
             } else {
                 for d in &diags {
-                    println!("{}", d.render_head());
+                    print_check_diagnostic(d);
                 }
             }
             return ExitCode::FAILURE;
@@ -198,16 +211,7 @@ fn cmd_check(args: &[String]) -> ExitCode {
         );
     } else {
         for d in &result.diagnostics {
-            println!("{}", d.render_head());
-            for n in &d.notes {
-                println!("  = {}", n);
-            }
-            if !d.fixits.is_empty() {
-                println!("  = help: choose one —");
-                for (i, f) in d.fixits.iter().enumerate() {
-                    println!("    {}. {}", i + 1, f.description);
-                }
-            }
+            print_check_diagnostic(d);
         }
         if report_managed {
             println!(
