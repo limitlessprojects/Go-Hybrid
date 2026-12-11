@@ -24,7 +24,7 @@
 use std::collections::HashSet;
 
 use crate::model::{as_addr_of, unwrap_parens_and_move, Checker, FnState, TypeShape};
-use hy_diag::Diagnostic;
+use hy_diag::{Diagnostic, FixIt};
 use hy_syntax::{Block, Expr, ForKind, MatchPattern, Param, Place, PlaceKind, SelectArmKind, Stmt};
 
 impl<'a> Checker<'a> {
@@ -56,6 +56,17 @@ impl<'a> Checker<'a> {
         let Some(elem) = self.expr_unassignable_at(st, operand) else {
             return;
         };
+        if is_temporary(elem) {
+            let elem = elem.render();
+            let msg = format!(
+                "`&{}` cannot be a loan — the loan is stored back into `{}`, which is part of the temporary value `{}` (a call result, composite literal or channel receive), and Go cannot store into a temporary (HYB-E2010)",
+                operand.render(),
+                operand.render(),
+                elem
+            );
+            self.push_temporary(msg, &elem, value.span());
+            return;
+        }
         let elem = elem.render();
         let msg = format!(
             "`&{}` cannot be a loan — the loan is stored back into `{}`, which is part of the map element `{}`, and a Go map element is not addressable (HYB-E2010)",
@@ -76,6 +87,23 @@ impl<'a> Checker<'a> {
         ];
         self.diags
             .push(Diagnostic::error("HYB-E2010", self.path.clone(), span, msg).with_notes(notes));
+    }
+
+    fn push_temporary(&mut self, msg: String, elem: &str, span: hy_diag::Span) {
+        let notes = vec![
+            "why: Go rejects a store into part of a temporary value (`cannot assign to mk().x (neither addressable nor a map index expression)`), so an accepted Hybrid program would emit unbuildable Go".to_string(),
+        ];
+        let mut d = Diagnostic::error("HYB-E2010", self.path.clone(), span, msg).with_notes(notes);
+        // The registry's E2010 fix-its describe map elements (`n := &m[k]`);
+        // applied to a temporary they produce another unaddressable loan.
+        d.fixits = vec![FixIt {
+            description: format!(
+                "bind the value to a variable first and borrow from the variable: `v := {}` then `n := &v.…`",
+                elem
+            ),
+            replacement: None,
+        }];
+        self.diags.push(d);
     }
 
     fn addr_place_shape(&self, st: &FnState, p: &Place) -> Option<TypeShape> {
@@ -228,6 +256,16 @@ impl<'a> Checker<'a> {
     pub(crate) fn pop_closure_bound(&mut self) {
         self.closure_bound.pop();
     }
+}
+
+/// The unaddressable culprit is a temporary value, not a map element:
+/// `expr_unaddressable_at` returns these only for struct/array-shaped
+/// call results, composite literals and channel receives.
+fn is_temporary(e: &Expr) -> bool {
+    matches!(
+        unwrap_parens_and_move(e),
+        Expr::Call { .. } | Expr::StructLit { .. } | Expr::SliceLit { .. } | Expr::Receive { .. }
+    )
 }
 
 /// Every name a block (and its nested statement blocks) binds. Nested
