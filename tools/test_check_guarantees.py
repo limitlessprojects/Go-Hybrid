@@ -328,6 +328,56 @@ class Misuse(unittest.TestCase):
         self.assertEqual(MOD.main(["--root", str(root)]), 1)
 
 
+class BoundaryEscapeTests(unittest.TestCase):
+    def _problems_with_row(self, row_json):
+        tmp, root = build(rows=[row_json])
+        self.addCleanup(tmp.cleanup)
+        return problems_of(root)
+
+    def test_fixture_parent_traversal_escape_fails(self):
+        escaped = row(fixtures=[{"path": "tests/checker-corpus/../../../outside.hy", "expect": "reject"}])
+        self.assertIn("escapes", joined(self._problems_with_row(escaped)))
+
+    def test_fixture_symlink_escape_fails(self):
+        tmp, root = build(fixtures={FIXTURE_1: fixture("REJECT A1c")})
+        self.addCleanup(tmp.cleanup)
+        outside = root.parent / (root.name + "-outside.hy")
+        outside.write_text(fixture("REJECT A1c"), encoding="utf-8")
+        self.addCleanup(outside.unlink)
+        (root / "tests" / "checker-corpus" / "sym-escape.hy").symlink_to(outside)
+        escaped = row(fixtures=[{"path": "tests/checker-corpus/sym-escape.hy", "expect": "reject"}])
+        data = json.loads((root / "guarantees.json").read_text(encoding="utf-8"))
+        data["rows"] = [escaped]
+        (root / "guarantees.json").write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        self.assertIn("escapes", joined(problems_of(root)))
+
+    def test_evidence_parent_traversal_fails(self):
+        problems = self._problems_with_row(row(evidence="[outside](../secret_evidence.txt)"))
+        self.assertIn("escapes the repository root", joined(problems))
+
+    def test_evidence_absolute_path_fails(self):
+        problems = self._problems_with_row(row(evidence="[abs](/etc/passwd)"))
+        self.assertIn("escapes the repository root", joined(problems))
+
+    def test_evidence_symlink_escape_fails(self):
+        tmp, root = build(rows=[row()])
+        self.addCleanup(tmp.cleanup)
+        outside = root.parent / (root.name + "-secret.txt")
+        outside.write_text("secret", encoding="utf-8")
+        self.addCleanup(outside.unlink)
+        (root / "secret_link.txt").symlink_to(outside)
+        data = json.loads((root / "guarantees.json").read_text(encoding="utf-8"))
+        data["rows"][0]["evidence_md"] = "[secret](secret_link.txt)"
+        (root / "guarantees.json").write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        self.assertIn("escapes the repository root", joined(problems_of(root)))
+
+    def test_write_doc_escape_is_misuse(self):
+        tmp, root = build(render=False)
+        self.addCleanup(tmp.cleanup)
+        with self.assertRaises(MOD.Misuse):
+            MOD.write_doc(root, root / "guarantees.json", doc_override="../outside.md")
+
+
 if __name__ == "__main__":
     unittest.main()
 

@@ -105,7 +105,16 @@ def check(root):
                 continue
             links += 1
             path = target.split("#", 1)[0]
-            resolved = root / path
+            root_resolved = root.resolve()
+            candidate = root / path
+            try:
+                resolved = candidate.resolve()
+                in_repo = resolved.is_relative_to(root_resolved)
+            except (OSError, ValueError):
+                in_repo = False
+            if Path(path).is_absolute() or not in_repo:
+                issues.append({"row": row_number, "kind": "escapes-repo", "target": path})
+                continue
             if not resolved.is_file():
                 issues.append({"row": row_number, "kind": "missing", "target": path})
                 continue

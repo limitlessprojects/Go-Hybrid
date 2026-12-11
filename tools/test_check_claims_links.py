@@ -145,6 +145,47 @@ class CheckClaimsLinksTest(unittest.TestCase):
         report = json.loads(result.stdout)
         self.assertEqual(report["issues"][0]["kind"], "missing-claims-file")
 
+    def test_rejects_parent_traversal_escape(self):
+        outside = self.root.parent / "outside_secret.hy"
+        outside.write_text("// EXPECTED-VERDICT: ACCEPT\n", encoding="utf-8")
+        try:
+            claims = CLAIMS.replace("[spec](SPEC-LANGUAGE.md)", "[escape](../outside_secret.hy)")
+            (self.root / "GUARANTEES.md").write_text(claims, encoding="utf-8")
+            result = self.run_tool()
+            self.assertEqual(result.returncode, 1)
+            report = json.loads(result.stdout)
+            escapes = [i for i in report["issues"] if i["kind"] == "escapes-repo"]
+            self.assertEqual(len(escapes), 1)
+            self.assertEqual(escapes[0]["target"], "../outside_secret.hy")
+        finally:
+            outside.unlink()
+
+    def test_rejects_absolute_path_escape(self):
+        claims = CLAIMS.replace("[spec](SPEC-LANGUAGE.md)", "[abs](/etc/hosts)")
+        (self.root / "GUARANTEES.md").write_text(claims, encoding="utf-8")
+        result = self.run_tool()
+        self.assertEqual(result.returncode, 1)
+        report = json.loads(result.stdout)
+        escapes = [i for i in report["issues"] if i["kind"] == "escapes-repo"]
+        self.assertEqual(len(escapes), 1)
+        self.assertEqual(escapes[0]["target"], "/etc/hosts")
+
+    def test_rejects_symlink_escape(self):
+        outside = self.root.parent / "outside_link_target.hy"
+        outside.write_text("// EXPECTED-VERDICT: ACCEPT\n", encoding="utf-8")
+        try:
+            (self.root / "link.hy").symlink_to(outside)
+            claims = CLAIMS.replace("[spec](SPEC-LANGUAGE.md)", "[sym](link.hy)")
+            (self.root / "GUARANTEES.md").write_text(claims, encoding="utf-8")
+            result = self.run_tool()
+            self.assertEqual(result.returncode, 1)
+            report = json.loads(result.stdout)
+            escapes = [i for i in report["issues"] if i["kind"] == "escapes-repo"]
+            self.assertEqual(len(escapes), 1)
+            self.assertEqual(escapes[0]["target"], "link.hy")
+        finally:
+            outside.unlink()
+
     def test_empty_or_unrecognized_table_fails_closed(self):
         for text in ("", "# GUARANTEES\n", CLAIMS.replace(
                 "## The claims table", "## The evidence table"),
