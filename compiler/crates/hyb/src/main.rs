@@ -1133,7 +1133,7 @@ fn cmd_build(args: &[String]) -> ExitCode {
             .output();
         match build {
             Ok(out) if out.status.success() => {
-                println!("built {} (go {})", out_path, PINNED_GO);
+                println!("built {} (go {})", out_path, go_release());
                 ExitCode::SUCCESS
             }
             Ok(out) => {
@@ -1149,7 +1149,7 @@ fn cmd_build(args: &[String]) -> ExitCode {
     } else {
         match build_with_bridge(go_bin, &out_path, &go_src, &bindings, race) {
             Ok(()) => {
-                println!("built {} (go {}, bridge: hyrt)", out_path, PINNED_GO);
+                println!("built {} (go {}, bridge: hyrt)", out_path, go_release());
                 ExitCode::SUCCESS
             }
             Err(BuildError::Tool(msg)) => {
@@ -1756,6 +1756,23 @@ fn newest_mtime(dir: &std::path::Path) -> Option<std::time::SystemTime> {
         }
     }
     newest
+}
+
+/// The go release that actually ran the build — `go version`'s release field.
+/// PINNED_GO is a compile-time constant: under HYB_ALLOW_TOOLCHAIN_DRIFT=1 it
+/// names a toolchain that did not build, so the success banner must not print
+/// it as provenance (issue #4471). Falls back to the pin when `go` cannot be
+/// asked (the build itself would already have failed in that case).
+fn go_release() -> String {
+    Command::new(go_bin())
+        .arg("version")
+        .output()
+        .ok()
+        .and_then(|o| {
+            let v = String::from_utf8_lossy(&o.stdout).trim().to_string();
+            v.split_whitespace().nth(2).map(str::to_string)
+        })
+        .unwrap_or_else(|| PINNED_GO.to_string())
 }
 
 /// Compare installed toolchains against the pins. Returns the E9001
