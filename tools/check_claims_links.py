@@ -84,7 +84,20 @@ def marker_matches(marker, verdict):
     return True
 
 
+def _resolve_within_root(root_real, raw_path):
+    if not raw_path or Path(raw_path).is_absolute():
+        return None
+    try:
+        resolved = (root_real / raw_path).resolve()
+    except OSError:
+        return None
+    if resolved != root_real and not resolved.is_relative_to(root_real):
+        return None
+    return resolved
+
+
 def check(root):
+    root_real = root.resolve()
     claims_file = root / "GUARANTEES.md"
     issues = []
     rows = 0
@@ -105,7 +118,10 @@ def check(root):
                 continue
             links += 1
             path = target.split("#", 1)[0]
-            resolved = root / path
+            resolved = _resolve_within_root(root_real, path)
+            if resolved is None:
+                issues.append({"row": row_number, "kind": "escapes-repo", "target": path})
+                continue
             if not resolved.is_file():
                 issues.append({"row": row_number, "kind": "missing", "target": path})
                 continue

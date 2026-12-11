@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -157,6 +158,42 @@ class CheckClaimsLinksTest(unittest.TestCase):
                 self.assertFalse(report["ok"])
                 self.assertEqual(report["rows"], 0)
                 self.assertIn("no-claims-rows", [i["kind"] for i in report["issues"]])
+
+    def test_out_of_repo_links_are_rejected(self):
+        outside_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(outside_dir.cleanup)
+        outside_file = Path(outside_dir.name) / "outside_secret.hy"
+        outside_file.write_text("// EXPECTED-VERDICT: ACCEPT\n", encoding="utf-8")
+
+        rel_escape = os.path.relpath(outside_file, self.root)
+        sym_link = self.root / "sym_escape.hy"
+        try:
+            sym_link.symlink_to(outside_file)
+            has_symlink = True
+        except OSError:
+            has_symlink = False
+
+        cases = [
+            ("traversal", rel_escape),
+            ("absolute", str(outside_file)),
+        ]
+        if has_symlink:
+            cases.append(("symlink", "sym_escape.hy"))
+
+        for label, target in cases:
+            with self.subTest(case=label):
+                (self.root / "GUARANTEES.md").write_text(
+                    "## The claims table\n\n"
+                    "| # | surface | checker | claim | evidence |\n"
+                    "|---|---------|---------|-------|----------|\n"
+                    f"| 1 | test | test | test | [bad]({target}) (accept) |\n",
+                    encoding="utf-8",
+                )
+                result = self.run_tool()
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                report = json.loads(result.stdout)
+                self.assertFalse(report["ok"])
+                self.assertEqual([i["kind"] for i in report["issues"]], ["escapes-repo"])
 
 
 if __name__ == "__main__":
