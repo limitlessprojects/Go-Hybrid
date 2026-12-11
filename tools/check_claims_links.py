@@ -29,9 +29,7 @@ INLINE_CORPUS_RE = re.compile(r"`(\d{2}-[a-z0-9][a-z0-9-]*(?:\.hy)?)`")
 CORPUS_NUM_RE = re.compile(r"\bcorpus\s+(\d{1,3})\b")
 MARKER_RE = re.compile(r"^\s*\((reject|accept|managed)\)", re.IGNORECASE)
 VERDICT_RE = re.compile(r"EXPECTED-VERDICT:\s*([A-Za-z-]+)")
-CHECKED_SUFFIXES = {
-    ".md", ".py", ".rs", ".go", ".hy", ".yml", ".yaml", ".json", ".txt", ".toml",
-}
+_SCHEME_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.\-]*:")
 
 
 def table_rows(text):
@@ -55,12 +53,22 @@ def table_rows(text):
 
 
 def is_checkable(target):
-    if not target or target.startswith(("#", "http://", "https://", "mailto:")):
+    """Return True when a Markdown destination names a repository file.
+
+    Every relative destination in the claims table is an evidence path, so
+    the checker resolves it whatever its spelling. Gating on a slash or a
+    known suffix made the same file checked when written ``./Makefile`` and
+    silently skipped when written ``Makefile`` (#5213); URLs, anchors and
+    absolute paths are still skipped.
+    """
+    if not target:
+        return False
+    if target.startswith(("#", "/", "\\")):
         return False
     path = target.split("#", 1)[0]
     if not path:
         return False
-    return "/" in path or Path(path).suffix.lower() in CHECKED_SUFFIXES
+    return _SCHEME_RE.match(target) is None
 
 
 def verdict_of(path):

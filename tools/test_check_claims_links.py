@@ -40,6 +40,25 @@ class CheckClaimsLinksTest(unittest.TestCase):
             capture_output=True, text=True,
         )
 
+    def test_bare_root_level_file_is_checked_with_or_without_dot_slash(self):
+        # #5213: `[build](Makefile)` and `[build](./Makefile)` name the same
+        # root-level file, so both spellings must be checked and reported.
+        (self.root / "Makefile").write_text("all:\n", encoding="utf-8")
+        for target in ("Makefile", "./Makefile"):
+            with self.subTest(target=target):
+                claims = CLAIMS.replace("[spec](SPEC-LANGUAGE.md)", f"[build]({target})")
+                (self.root / "GUARANTEES.md").write_text(claims, encoding="utf-8")
+                result = self.run_tool()
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(json.loads(result.stdout)["links"], 4)
+
+                (self.root / "Makefile").unlink()
+                result = self.run_tool()
+                report = json.loads(result.stdout)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn({"row": 1, "kind": "missing", "target": target}, report["issues"])
+                (self.root / "Makefile").write_text("all:\n", encoding="utf-8")
+
     def test_valid_table_passes(self):
         result = self.run_tool()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
