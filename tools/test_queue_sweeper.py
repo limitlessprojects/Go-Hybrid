@@ -179,5 +179,64 @@ class ReviewWindowPolicyTests(unittest.TestCase):
                 self.assertNotIn("20 days", comment)
 
 
+class PaginationFailClosedTests(unittest.TestCase):
+    """Never close a PR unless every page of the open-PR inventory was read."""
+
+    def run_incomplete_listing(self, pages):
+        stale = {"number": 42, "created_at": stamp(NOW - timedelta(days=20)),
+                 "updated_at": stamp(NOW - timedelta(days=20)), "labels": [],
+                 "title": "Old unprotected PR", "user": {"login": "fixture"}}
+        fresh = [dict(stale, number=i + 100,
+                      created_at=stamp(NOW - timedelta(hours=1)))
+                 for i in range(99)]
+        page = [stale] + fresh
+        writes = []
+        reads = []
+
+        def offline_api(path, method="GET", body=None):
+            if method != "GET":
+                writes.append((method, path))
+                return (200, {}) if method == "PATCH" else (201, {})
+            reads.append(path)
+            if "/pulls?state=open" in path:
+                n = int(path.rsplit("=", 1)[1])
+                return pages.get(n, (200, page))
+            if "/issues/42/events" in path:
+                return 200, []
+            if path == "/repos/example/project":
+                return 200, {"open_issues_count": 0}
+            raise AssertionError(f"unexpected API path: {path}")
+
+        output = io.StringIO()
+        with patch.object(SWEEPER, "TOK", "offline-fixture"), \
+             patch.object(SWEEPER, "REPO", "example/project"), \
+             patch.object(SWEEPER, "datetime", FixedDateTime), \
+             patch.object(SWEEPER, "api", side_effect=offline_api), \
+             patch.object(SWEEPER.time, "sleep"), \
+             patch.object(SWEEPER, "config_protected_numbers", return_value=set()), \
+             patch.object(sys, "argv", ["queue_sweeper"]), \
+             contextlib.redirect_stdout(output):
+            SWEEPER.main()
+        return output.getvalue(), reads, writes
+
+    def test_second_page_http_failure_aborts_before_any_close(self):
+        out, reads, writes = self.run_incomplete_listing({2: (503, None)})
+        self.assertTrue(any("page=2" in s for s in reads))
+        self.assertIn("incomplete PR inventory", out)
+        self.assertEqual(writes, [])
+
+    def test_second_page_non_array_aborts_before_any_close(self):
+        out, _, writes = self.run_incomplete_listing(
+            {2: (200, {"message": "unexpected GraphQL-like payload"})})
+        self.assertIn("incomplete PR inventory", out)
+        self.assertEqual(writes, [])
+
+    def test_page_cap_without_end_of_list_aborts_before_any_close(self):
+        out, reads, writes = self.run_incomplete_listing({})
+        self.assertTrue(any("page=10" in s for s in reads))
+        self.assertIn("incomplete PR inventory", out)
+        self.assertEqual(writes, [])
+
+
 if __name__ == "__main__":
     unittest.main()
