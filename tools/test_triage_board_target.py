@@ -4,6 +4,7 @@ import copy
 import importlib.util
 import io
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -144,6 +145,18 @@ class BoardTarget(unittest.TestCase):
         self.run_board(gh, board_issue=42, post=False)
         self.assertEqual(gh.reads, [])
         self.assertEqual(gh.writes, [])
+
+    def test_saved_scan_preview_needs_no_token(self):
+        with TemporaryDirectory() as directory:
+            snapshot = Path(directory) / "TRIAGE.json"
+            snapshot.write_text('{"items":[],"clusters":[],"generated":"offline fixture"}')
+            args = SimpleNamespace(from_scan=snapshot, pareto=None, post=False)
+            output = io.StringIO()
+            with patch.object(TRIAGE, "load_token", side_effect=AssertionError("unexpected token lookup")), \
+                    contextlib.redirect_stdout(output):
+                TRIAGE.cmd_board(args)
+            self.assertIn("Generated offline fixture", output.getvalue())
+            self.assertIn(MARKER, output.getvalue())
 
 
 if __name__ == "__main__":
