@@ -1536,6 +1536,27 @@ impl<'a> Checker<'a> {
 
     /// Shapes for a multi-name define/assign from one value (`v, ok := m[k]`,
     /// `v, ok := <-ch`, `a, b := f()`, `a, b = f()?`).
+    pub(crate) fn is_unshadowed_hy_pipe_call(&self, st: &FnState, call_e: &Expr) -> bool {
+        if let Expr::Call { callee, .. } = call_e {
+            let mut base = callee.as_ref();
+            while let Expr::Index { base: inner, .. } | Expr::Paren { inner, .. } = base {
+                base = inner.as_ref();
+            }
+            if let Expr::Field { base: pkg, name, .. } = base {
+                if let Expr::Ident { name: pkg_name, .. } = crate::model::unwrap_parens(pkg.as_ref()) {
+                    let head = name.split('[').next().unwrap_or(name.as_str());
+                    if pkg_name == "hy" && (head == "pipe" || head == "new_pipe") {
+                        return self.lookup_binding(st, "hy").is_none()
+                            && !st.type_params.contains("hy")
+                            && !self.pkg_names.contains_key("hy")
+                            && !self.fns.contains_key(&format!("hy.{head}"));
+                    }
+                }
+            }
+        }
+        false
+    }
+
     pub(crate) fn multi_value_shapes(
         &self,
         st: &FnState,
@@ -1544,30 +1565,7 @@ impl<'a> Checker<'a> {
     ) -> Vec<TypeShape> {
         let v = crate::model::unwrap_parens(value);
         if n_names == 2 {
-            let unwrap_pipe = |call_e: &Expr| -> bool {
-                if let Expr::Call { callee, .. } = call_e {
-                    let mut base = callee.as_ref();
-                    while let Expr::Index { base: inner, .. } | Expr::Paren { inner, .. } = base {
-                        base = inner.as_ref();
-                    }
-                    if let Expr::Field { base: pkg, name, .. } = base {
-                        if let Expr::Ident { name: pkg_name, .. } = pkg.as_ref() {
-                            let head = name.split('[').next().unwrap_or(name.as_str());
-                            if pkg_name == "hy" && (head == "pipe" || head == "new_pipe") {
-                                return true;
-                            }
-                        }
-                    }
-                    if let Expr::Ident { name, .. } = base {
-                        let head = name.split('[').next().unwrap_or(name.as_str());
-                        if head == "pipe" || head == "new_pipe" {
-                            return true;
-                        }
-                    }
-                }
-                false
-            };
-            if unwrap_pipe(v) {
+            if self.is_unshadowed_hy_pipe_call(st, v) {
                 return vec![
                     TypeShape::OwnHandle("hy.send_cap".into()),
                     TypeShape::OwnHandle("hy.recv_cap".into()),
@@ -1617,30 +1615,7 @@ impl<'a> Checker<'a> {
     ) -> Vec<Option<TypeExpr>> {
         let v = crate::model::unwrap_parens(value);
         if n_names == 2 {
-            let unwrap_pipe = |call_e: &Expr| -> bool {
-                if let Expr::Call { callee, .. } = call_e {
-                    let mut base = callee.as_ref();
-                    while let Expr::Index { base: inner, .. } | Expr::Paren { inner, .. } = base {
-                        base = inner.as_ref();
-                    }
-                    if let Expr::Field { base: pkg, name, .. } = base {
-                        if let Expr::Ident { name: pkg_name, .. } = pkg.as_ref() {
-                            let head = name.split('[').next().unwrap_or(name.as_str());
-                            if pkg_name == "hy" && (head == "pipe" || head == "new_pipe") {
-                                return true;
-                            }
-                        }
-                    }
-                    if let Expr::Ident { name, .. } = base {
-                        let head = name.split('[').next().unwrap_or(name.as_str());
-                        if head == "pipe" || head == "new_pipe" {
-                            return true;
-                        }
-                    }
-                }
-                false
-            };
-            if unwrap_pipe(v) {
+            if self.is_unshadowed_hy_pipe_call(st, v) {
                 return vec![
                     Some(TypeExpr::Named {
                         name: "hy.send_cap".into(),

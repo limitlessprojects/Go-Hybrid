@@ -33,6 +33,7 @@ pub struct PipeInfo {
 pub struct ScopeState {
     pub pipes: Vec<PipeInfo>,
     pub moved_caps: HashSet<String>,
+    pub hy_shadowed: bool,
 }
 
 pub struct ChannelLivenessChecker {
@@ -41,6 +42,7 @@ pub struct ChannelLivenessChecker {
     scope_stack: Vec<ScopeState>,
     cap_to_pipe: HashMap<String, usize>,
     pipes_all: Vec<PipeInfo>,
+    top_level_hy_shadowed: bool,
 }
 
 impl ChannelLivenessChecker {
@@ -51,10 +53,24 @@ impl ChannelLivenessChecker {
             scope_stack: vec![ScopeState::default()],
             cap_to_pipe: HashMap::new(),
             pipes_all: Vec::new(),
+            top_level_hy_shadowed: false,
         }
     }
 
     pub fn check_file(mut self, file: &File) -> Vec<Diagnostic> {
+        for decl in &file.decls {
+            let shadows = match decl {
+                Decl::Struct(s) => s.name == "hy",
+                Decl::Enum(e) => e.name == "hy",
+                Decl::TypeAlias(t) => t.name == "hy",
+                Decl::Const(c) => c.name == "hy",
+                Decl::Fn(f) => f.name == "hy" || f.name == "hy.pipe" || f.name == "hy.new_pipe",
+                Decl::Import { path, .. } => path.split('/').next_back() == Some("hy"),
+            };
+            if shadows {
+                self.top_level_hy_shadowed = true;
+            }
+        }
         for decl in &file.decls {
             if let Decl::Fn(f) = decl {
                 self.check_fn(f);
@@ -126,8 +142,24 @@ impl ChannelLivenessChecker {
         }
     }
 
+    fn shadow_hy_in_cur_scope(&mut self) {
+        if let Some(cur) = self.scope_stack.last_mut() {
+            cur.hy_shadowed = true;
+        }
+    }
+
+    fn is_hy_shadowed(&self) -> bool {
+        self.top_level_hy_shadowed || self.scope_stack.iter().any(|s| s.hy_shadowed)
+    }
+
     fn check_fn(&mut self, f: &FnDecl) {
         self.push_scope();
+        if f.receiver.as_ref().is_some_and(|r| r.name == "hy")
+            || f.params.iter().any(|p| p.name == "hy")
+            || f.type_params.iter().any(|tp| tp.name == "hy")
+        {
+            self.shadow_hy_in_cur_scope();
+        }
         if let Some(body) = &f.body {
             for stmt in &body.stmts {
                 self.check_stmt(stmt);
@@ -142,11 +174,17 @@ impl ChannelLivenessChecker {
                 if decl.names.len() == 2 && decl.values.len() == 1 {
                     if self.is_pipe_call(&decl.values[0]) {
                         self.register_pipe(decl.names[0].clone(), decl.names[1].clone(), decl.span);
+                        if decl.names.iter().any(|n| n == "hy") {
+                            self.shadow_hy_in_cur_scope();
+                        }
                         return;
                     }
                 }
                 for v in &decl.values {
                     self.check_expr(v);
+                }
+                if decl.names.iter().any(|n| n == "hy") {
+                    self.shadow_hy_in_cur_scope();
                 }
             }
             Stmt::Assign { targets, values, span, .. } => {
@@ -170,16 +208,19 @@ impl ChannelLivenessChecker {
                 }
             }
             Stmt::For { kind, body, .. } => {
+                let mut loop_binds_hy = false;
                 match kind {
-                    ForKind::Iterate { expr, .. } => {
+                    ForKind::Iterate { vars, expr, .. } => {
                         if let Some(cap) = self.get_cap_name(expr) {
                             self.mark_rx_drained(&cap);
                         }
                         self.check_expr(expr);
+                        loop_binds_hy = vars.iter().any(|v| v == "hy");
                     }
-                    ForKind::Range { lo, hi, .. } => {
+                    ForKind::Range { var, lo, hi, .. } => {
                         self.check_expr(lo);
                         self.check_expr(hi);
+                        loop_binds_hy = var == "hy";
                     }
                     ForKind::While { cond } => {
                         self.check_expr(cond);
@@ -187,6 +228,9 @@ impl ChannelLivenessChecker {
                     ForKind::Infinite => {}
                 }
                 self.push_scope();
+                if loop_binds_hy {
+                    self.shadow_hy_in_cur_scope();
+                }
                 for s in &body.stmts {
                     self.check_stmt(s);
                 }
@@ -208,6 +252,9 @@ impl ChannelLivenessChecker {
                 otherwise,
                 ..
             } => {
+                if init.is_some() {
+                    self.push_scope();
+                }
                 if let Some(i) = init {
                     self.check_stmt(i);
                 }
@@ -222,6 +269,9 @@ impl ChannelLivenessChecker {
                     self.check_stmt(eb);
                     self.pop_scope();
                 }
+                if init.is_some() {
+                    self.pop_scope();
+                }
             }
             Stmt::Block { block, .. } => {
                 self.push_scope();
@@ -233,10 +283,17 @@ impl ChannelLivenessChecker {
             Stmt::Match { subject, arms, .. } => {
                 self.check_expr(subject);
                 for arm in arms {
+                    let arm_binds_hy = matches!(
+                        &arm.pattern,
+                        hy_syntax::MatchPattern::Path { binding: Some(b), .. } if b == "hy"
+                    );
+                    self.push_scope();
+                    if arm_binds_hy {
+                        self.shadow_hy_in_cur_scope();
+                    }
                     if let Some(guard) = &arm.guard {
                         self.check_expr(guard);
                     }
-                    self.push_scope();
                     for s in &arm.body.stmts {
                         self.check_stmt(s);
                     }
@@ -275,8 +332,10 @@ impl ChannelLivenessChecker {
             }
             Stmt::Select { arms, .. } => {
                 for arm in arms {
+                    let mut arm_binds_hy = false;
                     match &arm.kind {
-                        SelectArmKind::Recv { chan, .. } => {
+                        SelectArmKind::Recv { names, chan, .. } => {
+                            arm_binds_hy = names.iter().any(|n| n == "hy");
                             if let Some(cap) = self.get_cap_name(chan) {
                                 if self.is_moved(&cap) {
                                     self.diags.push(Diagnostic::error(
@@ -306,6 +365,9 @@ impl ChannelLivenessChecker {
                         SelectArmKind::Default => {}
                     }
                     self.push_scope();
+                    if arm_binds_hy {
+                        self.shadow_hy_in_cur_scope();
+                    }
                     for s in &arm.body.stmts {
                         self.check_stmt(s);
                     }
@@ -396,8 +458,13 @@ impl ChannelLivenessChecker {
             Expr::Try { operand, .. } => {
                 self.check_expr(operand);
             }
-            Expr::FnLit { body, .. } => {
+            Expr::FnLit { params, results, body, .. } => {
                 self.push_scope();
+                if params.iter().any(|p| p.name == "hy")
+                    || results.iter().any(|r| r.name.as_deref() == Some("hy"))
+                {
+                    self.shadow_hy_in_cur_scope();
+                }
                 for s in &body.stmts {
                     self.check_stmt(s);
                 }
@@ -488,6 +555,9 @@ impl ChannelLivenessChecker {
     }
 
     fn is_pipe_call(&self, expr: &Expr) -> bool {
+        if self.is_hy_shadowed() {
+            return false;
+        }
         let mut e = expr;
         while match e {
             Expr::Paren { inner, .. } => {
@@ -509,17 +579,15 @@ impl ChannelLivenessChecker {
                 base: pkg, name, ..
             } = base
             {
-                if let Expr::Ident { name: pkg_name, .. } = pkg.as_ref() {
+                let mut pkg_inner = pkg.as_ref();
+                while let Expr::Paren { inner, .. } = pkg_inner {
+                    pkg_inner = inner.as_ref();
+                }
+                if let Expr::Ident { name: pkg_name, .. } = pkg_inner {
                     let head = name.split('[').next().unwrap_or(name.as_str());
                     if pkg_name == "hy" && (head == "pipe" || head == "new_pipe") {
                         return true;
                     }
-                }
-            }
-            if let Expr::Ident { name, .. } = base {
-                let head = name.split('[').next().unwrap_or(name.as_str());
-                if head == "pipe" || head == "new_pipe" {
-                    return true;
                 }
             }
         }
