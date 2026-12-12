@@ -252,6 +252,24 @@ impl WideInt {
     }
 }
 
+fn const_str_len(expr: &hy_syntax::Expr) -> Option<i128> {
+    use hy_syntax::{BinOp, Expr};
+    match expr {
+        Expr::Paren { inner, .. } | Expr::Move { operand: inner, .. } => const_str_len(inner),
+        Expr::Lit {
+            kind: LitKind::Str(st) | LitKind::RawStr(st),
+            ..
+        } => Some(st.len() as i128),
+        Expr::Binary {
+            op: BinOp::Add,
+            lhs,
+            rhs,
+            ..
+        } => const_str_len(lhs)?.checked_add(const_str_len(rhs)?),
+        _ => None,
+    }
+}
+
 fn const_int_expr(expr: &hy_syntax::Expr) -> Option<WideInt> {
     use hy_syntax::{BinOp, Expr, UnOp};
     match expr {
@@ -273,12 +291,8 @@ fn const_int_expr(expr: &hy_syntax::Expr) -> Option<WideInt> {
                     return Some(WideInt::from_i128(v.truncate_to_width(bits, signed)));
                 }
             } else if name == "len" && args.len() == 1 && !args[0].spread {
-                let mut a = &args[0].value;
-                while let Expr::Paren { inner, .. } | Expr::Move { operand: inner, .. } = a {
-                    a = inner;
-                }
-                if let Expr::Lit { kind: LitKind::Str(st) | LitKind::RawStr(st), .. } = a {
-                    return Some(WideInt::from_i128(st.len() as i128));
+                if let Some(n) = const_str_len(&args[0].value) {
+                    return Some(WideInt::from_i128(n));
                 }
             } else if (name == "min" || name == "max") && !args.is_empty() && args.iter().all(|a| !a.spread) {
                 let mut acc = const_int_expr(&args[0].value)?;
@@ -448,5 +462,13 @@ mod tests {
         assert_eq!(fold_constant(&operand, "i8"), Some(-44));
         let operand = operand_of("fn main() { b := int8((300)) }");
         assert_eq!(fold_constant(&operand, "int8"), Some(44));
+    }
+
+    #[test]
+    fn len_of_concatenated_string_literals_folds() {
+        let operand = operand_of(r#"fn main() { b := u8(len("a" + "b") + 300) }"#);
+        assert_eq!(fold_constant(&operand, "u8"), Some(46));
+        let operand = operand_of(r#"fn main() { b := i8(len(("ab") + "cd") * 100) }"#);
+        assert_eq!(fold_constant(&operand, "i8"), Some(-112));
     }
 }
