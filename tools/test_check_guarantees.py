@@ -136,6 +136,31 @@ def joined(problems):
     return "\n".join(problems)
 
 
+class UniqueJsonKeys(unittest.TestCase):
+    def test_duplicate_members_do_not_silently_replace_evidence(self):
+        for rel, key in (("guarantees.json", "rows"), ("guarantees.json", "rules"),
+                         (REGISTRY_REL, "codes")):
+            with self.subTest(rel=rel, key=key):
+                tmp, root = build()
+                self.addCleanup(tmp.cleanup)
+                path = root / rel
+                original = path.read_text(encoding="utf-8")
+                field = f'"{key}":'
+                path.write_text(original.replace(field, field + " [], " + field, 1),
+                                encoding="utf-8")
+                with self.assertRaisesRegex(MOD.Misuse, "duplicate.*" + key):
+                    problems_of(root)
+
+    def test_render_does_not_overwrite_doc_from_ambiguous_table(self):
+        tmp, root = build(render=False)
+        self.addCleanup(tmp.cleanup)
+        path = root / "guarantees.json"
+        path.write_text('{"rows": [], "rows": []}', encoding="utf-8")
+        with self.assertRaisesRegex(MOD.Misuse, "duplicate.*rows"):
+            MOD.write_doc(root, path)
+        self.assertEqual((root / "GUARANTEES.md").read_text(encoding="utf-8"), DOC_TEMPLATE)
+
+
 class CleanTree(unittest.TestCase):
     def test_consistent_table_passes(self):
         tmp, root = build()
