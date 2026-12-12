@@ -505,6 +505,100 @@ pub extern "C" fn hy_json_live_count(out: *mut u64) -> i32 {
     })
 }
 
+/// #5611: Execute a read-only fallible JSON filter+projection query in Rust
+/// (`for u in doc.array(arr)? { if u.int(filt)? <op> threshold { out.push(u.string(proj)?) } }`),
+/// preserving exact scalar error ordering and returning a single `Json::Array` handle.
+///
+/// Request wire format (21-byte header + key/json payload):
+/// `[op: u8, threshold: i64 LE (8B), arr_len: u32 LE, filt_len: u32 LE, proj_len: u32 LE, arr_key, filt_key, proj_key, json_bytes]`
+#[no_mangle]
+pub extern "C" fn hy_json_query_filter_strings(
+    req_ptr: u64,
+    req_len: u64,
+    out_handle: *mut u64,
+    _unused: u64,
+) -> i32 {
+    if out_handle.is_null() {
+        return ERR_TABLE;
+    }
+    if req_len > isize::MAX as u64 || (req_len > 0 && req_ptr == 0) {
+        return ERR_JSON;
+    }
+    let req: &[u8] = if req_len == 0 {
+        &[]
+    } else {
+        unsafe { std::slice::from_raw_parts(req_ptr as *const u8, req_len as usize) }
+    };
+    const HDR: usize = 1 + 8 + 4 + 4 + 4;
+    if req.len() < HDR {
+        return ERR_JSON;
+    }
+    let op = req[0];
+    let threshold = i64::from_le_bytes(req[1..9].try_into().unwrap());
+    let arr_len = u32::from_le_bytes(req[9..13].try_into().unwrap()) as usize;
+    let filt_len = u32::from_le_bytes(req[13..17].try_into().unwrap()) as usize;
+    let proj_len = u32::from_le_bytes(req[17..21].try_into().unwrap()) as usize;
+    let keys_total = match arr_len.checked_add(filt_len).and_then(|n| n.checked_add(proj_len)) {
+        Some(n) => n,
+        None => return ERR_JSON,
+    };
+    if req.len() < HDR + keys_total {
+        return ERR_JSON;
+    }
+    let arr_key = match std::str::from_utf8(&req[HDR..HDR + arr_len]) {
+        Ok(s) => s,
+        Err(_) => return ERR_JSON,
+    };
+    let filt_key = match std::str::from_utf8(&req[HDR + arr_len..HDR + arr_len + filt_len]) {
+        Ok(s) => s,
+        Err(_) => return ERR_JSON,
+    };
+    let proj_key = match std::str::from_utf8(&req[HDR + arr_len + filt_len..HDR + keys_total]) {
+        Ok(s) => s,
+        Err(_) => return ERR_JSON,
+    };
+    let json_str = match std::str::from_utf8(&req[HDR + keys_total..]) {
+        Ok(s) => s,
+        Err(_) => return ERR_JSON,
+    };
+
+    let doc: Json = match serde_json::from_str(json_str) {
+        Ok(v) => v,
+        Err(_) => return ERR_JSON,
+    };
+    let Some(arr) = doc.get(arr_key).and_then(|v| v.as_array()) else {
+        return ERR_JSON;
+    };
+    let mut selected: Vec<Json> = Vec::new();
+    for row in arr {
+        let Some(n) = row.get(filt_key).and_then(|v| v.as_i64()) else {
+            return ERR_JSON;
+        };
+        let matched = match op {
+            0 => n >= threshold,
+            1 => n > threshold,
+            2 => n <= threshold,
+            3 => n < threshold,
+            4 => n == threshold,
+            5 => n != threshold,
+            _ => return ERR_JSON,
+        };
+        if matched {
+            let Some(name) = row.get(proj_key).and_then(|v| v.as_str()) else {
+                return ERR_JSON;
+            };
+            selected.push(Json::String(name.to_string()));
+        }
+    }
+    with_table(|t| {
+        let h = table_insert(t, Json::Array(selected));
+        unsafe {
+            *out_handle = h;
+        }
+        Ok(())
+    })
+}
+
 // ---------------------------------------------------------------------------
 // rust/regex (pinned 1.11.1) — example 09's through-the-package call
 // ---------------------------------------------------------------------------
@@ -772,5 +866,52 @@ mod tests {
 
         assert_eq!(hy_json_release(child), 0);
         assert_eq!(hy_json_release(arr), 0);
+    }
+
+    fn encode_query_req(
+        op: u8,
+        threshold: i64,
+        arr_key: &str,
+        filt_key: &str,
+        proj_key: &str,
+        json: &[u8],
+    ) -> Vec<u8> {
+        let mut req = Vec::new();
+        req.push(op);
+        req.extend_from_slice(&threshold.to_le_bytes());
+        req.extend_from_slice(&(arr_key.len() as u32).to_le_bytes());
+        req.extend_from_slice(&(filt_key.len() as u32).to_le_bytes());
+        req.extend_from_slice(&(proj_key.len() as u32).to_le_bytes());
+        req.extend_from_slice(arr_key.as_bytes());
+        req.extend_from_slice(filt_key.as_bytes());
+        req.extend_from_slice(proj_key.as_bytes());
+        req.extend_from_slice(json);
+        req
+    }
+
+    #[test]
+    fn query_filter_strings_preserves_error_order_and_selectivity() {
+        let mut h = 0u64;
+
+        // 1. User with 0 logins and numeric name is skipped cleanly; user with 5 logins selected.
+        let ok_json = br#"{"users":[{"name":123,"logins":0},{"name":"ada","logins":5},{"name":"linus","logins":2}]}"#;
+        let req = encode_query_req(0, 3, "users", "logins", "name", ok_json);
+        assert_eq!(hy_json_query_filter_strings(req.as_ptr() as u64, req.len() as u64, &mut h, 0), 0);
+        let mut need = 0u64;
+        assert_eq!(hy_json_value_text(h, ptr::null_mut(), 0, &mut need), 3);
+        let mut buf = vec![0u8; need as usize];
+        assert_eq!(hy_json_value_text(h, buf.as_mut_ptr(), buf.len(), &mut need), 0);
+        assert_eq!(&buf, br#"["ada"]"#);
+        assert_eq!(hy_json_release(h), 0);
+
+        // 2. User with 5 logins and numeric name fails at name read.
+        let bad_proj = br#"{"users":[{"name":123,"logins":5},{"name":"ada","logins":"bad"}]}"#;
+        let req2 = encode_query_req(0, 3, "users", "logins", "name", bad_proj);
+        assert_eq!(hy_json_query_filter_strings(req2.as_ptr() as u64, req2.len() as u64, &mut h, 0), ERR_JSON);
+
+        // 3. Malformed trailing JSON fails at parse.
+        let bad_tail = br#"{"users":[]} trailing"#;
+        let req3 = encode_query_req(0, 3, "users", "logins", "name", bad_tail);
+        assert_eq!(hy_json_query_filter_strings(req3.as_ptr() as u64, req3.len() as u64, &mut h, 0), ERR_JSON);
     }
 }

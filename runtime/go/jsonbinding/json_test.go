@@ -226,3 +226,134 @@ func TestFailedSetPreservesValueHandle(t *testing.T) {
 		t.Fatalf("child.Int(x) after failed Set = %d, %v (want 7, nil)", got, err)
 	}
 }
+
+func scalarQueryFilterStrings(data []byte, arrKey, filterKey string, threshold int64, projKey string) ([]string, error) {
+	doc, err := Parse(data)
+	if err != nil {
+		return nil, err
+	}
+	items, err := doc.Array(arrKey)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, item := range items {
+		v, err := item.Int(filterKey)
+		if err != nil {
+			return nil, err
+		}
+		if v >= threshold {
+			s, err := item.String(projKey)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, s)
+		}
+	}
+	return out, nil
+}
+
+func buildUsersFixture(total, matching int) []byte {
+	var b []byte
+	b = append(b, `{"users":[`...)
+	for i := 0; i < total; i++ {
+		if i > 0 {
+			b = append(b, ',')
+		}
+		logins := "1"
+		if i < matching {
+			logins = "5"
+		}
+		b = append(b, `{"name":"u`...)
+		// Encode index as decimal digits without fmt/strconv dependency.
+		var digits [20]byte
+		n := i
+		pos := len(digits)
+		if n == 0 {
+			pos--
+			digits[pos] = '0'
+		} else {
+			for n > 0 {
+				pos--
+				digits[pos] = byte('0' + n%10)
+				n /= 10
+			}
+		}
+		b = append(b, digits[pos:]...)
+		b = append(b, `","logins":`...)
+		b = append(b, logins...)
+		b = append(b, '}')
+	}
+	b = append(b, `]}`...)
+	return b
+}
+
+func TestQueryFilterStringsParity(t *testing.T) {
+	selectivities := []struct {
+		name     string
+		total    int
+		matching int
+	}{
+		{"0pct", 100, 0},
+		{"1pct", 100, 1},
+		{"50pct", 100, 50},
+		{"100pct", 100, 100},
+	}
+
+	for _, tc := range selectivities {
+		data := buildUsersFixture(tc.total, tc.matching)
+		want, wantErr := scalarQueryFilterStrings(data, "users", "logins", 3, "name")
+		got, gotErr := QueryFilterStrings(data, "users", "logins", 0, 3, "name")
+		if wantErr != nil || gotErr != nil {
+			t.Fatalf("%s: scalar err=%v, pushdown err=%v (want both nil)", tc.name, wantErr, gotErr)
+		}
+		if len(got) != len(want) {
+			t.Fatalf("%s: len(got)=%d, len(want)=%d", tc.name, len(got), len(want))
+		}
+		for i := range want {
+			if got[i] != want[i] {
+				t.Fatalf("%s[%d]: got=%q, want=%q", tc.name, i, got[i], want[i])
+			}
+		}
+	}
+
+	errorFixtures := []struct {
+		name    string
+		payload string
+		wantErr bool
+	}{
+		{
+			name:    "malformed_trailing_json",
+			payload: `{"users":[{"name":"ada","logins":5}]} trailing`,
+			wantErr: true,
+		},
+		{
+			name:    "skipped_row_non_string_name",
+			payload: `{"users":[{"name":123,"logins":0},{"name":"ada","logins":5}]}`,
+			wantErr: false,
+		},
+		{
+			name:    "matching_row_non_string_name",
+			payload: `{"users":[{"name":123,"logins":5}]}`,
+			wantErr: true,
+		},
+	}
+
+	for _, tc := range errorFixtures {
+		want, wantErr := scalarQueryFilterStrings([]byte(tc.payload), "users", "logins", 3, "name")
+		got, gotErr := QueryFilterStrings([]byte(tc.payload), "users", "logins", 0, 3, "name")
+		if (wantErr != nil) != tc.wantErr || (gotErr != nil) != tc.wantErr {
+			t.Fatalf("%s: scalar err=%v, pushdown err=%v (wantErr=%v)", tc.name, wantErr, gotErr, tc.wantErr)
+		}
+		if !tc.wantErr {
+			if len(got) != len(want) {
+				t.Fatalf("%s: len(got)=%d, len(want)=%d", tc.name, len(got), len(want))
+			}
+			for i := range want {
+				if got[i] != want[i] {
+					t.Fatalf("%s[%d]: got=%q, want=%q", tc.name, i, got[i], want[i])
+				}
+			}
+		}
+	}
+}

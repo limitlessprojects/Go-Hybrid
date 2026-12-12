@@ -1,6 +1,7 @@
 package jsonbinding
 
 import (
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"runtime"
@@ -289,4 +290,59 @@ func valueText(id uint64) string {
 		return raw[1 : len(raw)-1]
 	}
 	return raw
+}
+
+// QueryFilterStrings executes a read-only fallible filter+projection query over
+// raw JSON bytes in Rust (#5611), preserving scalar error ordering and releasing
+// the temporary result handle immediately before returning.
+func QueryFilterStrings(data []byte, arrKey, filterKey string, op uint8, threshold int64, projKey string) ([]string, error) {
+	const hdr = 1 + 8 + 4 + 4 + 4
+	req := make([]byte, hdr+len(arrKey)+len(filterKey)+len(projKey)+len(data))
+	req[0] = op
+	binary.LittleEndian.PutUint64(req[1:9], uint64(threshold))
+	binary.LittleEndian.PutUint32(req[9:13], uint32(len(arrKey)))
+	binary.LittleEndian.PutUint32(req[13:17], uint32(len(filterKey)))
+	binary.LittleEndian.PutUint32(req[17:21], uint32(len(projKey)))
+	off := hdr
+	copy(req[off:], arrKey)
+	off += len(arrKey)
+	copy(req[off:], filterKey)
+	off += len(filterKey)
+	copy(req[off:], projKey)
+	off += len(projKey)
+	copy(req[off:], data)
+
+	var id uint64
+	var p runtime.Pinner
+	p.Pin(&req[0])
+	p.Pin(&id)
+	st := hybridge.CrossDeep4(FnQueryFilterStrings, uintptr(unsafe.Pointer(&req[0])), uintptr(len(req)), uintptr(unsafe.Pointer(&id)), 0)
+	p.Unpin()
+	runtime.KeepAlive(&p)
+	runtime.KeepAlive(req)
+	if st != statusOK {
+		return nil, ErrJSON
+	}
+	defer hybridge.CrossDeep1(FnRelease, uintptr(id))
+
+	var need uint64
+	st = hybridge.CrossDeep4(FnValueText, uintptr(id), 0, 0, uintptr(unsafe.Pointer(&need)))
+	if st != statusTryAgain || need == 0 {
+		return nil, ErrJSON
+	}
+	buf := make([]byte, need)
+	var p2 runtime.Pinner
+	p2.Pin(&buf[0])
+	st = hybridge.CrossDeep4(FnValueText, uintptr(id), uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)), uintptr(unsafe.Pointer(&need)))
+	p2.Unpin()
+	runtime.KeepAlive(&p2)
+	runtime.KeepAlive(buf)
+	if st != statusOK {
+		return nil, ErrJSON
+	}
+	var out []string
+	if err := json.Unmarshal(buf[:need], &out); err != nil {
+		return nil, ErrJSON
+	}
+	return out, nil
 }
