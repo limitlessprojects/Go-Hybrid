@@ -6,6 +6,17 @@ written BEFORE the Phase-1 checker existed; that registration grew to 20
 during the 2026-10-12 integration, and every case after it was added
 additively, still hand-derived from the rule text before it was run.
 
+To rerun one differential failure from the repository root, copy the filename
+from its `FAIL` line and use the same binary and flags as the full run.
+
+```sh
+python3 tools/differential_loop.py --bin compiler/target/debug/hyb --case 01-shared-map-across-tasks.hy
+```
+
+`--case` takes the exact filename inside the corpus. It prints one result and
+exits with 0 for a pass, 1 for a disagreement or 2 for an unknown or
+unregistered file. Omit `--case` to check the whole corpus before submitting.
+
 Two additive registrations are worth naming because they moved cases around.
 The 2026-10-14 select-send registration (mutable-map rejection, a positive
 string/channel control, and fail-closed rejection of an unresolved name)

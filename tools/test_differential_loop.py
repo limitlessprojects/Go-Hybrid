@@ -26,6 +26,57 @@ HARNESS_SPEC.loader.exec_module(HARNESS_MOD)
 REAL_RUN = subprocess.run
 
 
+class SingleCaseTests(unittest.TestCase):
+    def run_loop(self, *extra, result=True):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            for name, verdict in (("a.hy", "ACCEPT"), ("b.hy", "REJECT A2")):
+                (root / name).write_text(f"// EXPECTED-VERDICT: {verdict}\n", encoding="utf-8")
+            (root / "helper.hy").write_text("fn main() {}\n", encoding="utf-8")
+            argv = ["loop", "--bin", str(HARNESS), "--corpus", tmp, *extra]
+            out, err = io.StringIO(), io.StringIO()
+            with patch.object(sys, "argv", argv), \
+                    patch.object(HARNESS_MOD, "build_and_run", return_value=(result, "run")) as build, \
+                    patch.object(HARNESS_MOD, "checker_rejects", return_value=(result, "check")) as check, \
+                    contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                rc = HARNESS_MOD.main()
+            return rc, out.getvalue(), err.getvalue(), build, check
+
+    def test_single_accept_preserves_race_and_limits_scope(self):
+        rc, out, _, build, check = self.run_loop("--case", "a.hy", "--race")
+        self.assertEqual(rc, 0)
+        build.assert_called_once()
+        self.assertTrue(build.call_args.kwargs["race"])
+        check.assert_not_called()
+        self.assertIn("PASS  a.hy", out)
+        self.assertNotIn("FULL AGREEMENT", out)
+
+    def test_single_reject_preserves_rule_and_failure_status(self):
+        rc, out, _, build, check = self.run_loop("--case", "b.hy", result=False)
+        self.assertEqual(rc, 1)
+        build.assert_not_called()
+        check.assert_called_once()
+        self.assertEqual(check.call_args.args[2], "A2")
+        self.assertIn("FAIL  b.hy", out)
+
+    def test_only_exact_registered_names_can_run(self):
+        for name in ("", "A.hy", "*.hy", "./a.hy", "../a.hy", "missing.hy", "helper.hy"):
+            with self.subTest(name=name):
+                rc, out, err, build, check = self.run_loop("--case", name)
+                self.assertEqual(rc, 2)
+                self.assertIn(name, err)
+                self.assertNotIn("FULL AGREEMENT", out)
+                build.assert_not_called()
+                check.assert_not_called()
+
+    def test_default_runs_both_sides_and_skips_helper(self):
+        rc, out, _, build, check = self.run_loop()
+        self.assertEqual(rc, 0)
+        build.assert_called_once()
+        check.assert_called_once()
+        self.assertIn("FULL AGREEMENT", out)
+
+
 class RuntimeHazardTests(unittest.TestCase):
     def run_case(self, stderr="", stdout="", exit_code=2,
                  hazard="concurrent map writes (Go fatal, pre-registered)"):

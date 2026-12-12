@@ -344,6 +344,9 @@ def main():
     ap.add_argument("--corpus", default=DEFAULT_CORPUS)
     ap.add_argument("--bin", default=DEFAULT_BIN)
     ap.add_argument(
+        "--case", metavar="NAME.hy",
+        help="rerun one registered corpus file by exact name (including .hy)")
+    ap.add_argument(
         "--race", action="store_true",
         help="build the accept side with `hyb build --race` and fail any "
              "program in which the Go race detector reports a race. Slower, "
@@ -362,6 +365,11 @@ def main():
         for f in os.listdir(corpus_path)
         if f.endswith(".hy")
     )
+    if args.case is not None:
+        files = [p for p in files if os.path.basename(p) == args.case and os.path.isfile(p)]
+        if not files:
+            print(f"differential: unknown corpus file {args.case!r}", file=sys.stderr)
+            return 2
     if not files:
         raise SystemExit(2)
 
@@ -373,6 +381,9 @@ def main():
         expected = read_expected(path)
         expected_output = read_expected_output(path, expected)
         if expected is None:
+            if args.case is not None:
+                print(f"differential: {args.case!r} has no EXPECTED-VERDICT", file=sys.stderr)
+                return 2
             continue
         name = os.path.basename(path)
         verdict, rule, hazards = expected
@@ -401,6 +412,11 @@ def main():
             else:
                 failures.append(name)
                 print(f"FAIL  {name} ({verdict}: {detail})")
+
+    # The case's PASS/FAIL line is the entire focused report. Reserve the
+    # aggregate counts and FULL AGREEMENT marker for an unfiltered run.
+    if args.case is not None:
+        return 1 if failures else 0
 
     rate = f"{accept_pass}/{accept_total}"
     print("----")
