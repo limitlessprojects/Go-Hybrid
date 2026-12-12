@@ -79,14 +79,24 @@ class Misuse(Exception):
     """Guard misuse (exit 2), not a repository violation."""
 
 
+def unique_members(pairs: list[tuple[str, object]]) -> dict:
+    """Never silently discard earlier evidence when a JSON key is repeated."""
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate JSON key {key!r}")
+        result[key] = value
+    return result
+
+
 def load_table(path: Path) -> dict:
     try:
         raw = path.read_text(encoding="utf-8")
     except OSError as exc:
         raise Misuse(f"cannot read the table {path}: {exc}") from exc
     try:
-        table = json.loads(raw)
-    except json.JSONDecodeError as exc:
+        table = json.loads(raw, object_pairs_hook=unique_members)
+    except ValueError as exc:
         raise Misuse(f"{path} is not valid JSON: {exc}") from exc
     if not isinstance(table, dict) or not isinstance(table.get("rows"), list):
         raise Misuse(f"{path} must be an object with a `rows` list")
@@ -95,8 +105,8 @@ def load_table(path: Path) -> dict:
 
 def registry_codes(path: Path) -> dict[str, dict]:
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+        data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_members)
+    except (OSError, ValueError) as exc:
         raise Misuse(f"cannot read the diagnostics registry {path}: {exc}") from exc
     codes: dict[str, dict] = {}
     for entry in data.get("codes", []):
