@@ -121,6 +121,51 @@ struct SharedRetState<'ast> {
     defers: Vec<SharedDeferEntry<'ast>>,
 }
 
+/// Control-flow exit snapshots for return-origin fixed-point walkers.
+/// In Hybrid (`hy-syntax` `ast.rs:309`, `parser.rs:1029-1057`), `Stmt::For` has no
+/// user-named labels (`outer: for` does not exist); `label` on `break`/`continue`
+/// is exclusively `None` or `Some("loop")`, targeting the immediately enclosing `for`
+/// loop (while `break` with `label: None` inside `select` exits the innermost `select`).
+struct LoopExits<S> {
+    loop_breaks: Vec<S>,
+    loop_continues: Vec<S>,
+    select_breaks: Option<Vec<S>>,
+}
+
+impl<S> Default for LoopExits<S> {
+    fn default() -> Self {
+        Self {
+            loop_breaks: Vec::new(),
+            loop_continues: Vec::new(),
+            select_breaks: None,
+        }
+    }
+}
+
+impl<S> LoopExits<S> {
+    fn marks(&self) -> (usize, usize, usize) {
+        (
+            self.loop_breaks.len(),
+            self.loop_continues.len(),
+            self.select_breaks.as_ref().map(|v| v.len()).unwrap_or(0),
+        )
+    }
+
+    fn apply_from_marks(&mut self, marks: (usize, usize, usize), mut f: impl FnMut(&mut S)) {
+        for s in &mut self.loop_breaks[marks.0..] {
+            f(s);
+        }
+        for s in &mut self.loop_continues[marks.1..] {
+            f(s);
+        }
+        if let Some(sb) = &mut self.select_breaks {
+            for s in &mut sb[marks.2..] {
+                f(s);
+            }
+        }
+    }
+}
+
 fn restore_map_entry<V: Clone>(
     target: &mut HashMap<String, V>,
     pre: &HashMap<String, V>,
@@ -5344,6 +5389,7 @@ impl<'a> Checker<'a> {
                     local_fnlits: HashMap::new(),
                     defers: Vec::new(),
                 };
+                let mut exits = LoopExits::default();
                 self.walk_block_const_return_roots(
                     body,
                     &mut state,
@@ -5352,6 +5398,7 @@ impl<'a> Checker<'a> {
                     out,
                     depth,
                     walked,
+                    &mut exits,
                 );
                 // The roots this callee contributed, for the replay path above.
                 walked.insert(key, Some(out[mark..].to_vec()));
@@ -5498,6 +5545,17 @@ impl<'a> Checker<'a> {
         }
     }
 
+    fn exit_const_scope_with_exits<'ast>(
+        state: &mut ConstRetState<'ast>,
+        exits: &mut LoopExits<ConstRetState<'ast>>,
+        marks: (usize, usize, usize),
+        pre: &ConstRetState<'ast>,
+        locals: &HashSet<String>,
+    ) {
+        Self::exit_const_scope(state, pre, locals);
+        exits.apply_from_marks(marks, |s| Self::exit_const_scope(s, pre, locals));
+    }
+
     fn join_const_ret_states<'ast>(states: &[ConstRetState<'ast>]) -> ConstRetState<'ast> {
         let maps: Vec<&HashMap<String, HashSet<String>>> =
             states.iter().map(|s| &s.aliases).collect();
@@ -5548,10 +5606,12 @@ impl<'a> Checker<'a> {
         out: &mut Vec<String>,
         depth: usize,
         walked: &mut HashMap<String, Option<Vec<String>>>,
+        exits: &mut LoopExits<ConstRetState<'ast>>,
     ) -> bool {
         let pre = state.clone();
         state.cst.scope_push();
         let mut locals = HashSet::new();
+        let marks = exits.marks();
         let ret = self.walk_block_const_return_roots(
             block,
             state,
@@ -5560,8 +5620,9 @@ impl<'a> Checker<'a> {
             out,
             depth,
             walked,
+            exits,
         );
-        Self::exit_const_scope(state, &pre, &locals);
+        Self::exit_const_scope_with_exits(state, exits, marks, &pre, &locals);
         ret
     }
 
@@ -5575,6 +5636,7 @@ impl<'a> Checker<'a> {
         out: &mut Vec<String>,
         depth: usize,
         walked: &mut HashMap<String, Option<Vec<String>>>,
+        exits: &mut LoopExits<ConstRetState<'ast>>,
     ) -> bool {
         for stmt in &block.stmts {
             if self.walk_stmt_const_return_roots(
@@ -5585,6 +5647,7 @@ impl<'a> Checker<'a> {
                 out,
                 depth,
                 walked,
+                exits,
             ) {
                 return true;
             }
@@ -5602,6 +5665,7 @@ impl<'a> Checker<'a> {
         out: &mut Vec<String>,
         depth: usize,
         walked: &mut HashMap<String, Option<Vec<String>>>,
+        exits: &mut LoopExits<ConstRetState<'ast>>,
     ) -> bool {
         match stmt {
             Stmt::Local(l) => {
@@ -5983,6 +6047,7 @@ impl<'a> Checker<'a> {
                     out,
                     depth,
                     walked,
+                    exits,
                 )
             }
             Stmt::If {
@@ -5992,6 +6057,7 @@ impl<'a> Checker<'a> {
                 otherwise,
                 ..
             } => {
+                let if_marks = exits.marks();
                 let if_scope = init.as_deref().map(|init_stmt| {
                     let pre_if = state.clone();
                     state.cst.scope_push();
@@ -6004,6 +6070,7 @@ impl<'a> Checker<'a> {
                         out,
                         depth,
                         walked,
+                        exits,
                     );
                     (pre_if, if_locals)
                 });
@@ -6019,6 +6086,7 @@ impl<'a> Checker<'a> {
                     out,
                     depth,
                     walked,
+                    exits,
                 );
                 let mut always_returned = false;
                 if let Some(other_stmt) = otherwise.as_deref() {
@@ -6026,6 +6094,7 @@ impl<'a> Checker<'a> {
                     let mut else_st = pre_else.clone();
                     else_st.cst.scope_push();
                     let mut else_locals = HashSet::new();
+                    let else_marks = exits.marks();
                     let else_ret = self.walk_stmt_const_return_roots(
                         other_stmt,
                         &mut else_st,
@@ -6034,8 +6103,15 @@ impl<'a> Checker<'a> {
                         out,
                         depth,
                         walked,
+                        exits,
                     );
-                    Self::exit_const_scope(&mut else_st, &pre_else, &else_locals);
+                    Self::exit_const_scope_with_exits(
+                        &mut else_st,
+                        exits,
+                        else_marks,
+                        &pre_else,
+                        &else_locals,
+                    );
                     let mut reachable = Vec::new();
                     if !then_ret {
                         reachable.push(then_st);
@@ -6052,7 +6128,7 @@ impl<'a> Checker<'a> {
                     *state = Self::join_const_ret_states(&[state.clone(), then_st]);
                 }
                 if let Some((pre_if, if_locals)) = if_scope {
-                    Self::exit_const_scope(state, &pre_if, &if_locals);
+                    Self::exit_const_scope_with_exits(state, exits, if_marks, &pre_if, &if_locals);
                 }
                 always_returned
             }
@@ -6086,6 +6162,7 @@ impl<'a> Checker<'a> {
                 };
                 let pre = state.clone();
                 let mut loop_in = pre.clone();
+                let mut last_breaks: Vec<ConstRetState<'ast>> = Vec::new();
                 for _ in 0..6 {
                     let mut iter_st = loop_in.clone();
                     iter_st.cst.scope_push();
@@ -6142,7 +6219,9 @@ impl<'a> Checker<'a> {
                         }
                         _ => {}
                     }
-                    let _ = self.walk_block_const_return_roots(
+                    let mut inner_exits = LoopExits::default();
+                    let body_marks = inner_exits.marks();
+                    let body_term = self.walk_block_const_return_roots(
                         body,
                         &mut iter_st,
                         Some(&mut body_locals),
@@ -6150,10 +6229,33 @@ impl<'a> Checker<'a> {
                         out,
                         depth,
                         walked,
+                        &mut inner_exits,
                     );
-                    Self::exit_const_scope(&mut iter_st, &loop_in, &body_locals);
-                    let next_in = Self::join_const_ret_states(&[pre.clone(), iter_st]);
-                    let converged = next_in.aliases == loop_in.aliases
+                    Self::exit_const_scope_with_exits(
+                        &mut iter_st,
+                        &mut inner_exits,
+                        body_marks,
+                        &loop_in,
+                        &body_locals,
+                    );
+                    let mut backedge = vec![pre.clone()];
+                    if !body_term {
+                        backedge.push(iter_st);
+                    }
+                    backedge.extend(inner_exits.loop_continues);
+                    let next_in = Self::join_const_ret_states(&backedge);
+                    let breaks_converged = last_breaks.len() == inner_exits.loop_breaks.len()
+                        && last_breaks
+                            .iter()
+                            .zip(inner_exits.loop_breaks.iter())
+                            .all(|(a, b)| {
+                                a.aliases == b.aliases
+                                    && a.shadowed == b.shadowed
+                                    && a.defers.len() == b.defers.len()
+                            });
+                    last_breaks = inner_exits.loop_breaks;
+                    let converged = breaks_converged
+                        && next_in.aliases == loop_in.aliases
                         && next_in.shadowed == loop_in.shadowed
                         && next_in.defers.len() == loop_in.defers.len();
                     loop_in = next_in;
@@ -6161,8 +6263,18 @@ impl<'a> Checker<'a> {
                         break;
                     }
                 }
-                *state = loop_in;
-                false
+                if matches!(kind, hy_syntax::ForKind::Infinite) {
+                    if last_breaks.is_empty() {
+                        return true;
+                    }
+                    *state = Self::join_const_ret_states(&last_breaks);
+                    false
+                } else {
+                    let mut post = vec![loop_in];
+                    post.extend(last_breaks);
+                    *state = Self::join_const_ret_states(&post);
+                    false
+                }
             }
             Stmt::Match { subject, arms, .. } => {
                 let mut subj_calls = Vec::new();
@@ -6216,6 +6328,7 @@ impl<'a> Checker<'a> {
                         walk::expr_calls(g, &mut g_calls);
                         self.apply_calls_const_origins(&g_calls, &mut arm_st, depth, walked);
                     }
+                    let arm_marks = exits.marks();
                     let arm_ret = self.walk_block_const_return_roots(
                         &arm.body,
                         &mut arm_st,
@@ -6224,8 +6337,15 @@ impl<'a> Checker<'a> {
                         out,
                         depth,
                         walked,
+                        exits,
                     );
-                    Self::exit_const_scope(&mut arm_st, &pre, &arm_locals);
+                    Self::exit_const_scope_with_exits(
+                        &mut arm_st,
+                        exits,
+                        arm_marks,
+                        &pre,
+                        &arm_locals,
+                    );
                     if !arm_ret {
                         reachable.push(arm_st);
                     }
@@ -6248,11 +6368,13 @@ impl<'a> Checker<'a> {
                     return false;
                 }
                 let pre = state.clone();
+                let prev_sb = exits.select_breaks.replace(Vec::new());
                 let mut reachable = Vec::new();
                 for arm in arms {
                     let mut arm_st = pre.clone();
                     arm_st.cst.scope_push();
                     let mut arm_locals = HashSet::new();
+                    let arm_marks = exits.marks();
                     match &arm.kind {
                         hy_syntax::SelectArmKind::Send { chan, value, .. } => {
                             let mut scalls = Vec::new();
@@ -6301,18 +6423,42 @@ impl<'a> Checker<'a> {
                         out,
                         depth,
                         walked,
+                        exits,
                     );
-                    Self::exit_const_scope(&mut arm_st, &pre, &arm_locals);
+                    Self::exit_const_scope_with_exits(
+                        &mut arm_st,
+                        exits,
+                        arm_marks,
+                        &pre,
+                        &arm_locals,
+                    );
                     if !arm_ret {
                         reachable.push(arm_st);
                     }
                 }
+                let sel_breaks = exits.select_breaks.take().unwrap_or_default();
+                exits.select_breaks = prev_sb;
+                reachable.extend(sel_breaks);
                 if reachable.is_empty() {
                     true
                 } else {
                     *state = Self::join_const_ret_states(&reachable);
                     false
                 }
+            }
+            Stmt::Break { label, .. } => {
+                if label.is_none() {
+                    if let Some(sb) = &mut exits.select_breaks {
+                        sb.push(state.clone());
+                        return true;
+                    }
+                }
+                exits.loop_breaks.push(state.clone());
+                true
+            }
+            Stmt::Continue { .. } => {
+                exits.loop_continues.push(state.clone());
+                true
             }
             _ => {
                 let mut calls = Vec::new();
@@ -6608,7 +6754,15 @@ impl<'a> Checker<'a> {
             defers: Vec::new(),
         };
         let mut pairs: Vec<(usize, usize)> = Vec::new();
-        self.walk_block_shared_return_pairs(body, &mut state, None, &typed_results, &mut pairs);
+        let mut exits = LoopExits::default();
+        self.walk_block_shared_return_pairs(
+            body,
+            &mut state,
+            None,
+            &typed_results,
+            &mut pairs,
+            &mut exits,
+        );
         pairs.sort_unstable();
         pairs.dedup();
         pairs
@@ -6730,23 +6884,11 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn walk_scoped_block_shared_return_pairs<'ast>(
-        &self,
-        block: &'ast Block,
+    fn exit_shared_scope<'ast>(
         state: &mut SharedRetState<'ast>,
-        typed_results: &[(String, Option<hy_syntax::TypeExpr>)],
-        pairs: &mut Vec<(usize, usize)>,
-    ) -> bool {
-        let pre = state.clone();
-        state.cst.scope_push();
-        let mut locals = HashSet::new();
-        let ret = self.walk_block_shared_return_pairs(
-            block,
-            state,
-            Some(&mut locals),
-            typed_results,
-            pairs,
-        );
+        pre: &SharedRetState<'ast>,
+        locals: &HashSet<String>,
+    ) {
         exit_scoped_origin_state(
             &mut state.cst,
             &pre.cst,
@@ -6754,8 +6896,42 @@ impl<'a> Checker<'a> {
             &pre.origins,
             &mut state.shadowed,
             &pre.shadowed,
-            &locals,
+            locals,
         );
+    }
+
+    fn exit_shared_scope_with_exits<'ast>(
+        state: &mut SharedRetState<'ast>,
+        exits: &mut LoopExits<SharedRetState<'ast>>,
+        marks: (usize, usize, usize),
+        pre: &SharedRetState<'ast>,
+        locals: &HashSet<String>,
+    ) {
+        Self::exit_shared_scope(state, pre, locals);
+        exits.apply_from_marks(marks, |s| Self::exit_shared_scope(s, pre, locals));
+    }
+
+    fn walk_scoped_block_shared_return_pairs<'ast>(
+        &self,
+        block: &'ast Block,
+        state: &mut SharedRetState<'ast>,
+        typed_results: &[(String, Option<hy_syntax::TypeExpr>)],
+        pairs: &mut Vec<(usize, usize)>,
+        exits: &mut LoopExits<SharedRetState<'ast>>,
+    ) -> bool {
+        let pre = state.clone();
+        state.cst.scope_push();
+        let mut locals = HashSet::new();
+        let marks = exits.marks();
+        let ret = self.walk_block_shared_return_pairs(
+            block,
+            state,
+            Some(&mut locals),
+            typed_results,
+            pairs,
+            exits,
+        );
+        Self::exit_shared_scope_with_exits(state, exits, marks, &pre, &locals);
         ret
     }
 
@@ -6766,6 +6942,7 @@ impl<'a> Checker<'a> {
         mut locals: Option<&mut HashSet<String>>,
         typed_results: &[(String, Option<hy_syntax::TypeExpr>)],
         pairs: &mut Vec<(usize, usize)>,
+        exits: &mut LoopExits<SharedRetState<'ast>>,
     ) -> bool {
         for stmt in &block.stmts {
             if self.walk_stmt_shared_return_pairs(
@@ -6774,6 +6951,7 @@ impl<'a> Checker<'a> {
                 locals.as_deref_mut(),
                 typed_results,
                 pairs,
+                exits,
             ) {
                 return true;
             }
@@ -6788,6 +6966,7 @@ impl<'a> Checker<'a> {
         mut locals: Option<&mut HashSet<String>>,
         typed_results: &[(String, Option<hy_syntax::TypeExpr>)],
         pairs: &mut Vec<(usize, usize)>,
+        exits: &mut LoopExits<SharedRetState<'ast>>,
     ) -> bool {
         let tag = ast_stmt_tag(stmt);
         match stmt {
@@ -7205,6 +7384,7 @@ impl<'a> Checker<'a> {
                     state,
                     typed_results,
                     pairs,
+                    exits,
                 )
             }
             Stmt::If {
@@ -7214,6 +7394,7 @@ impl<'a> Checker<'a> {
                 otherwise,
                 ..
             } => {
+                let if_marks = exits.marks();
                 let if_scope = init.as_deref().map(|init_stmt| {
                     let pre_if = state.clone();
                     state.cst.scope_push();
@@ -7224,6 +7405,7 @@ impl<'a> Checker<'a> {
                         Some(&mut if_locals),
                         typed_results,
                         pairs,
+                        exits,
                     );
                     (pre_if, if_locals)
                 });
@@ -7237,6 +7419,7 @@ impl<'a> Checker<'a> {
                     &mut then_st,
                     typed_results,
                     pairs,
+                    exits,
                 );
                 let mut always_returned = false;
                 if let Some(other_stmt) = otherwise.as_deref() {
@@ -7244,20 +7427,20 @@ impl<'a> Checker<'a> {
                     let mut else_st = pre_else.clone();
                     else_st.cst.scope_push();
                     let mut else_locals = HashSet::new();
+                    let else_marks = exits.marks();
                     let else_ret = self.walk_stmt_shared_return_pairs(
                         other_stmt,
                         &mut else_st,
                         Some(&mut else_locals),
                         typed_results,
                         pairs,
+                        exits,
                     );
-                    exit_scoped_origin_state(
-                        &mut else_st.cst,
-                        &pre_else.cst,
-                        &mut else_st.origins,
-                        &pre_else.origins,
-                        &mut else_st.shadowed,
-                        &pre_else.shadowed,
+                    Self::exit_shared_scope_with_exits(
+                        &mut else_st,
+                        exits,
+                        else_marks,
+                        &pre_else,
                         &else_locals,
                     );
                     let mut reachable = Vec::new();
@@ -7276,15 +7459,7 @@ impl<'a> Checker<'a> {
                     *state = Self::join_shared_ret_states(&[state.clone(), then_st]);
                 }
                 if let Some((pre_if, if_locals)) = if_scope {
-                    exit_scoped_origin_state(
-                        &mut state.cst,
-                        &pre_if.cst,
-                        &mut state.origins,
-                        &pre_if.origins,
-                        &mut state.shadowed,
-                        &pre_if.shadowed,
-                        &if_locals,
-                    );
+                    Self::exit_shared_scope_with_exits(state, exits, if_marks, &pre_if, &if_locals);
                 }
                 always_returned
             }
@@ -7323,6 +7498,7 @@ impl<'a> Checker<'a> {
                 };
                 let pre = state.clone();
                 let mut loop_in = pre.clone();
+                let mut last_breaks: Vec<SharedRetState<'ast>> = Vec::new();
                 for _ in 0..6 {
                     let mut iter_st = loop_in.clone();
                     iter_st.cst.scope_push();
@@ -7385,24 +7561,41 @@ impl<'a> Checker<'a> {
                         }
                         _ => {}
                     }
-                    let _ = self.walk_block_shared_return_pairs(
+                    let mut inner_exits = LoopExits::default();
+                    let body_marks = inner_exits.marks();
+                    let body_term = self.walk_block_shared_return_pairs(
                         body,
                         &mut iter_st,
                         Some(&mut body_locals),
                         typed_results,
                         pairs,
+                        &mut inner_exits,
                     );
-                    exit_scoped_origin_state(
-                        &mut iter_st.cst,
-                        &loop_in.cst,
-                        &mut iter_st.origins,
-                        &loop_in.origins,
-                        &mut iter_st.shadowed,
-                        &loop_in.shadowed,
+                    Self::exit_shared_scope_with_exits(
+                        &mut iter_st,
+                        &mut inner_exits,
+                        body_marks,
+                        &loop_in,
                         &body_locals,
                     );
-                    let next_in = Self::join_shared_ret_states(&[pre.clone(), iter_st]);
-                    let converged = next_in.origins == loop_in.origins
+                    let mut backedge = vec![pre.clone()];
+                    if !body_term {
+                        backedge.push(iter_st);
+                    }
+                    backedge.extend(inner_exits.loop_continues);
+                    let next_in = Self::join_shared_ret_states(&backedge);
+                    let breaks_converged = last_breaks.len() == inner_exits.loop_breaks.len()
+                        && last_breaks
+                            .iter()
+                            .zip(inner_exits.loop_breaks.iter())
+                            .all(|(a, b)| {
+                                a.origins == b.origins
+                                    && a.shadowed == b.shadowed
+                                    && a.defers.len() == b.defers.len()
+                            });
+                    last_breaks = inner_exits.loop_breaks;
+                    let converged = breaks_converged
+                        && next_in.origins == loop_in.origins
                         && next_in.shadowed == loop_in.shadowed
                         && next_in.defers.len() == loop_in.defers.len();
                     loop_in = next_in;
@@ -7410,8 +7603,18 @@ impl<'a> Checker<'a> {
                         break;
                     }
                 }
-                *state = loop_in;
-                false
+                if matches!(kind, hy_syntax::ForKind::Infinite) {
+                    if last_breaks.is_empty() {
+                        return true;
+                    }
+                    *state = Self::join_shared_ret_states(&last_breaks);
+                    false
+                } else {
+                    let mut post = vec![loop_in];
+                    post.extend(last_breaks);
+                    *state = Self::join_shared_ret_states(&post);
+                    false
+                }
             }
             Stmt::Match { subject, arms, .. } => {
                 let mut subj_calls = Vec::new();
@@ -7472,20 +7675,20 @@ impl<'a> Checker<'a> {
                         walk::expr_calls(g, &mut g_calls);
                         self.apply_calls_shared_origins(&g_calls, &mut arm_st);
                     }
+                    let arm_marks = exits.marks();
                     let arm_ret = self.walk_block_shared_return_pairs(
                         &arm.body,
                         &mut arm_st,
                         Some(&mut arm_locals),
                         typed_results,
                         pairs,
+                        exits,
                     );
-                    exit_scoped_origin_state(
-                        &mut arm_st.cst,
-                        &pre.cst,
-                        &mut arm_st.origins,
-                        &pre.origins,
-                        &mut arm_st.shadowed,
-                        &pre.shadowed,
+                    Self::exit_shared_scope_with_exits(
+                        &mut arm_st,
+                        exits,
+                        arm_marks,
+                        &pre,
                         &arm_locals,
                     );
                     if !arm_ret {
@@ -7510,11 +7713,13 @@ impl<'a> Checker<'a> {
                     return false;
                 }
                 let pre = state.clone();
+                let prev_sb = exits.select_breaks.replace(Vec::new());
                 let mut reachable = Vec::new();
                 for arm in arms {
                     let mut arm_st = pre.clone();
                     arm_st.cst.scope_push();
                     let mut arm_locals = HashSet::new();
+                    let arm_marks = exits.marks();
                     match &arm.kind {
                         hy_syntax::SelectArmKind::Send { chan, value, .. } => {
                             let mut scalls = Vec::new();
@@ -7571,26 +7776,42 @@ impl<'a> Checker<'a> {
                         Some(&mut arm_locals),
                         typed_results,
                         pairs,
+                        exits,
                     );
-                    exit_scoped_origin_state(
-                        &mut arm_st.cst,
-                        &pre.cst,
-                        &mut arm_st.origins,
-                        &pre.origins,
-                        &mut arm_st.shadowed,
-                        &pre.shadowed,
+                    Self::exit_shared_scope_with_exits(
+                        &mut arm_st,
+                        exits,
+                        arm_marks,
+                        &pre,
                         &arm_locals,
                     );
                     if !arm_ret {
                         reachable.push(arm_st);
                     }
                 }
+                let sel_breaks = exits.select_breaks.take().unwrap_or_default();
+                exits.select_breaks = prev_sb;
+                reachable.extend(sel_breaks);
                 if reachable.is_empty() {
                     true
                 } else {
                     *state = Self::join_shared_ret_states(&reachable);
                     false
                 }
+            }
+            Stmt::Break { label, .. } => {
+                if label.is_none() {
+                    if let Some(sb) = &mut exits.select_breaks {
+                        sb.push(state.clone());
+                        return true;
+                    }
+                }
+                exits.loop_breaks.push(state.clone());
+                true
+            }
+            Stmt::Continue { .. } => {
+                exits.loop_continues.push(state.clone());
+                true
             }
             _ => {
                 let mut calls = Vec::new();
