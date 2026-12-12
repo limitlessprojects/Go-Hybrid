@@ -59,6 +59,7 @@ mod emit_guard;
 mod foreign;
 mod freeze;
 mod go_keyword_names;
+pub mod int_parity;
 mod loans;
 mod model;
 mod range_iter;
