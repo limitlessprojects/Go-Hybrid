@@ -5,6 +5,7 @@
 //!   explain — offline reference page for a HYB-Exxxx code
 //!   build   — the walking skeleton: parse → check → emit Go → go build
 
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 use hy_diag::{Diagnostic, Pos, Span};
@@ -554,6 +555,90 @@ fn run_gofmt_with(gofmt: &std::path::Path, src: &str) -> Result<String, String> 
     String::from_utf8(out.stdout).map_err(|e| format!("gofmt output: {}", e))
 }
 
+/// Absolutize an overlay path the way the `go` command resolves it: the
+/// `go list` invocation above runs with `current_dir(dir)`, so relative
+/// overlay paths resolve against the package directory. Falls back to the
+/// overlay file's own directory when the dir-relative candidate does not
+/// exist (covers overlays authored at the module root).
+fn overlay_absolutize(dir: &Path, overlay_dir: &Path, p: &str) -> PathBuf {
+    let pb = Path::new(p);
+    let joined = if pb.is_absolute() {
+        pb.to_path_buf()
+    } else {
+        dir.join(pb)
+    };
+    let abs = std::path::absolute(&joined).unwrap_or(joined);
+    if abs.exists() || pb.is_absolute() {
+        return abs;
+    }
+    let alt = overlay_dir.join(pb);
+    std::path::absolute(&alt).unwrap_or(alt)
+}
+
+/// Parse the `-overlay` file named by GOFLAGS — the same environment the
+/// `go list` file-selection call inherits. Returns `(replaced, backing)`
+/// pairs and the set of dropped disk paths, both absolutized.
+fn go_build_overlay(dir: &Path) -> Result<(Vec<(PathBuf, PathBuf)>, Vec<PathBuf>), String> {
+    let goflags = std::env::var("GOFLAGS").unwrap_or_default();
+    go_build_overlay_from(dir, &goflags)
+}
+
+fn go_build_overlay_from(
+    dir: &Path,
+    goflags: &str,
+) -> Result<(Vec<(PathBuf, PathBuf)>, Vec<PathBuf>), String> {
+    let mut overlay_arg: Option<String> = None;
+    let mut it = goflags.split_whitespace();
+    while let Some(tok) = it.next() {
+        if let Some(v) = tok.strip_prefix("-overlay=") {
+            overlay_arg = Some(v.to_string());
+        } else if tok == "-overlay" {
+            overlay_arg = it.next().map(|s| s.to_string());
+        }
+    }
+    let Some(op) = overlay_arg else {
+        return Ok((Vec::new(), Vec::new()));
+    };
+    let opath = {
+        let pb = Path::new(&op);
+        if pb.is_absolute() {
+            pb.to_path_buf()
+        } else {
+            // `go list` runs in `dir`, so a relative -overlay path resolves there.
+            dir.join(pb)
+        }
+    };
+    let overlay_dir = opath
+        .parent()
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(|| PathBuf::from("."));
+    let text = std::fs::read_to_string(&opath)
+        .map_err(|e| format!("reading Go overlay {}: {}", opath.display(), e))?;
+    let json: serde_json::Value = serde_json::from_str(&text)
+        .map_err(|e| format!("parsing Go overlay {}: {}", opath.display(), e))?;
+    let mut replace = Vec::new();
+    if let Some(map) = json.get("Replace").and_then(|r| r.as_object()) {
+        for (k, v) in map {
+            let backing = v
+                .as_str()
+                .ok_or_else(|| format!("invalid Go overlay Replace entry for {k}"))?;
+            replace.push((
+                overlay_absolutize(dir, &overlay_dir, k),
+                overlay_absolutize(dir, &overlay_dir, backing),
+            ));
+        }
+    }
+    let mut drop = Vec::new();
+    if let Some(list) = json.get("Drop").and_then(|d| d.as_array()) {
+        for d in list {
+            if let Some(p) = d.as_str() {
+                drop.push(overlay_absolutize(dir, &overlay_dir, p));
+            }
+        }
+    }
+    Ok((replace, drop))
+}
+
 /// Generate one .hy file: parse → check (fail-closed) → infer the package
 /// from sibling .go files → emit <stem>.hy.go beside it (or --check it).
 fn generate_one(
@@ -622,8 +707,23 @@ fn generate_one(
             hy.display()
         ));
     }
+    // #5001: `go list` honors a `-overlay` build overlay, but reading the
+    // sibling from disk sees the pre-overlay package clause — under
+    // `Replace` the emitted file gets the stale `package` name and
+    // `go build` rejects it while `generate --check` calls it fresh.
+    // Resolve each sibling through the overlay before reading.
+    let (overlay_replace, overlay_drop) = go_build_overlay(&dir)?;
     for go in &siblings {
-        let text = std::fs::read_to_string(go)
+        let go_abs = std::path::absolute(go).unwrap_or_else(|_| go.clone());
+        if overlay_drop.iter().any(|d| d == &go_abs) {
+            continue;
+        }
+        let effective = overlay_replace
+            .iter()
+            .find(|(k, _)| k == &go_abs)
+            .map(|(_, v)| v.clone())
+            .unwrap_or_else(|| go.clone());
+        let text = std::fs::read_to_string(&effective)
             .map_err(|e| format!("reading {}: {}", go.display(), e))?;
         if let Some(name) = extract_go_package_name(&text) {
             match &pkg {
@@ -2194,6 +2294,42 @@ mod staticlib_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #5001: `-overlay` in GOFLAGS must resolve Replace/Drop entries the
+    /// way `go list` sees them — relative paths against the package dir,
+    /// backing files against the overlay's own directory as fallback.
+    #[test]
+    fn go_build_overlay_parses_replace_and_drop() {
+        let dir = std::env::temp_dir().join(format!("hyb-overlay-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("app.go"), "package before
+").unwrap();
+        std::fs::write(dir.join("edited.txt"), "package after
+").unwrap();
+        std::fs::write(dir.join("gone.go"), "package gone
+").unwrap();
+        std::fs::write(
+            dir.join("overlay.json"),
+            r#"{"Replace":{"app.go":"edited.txt"},"Drop":["gone.go"]}"#,
+        )
+        .unwrap();
+        let (replace, drop) = go_build_overlay_from(
+            &dir,
+            "-overlay=overlay.json",
+        )
+        .expect("overlay parses");
+        let app = std::path::absolute(dir.join("app.go")).unwrap();
+        let edited = std::path::absolute(dir.join("edited.txt")).unwrap();
+        assert_eq!(replace, vec![(app, edited)]);
+        assert_eq!(
+            drop,
+            vec![std::path::absolute(dir.join("gone.go")).unwrap()]
+        );
+        // No overlay flag -> empty maps, no error.
+        let (r2, d2) = go_build_overlay_from(&dir, "-tags=foo").unwrap();
+        assert!(r2.is_empty() && d2.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// lib_arch_matches must accept a matching-arch ELF and reject a
     /// foreign-arch one, garbage, and short files (row 16: the bridge smoke
