@@ -338,6 +338,12 @@ fn build_tables(ck: &mut Checker<'_>) {
             Decl::Fn(f) => {
                 if let Some(r) = &f.receiver {
                     ck.check_type_expr(&r.ty);
+                    // Issue #1575: the receiver's base type must be a type
+                    // this file declares (Go rejects `undefined: T` and
+                    // `cannot define new methods on non-local type`). This
+                    // runs in pass 2 so a receiver on a LATER-declared struct
+                    // stays accepted.
+                    ck.check_receiver_type_declared(f);
                 }
                 for p in &f.params {
                     ck.check_type_expr(&p.ty);
