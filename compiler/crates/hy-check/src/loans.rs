@@ -9109,6 +9109,23 @@ impl<'a> Checker<'a> {
         );
     }
 
+    /// HYB-E3006 (#4789): `pop` rewrites the slice header, which is a rebind
+    /// of the receiver binding — a `let` binding cannot be rebound.
+    fn emit_let_pop_error(&mut self, name: &str, span: Span) {
+        let msg = format!(
+            "cannot call `pop` on `{}` — `pop` rewrites the slice header, which rebinds a `let` binding (HYB-E3006)",
+            name
+        );
+        let notes = vec![
+            "`let` creates an immutable binding (SPEC-LANGUAGE T22): no rebinding or reassignment".to_string(),
+            "`pop` shortens the slice value itself (the binding's header), unlike `s[i] = v`, which writes through the reference".to_string(),
+            "declare with `var s = ...` if the slice must be popped, or pop from a fresh local copy".to_string(),
+        ];
+        self.diags.push(
+            Diagnostic::error("HYB-E3006", self.path.clone(), span, msg).with_notes(notes),
+        );
+    }
+
     /// #123: closure bodies sit outside Pass B (the A5 perimeter — flatten,
     /// uses, and calls never descend into an `FnLit`), so `process_assign`
     /// never sees a write to a `const` inside a closure. For every closure
@@ -9936,8 +9953,20 @@ impl<'a> Checker<'a> {
                             Some(declared),
                         )
                     });
-                if let Some(const_name) = recv_const {
-                    hits.push((const_name, base.span()));
+                match recv_const {
+                    Some(const_name) => hits.push((const_name, base.span())),
+                    None => {
+                        // #4789: `pop` rewrites the slice header, i.e. it rebinds
+                        // the receiver binding. A plain `let` (shallow-immutable
+                        // T22 binding) must reject it just like `s = append(...)`.
+                        if let Some(root) = base.root_ident() {
+                            if !declared.contains(root)
+                                && self.lookup_binding(st, root).is_some_and(|b| b.is_let)
+                            {
+                                self.emit_let_pop_error(root, base.span());
+                            }
+                        }
+                    }
                 }
             }
         }
