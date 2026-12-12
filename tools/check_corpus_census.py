@@ -83,6 +83,17 @@ README_BREAKDOWN = (
 )
 
 
+class InputError(Exception):
+    """A census document could not be read as UTF-8."""
+
+
+def read_document(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise InputError(f"cannot read {path}: {exc}") from exc
+
+
 def census(corpus_dir: Path) -> tuple[int, Counter]:
     """The truth: derived from the corpus files, never from another claim."""
     files = sorted(corpus_dir.glob("*.hy"))
@@ -101,7 +112,7 @@ def check_total_surfaces(root: Path, total: int) -> list[str]:
         if not path.exists():
             problems.append(f"{rel}: missing ({label})")
             continue
-        text = path.read_text(encoding="utf-8")
+        text = read_document(path)
         matches = re.findall(pattern, text, re.M)
         if not matches:
             problems.append(
@@ -127,7 +138,7 @@ def check_breakdown(root: Path, total: int, counts: Counter) -> list[str]:
     path = root / rel
     if not path.exists():
         return [f"{rel}: missing"]
-    text = path.read_text(encoding="utf-8")
+    text = read_document(path)
     matches = list(re.finditer(pattern, text, re.M))
     if not matches:
         return [
@@ -176,7 +187,11 @@ def collect_problems(root: Path) -> tuple[list[str], int, Counter]:
 
 
 def main() -> int:
-    problems, total, counts = collect_problems(REPO_ROOT)
+    try:
+        problems, total, counts = collect_problems(REPO_ROOT)
+    except InputError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
 
     if problems and total == 0:
         print(f"ERROR: {problems[0]}", file=sys.stderr)
