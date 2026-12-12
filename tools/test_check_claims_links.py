@@ -40,6 +40,25 @@ class CheckClaimsLinksTest(unittest.TestCase):
             capture_output=True, text=True,
         )
 
+    def test_titled_destinations_are_checked(self):
+        for title in ("'spec text'", "(spec text)", '"spec text"'):
+            with self.subTest(title=title):
+                text = CLAIMS.replace("(SPEC-LANGUAGE.md)", f"(missing.md {title})")
+                (self.root / "GUARANTEES.md").write_text(text, encoding="utf-8")
+                result = self.run_tool()
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertEqual(json.loads(result.stdout)["issues"],
+                                 [{"row": 1, "kind": "missing", "target": "missing.md"}])
+
+    def test_marker_after_titled_link_is_still_checked(self):
+        for title in ("'case 01'", "(case 01)"):
+            with self.subTest(title=title):
+                text = CLAIMS.replace("01-bad.hy) (reject)", f"01-bad.hy {title}) (accept)")
+                (self.root / "GUARANTEES.md").write_text(text, encoding="utf-8")
+                result = self.run_tool()
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertEqual(json.loads(result.stdout)["issues"][0]["kind"], "verdict-mismatch")
+
     def test_valid_table_passes(self):
         result = self.run_tool()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
