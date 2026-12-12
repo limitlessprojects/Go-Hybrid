@@ -212,3 +212,93 @@ fn stale_generated_package_does_not_mask_build_constraint_exclusions() {
     m.assert_ignored("aaa_generator.go");
     m.assert_generation_and_go_test();
 }
+
+#[test]
+fn build_overlay_package_rename_marks_check_stale_and_regenerates_buildable_go() {
+    let m = Module::new("overlay-rename");
+    fs::remove_file(m.0.join("app_test.go")).unwrap();
+    m.write("app.go", "package before\n");
+    m.write("edited.txt", "package after\n");
+    m.write("overlay.json", r#"{"Replace":{"app.go":"edited.txt"}}"#);
+
+    assert_success(&m.hyb(&["generate", "calc.hy"], "-p=2"));
+    assert_success(&m.command("go", &["build", "."], "-p=2"));
+
+    let overlay_flags = "-p=2 -overlay=overlay.json";
+    let check_stale = m.hyb(&["generate", "--check", "calc.hy"], overlay_flags);
+    assert!(
+        !check_stale.status.success(),
+        "expected --check to report stale under overlay rename, stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&check_stale.stdout),
+        String::from_utf8_lossy(&check_stale.stderr)
+    );
+
+    assert_success(&m.hyb(&["generate", "calc.hy"], overlay_flags));
+    let generated = fs::read_to_string(m.0.join("calc.hy.go")).unwrap();
+    assert!(
+        generated.lines().any(|line| line == "package after"),
+        "expected package after under overlay, got:\n{}",
+        generated
+    );
+    assert_success(&m.hyb(&["generate", "--check", "calc.hy"], overlay_flags));
+    assert_success(&m.command("go", &["build", "."], overlay_flags));
+}
+
+#[test]
+fn build_overlay_deletion_removes_deleted_sibling_from_package_inference() {
+    let m = Module::new("overlay-delete");
+    fs::remove_file(m.0.join("app_test.go")).unwrap();
+    m.write("app.go", "package before\n");
+    m.write("overlay.json", r#"{"Replace":{"app.go":""}}"#);
+
+    let out = m.hyb(&["generate", "calc.hy"], "-p=2 -overlay=overlay.json");
+    assert!(
+        !out.status.success(),
+        "expected HYB-E9002 when overlay deletes the only sibling .go file"
+    );
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("HYB-E9002"),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn build_overlay_addition_supplies_virtual_sibling_package() {
+    let m = Module::new("overlay-add");
+    fs::remove_file(m.0.join("app.go")).unwrap();
+    fs::remove_file(m.0.join("app_test.go")).unwrap();
+    m.write("edited.txt", "package virtualpkg\n");
+    m.write("overlay.json", r#"{"Replace":{"virtual.go":"edited.txt"}}"#);
+
+    let overlay_flags = "-p=2 -overlay=overlay.json";
+    assert_success(&m.hyb(&["generate", "calc.hy"], overlay_flags));
+    let generated = fs::read_to_string(m.0.join("calc.hy.go")).unwrap();
+    assert!(
+        generated.lines().any(|line| line == "package virtualpkg"),
+        "expected package virtualpkg, got:\n{}",
+        generated
+    );
+    assert_success(&m.hyb(&["generate", "--check", "calc.hy"], overlay_flags));
+    assert_success(&m.command("go", &["build", "."], overlay_flags));
+}
+
+#[test]
+fn build_overlay_ignored_replacement_excludes_overlaid_sibling() {
+    let m = Module::new("overlay-ignore");
+    fs::remove_file(m.0.join("app_test.go")).unwrap();
+    m.write("app.go", "package before\n");
+    m.write("second.go", "package after\n");
+    m.write("ignored.txt", "//go:build ignore\n\npackage before\n");
+    m.write("overlay.json", r#"{"Replace":{"app.go":"ignored.txt"}}"#);
+
+    let overlay_flags = "-p=2 -overlay=overlay.json";
+    assert_success(&m.hyb(&["generate", "calc.hy"], overlay_flags));
+    let generated = fs::read_to_string(m.0.join("calc.hy.go")).unwrap();
+    assert!(
+        generated.lines().any(|line| line == "package after"),
+        "expected package after when overlay marks app.go ignored, got:\n{}",
+        generated
+    );
+    assert_success(&m.command("go", &["build", "."], overlay_flags));
+}

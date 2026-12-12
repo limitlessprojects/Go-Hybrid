@@ -420,11 +420,216 @@ enum GenOutcome {
 #[derive(Default)]
 struct GenTools {
     formatters: Option<Vec<std::path::PathBuf>>,
+    goflags: Option<String>,
     ignored_go_files:
         std::collections::BTreeMap<std::path::PathBuf, std::collections::BTreeSet<String>>,
+    overlays: std::collections::BTreeMap<
+        std::path::PathBuf,
+        std::collections::BTreeMap<String, Option<std::path::PathBuf>>,
+    >,
+}
+
+fn split_goflags(input: &str) -> Result<Vec<String>, String> {
+    let mut out = Vec::new();
+    let mut chars = input.chars().peekable();
+    while let Some(&c) = chars.peek() {
+        if c.is_ascii_whitespace() {
+            chars.next();
+            continue;
+        }
+        let mut tok = String::new();
+        while let Some(&ch) = chars.peek() {
+            if ch.is_ascii_whitespace() {
+                break;
+            }
+            if ch == '\'' || ch == '"' {
+                let quote = ch;
+                chars.next();
+                let mut closed = false;
+                for qch in chars.by_ref() {
+                    if qch == quote {
+                        closed = true;
+                        break;
+                    }
+                    tok.push(qch);
+                }
+                if !closed {
+                    return Err(format!("unterminated quote in GOFLAGS: {}", input));
+                }
+            } else {
+                tok.push(ch);
+                chars.next();
+            }
+        }
+        out.push(tok);
+    }
+    Ok(out)
+}
+
+pub(crate) fn extract_go_overlay_flag(goflags: &str) -> Result<Option<String>, String> {
+    let tokens = split_goflags(goflags)?;
+    let mut overlay: Option<String> = None;
+    let mut i = 0;
+    while i < tokens.len() {
+        let tok = &tokens[i];
+        if let Some(val) = tok
+            .strip_prefix("-overlay=")
+            .or_else(|| tok.strip_prefix("--overlay="))
+        {
+            overlay = Some(val.to_string());
+        } else if tok == "-overlay" || tok == "--overlay" {
+            let val = tokens
+                .get(i + 1)
+                .ok_or_else(|| "missing value after -overlay in GOFLAGS".to_string())?;
+            overlay = Some(val.to_string());
+            i += 1;
+        }
+        i += 1;
+    }
+    Ok(overlay.filter(|s| !s.is_empty()))
+}
+
+fn clean_path(path: &std::path::Path) -> std::path::PathBuf {
+    use std::path::Component;
+    let mut out = std::path::PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !matches!(
+                    out.components().next_back(),
+                    None | Some(Component::RootDir) | Some(Component::Prefix(_))
+                ) {
+                    out.pop();
+                }
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+fn canonicalize_with_leaf(path: &std::path::Path) -> std::path::PathBuf {
+    let cleaned = clean_path(path);
+    if let Ok(canon) = std::fs::canonicalize(&cleaned) {
+        return canon;
+    }
+    if let (Some(parent), Some(name)) = (cleaned.parent(), cleaned.file_name()) {
+        if let Ok(canon_parent) = std::fs::canonicalize(parent) {
+            return canon_parent.join(name);
+        }
+    }
+    cleaned
+}
+
+fn is_authority_go_filename(name: &str) -> bool {
+    name.ends_with(".go") && !name.ends_with("_test.go") && !name.ends_with(".hy.go")
 }
 
 impl GenTools {
+    fn goflags(&mut self) -> Result<&str, String> {
+        if self.goflags.is_none() {
+            let flags = match std::env::var("GOFLAGS") {
+                Ok(v) => v,
+                Err(_) => {
+                    let out = Command::new(go_bin())
+                        .args(["env", "GOFLAGS"])
+                        .output()
+                        .map_err(|e| format!("reading `go env GOFLAGS`: {}", e))?;
+                    if !out.status.success() {
+                        return Err(format!(
+                            "reading `go env GOFLAGS`: {}",
+                            String::from_utf8_lossy(&out.stderr).trim()
+                        ));
+                    }
+                    String::from_utf8_lossy(&out.stdout).trim().to_string()
+                }
+            };
+            self.goflags = Some(flags);
+        }
+        Ok(self.goflags.as_deref().unwrap_or(""))
+    }
+
+    fn overlay_for_dir(
+        &mut self,
+        dir: &std::path::Path,
+    ) -> Result<&std::collections::BTreeMap<String, Option<std::path::PathBuf>>, String> {
+        if !self.overlays.contains_key(dir) {
+            let overlay_flag = extract_go_overlay_flag(self.goflags()?)?;
+            let mut dir_map = std::collections::BTreeMap::new();
+            if let Some(overlay_arg) = overlay_flag {
+                let overlay_path = {
+                    let p = std::path::PathBuf::from(&overlay_arg);
+                    if p.is_absolute() {
+                        p
+                    } else {
+                        dir.join(p)
+                    }
+                };
+                let raw = std::fs::read_to_string(&overlay_path).map_err(|e| {
+                    format!(
+                        "reading Go build overlay {}: {}",
+                        overlay_path.display(),
+                        e
+                    )
+                })?;
+                let parsed: serde_json::Value = serde_json::from_str(&raw).map_err(|e| {
+                    format!(
+                        "parsing Go build overlay {}: {}",
+                        overlay_path.display(),
+                        e
+                    )
+                })?;
+                let canon_dir = std::fs::canonicalize(dir).unwrap_or_else(|_| clean_path(dir));
+                if let Some(replace) = parsed.get("Replace") {
+                    let obj = replace.as_object().ok_or_else(|| {
+                        format!(
+                            "invalid Go build overlay {}: Replace must be an object",
+                            overlay_path.display()
+                        )
+                    })?;
+                    for (from, to_val) in obj {
+                        let to = to_val.as_str().ok_or_else(|| {
+                            format!(
+                                "invalid Go build overlay {}: Replace[{}] must be a string",
+                                overlay_path.display(),
+                                from
+                            )
+                        })?;
+                        let from_path = std::path::PathBuf::from(from);
+                        let abs_from = if from_path.is_absolute() {
+                            canonicalize_with_leaf(&from_path)
+                        } else {
+                            canonicalize_with_leaf(&canon_dir.join(&from_path))
+                        };
+                        if abs_from.parent() != Some(canon_dir.as_path()) {
+                            continue;
+                        }
+                        let Some(file_name) = abs_from.file_name().and_then(|n| n.to_str()) else {
+                            continue;
+                        };
+                        if !is_authority_go_filename(file_name) {
+                            continue;
+                        }
+                        if to.is_empty() {
+                            dir_map.insert(file_name.to_string(), None);
+                        } else {
+                            let to_path = std::path::PathBuf::from(to);
+                            let resolved_to = if to_path.is_absolute() {
+                                to_path
+                            } else {
+                                dir.join(to_path)
+                            };
+                            dir_map.insert(file_name.to_string(), Some(resolved_to));
+                        }
+                    }
+                }
+            }
+            self.overlays.insert(dir.to_path_buf(), dir_map);
+        }
+        Ok(self.overlays.get(dir).unwrap())
+    }
+
     fn ignored_go_files(
         &mut self,
         dir: &std::path::Path,
@@ -595,46 +800,58 @@ fn generate_one(
         .map(|p| p.to_path_buf())
         .unwrap_or_else(|| std::path::PathBuf::from("."));
     let mut pkg: Option<String> = None;
-    let mut siblings = std::fs::read_dir(&dir)
+    let mut sibling_sources = std::collections::BTreeMap::<String, std::path::PathBuf>::new();
+    for entry in std::fs::read_dir(&dir)
         .map_err(|e| format!("reading {}: {}", dir.display(), e))?
         .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().map(|x| x == "go").unwrap_or(false))
+    {
+        let p = entry.path();
+        let name = p.file_name().unwrap_or_default().to_string_lossy();
         // Generated .hy.go files join the production package. Go test files
         // may declare a separate <package>_test package and cannot choose it,
         // and pre-existing .hy.go outputs are generated artifacts (not
         // hand-written package authorities).
-        .filter(|p| {
-            let name = p.file_name().unwrap_or_default().to_string_lossy();
-            !name.ends_with("_test.go") && !name.ends_with(".hy.go")
-        })
-        .collect::<Vec<_>>();
-    siblings.sort();
-    if !siblings.is_empty() {
-        let ignored = tools.ignored_go_files(&dir)?;
-        siblings.retain(|p| {
-            !ignored.contains(p.file_name().unwrap_or_default().to_string_lossy().as_ref())
-        });
+        if is_authority_go_filename(&name) {
+            sibling_sources.insert(name.into_owned(), p);
+        }
     }
-    if siblings.is_empty() {
+    // Apply active Go -overlay replacements/deletions/additions before
+    // filtering by Go's build-constraint selection so package inference sees
+    // the same file contents that `go list` and `go build` see.
+    let overlay = tools.overlay_for_dir(&dir)?.clone();
+    for (name, replacement) in overlay {
+        match replacement {
+            None => {
+                sibling_sources.remove(&name);
+            }
+            Some(path) => {
+                sibling_sources.insert(name, path);
+            }
+        }
+    }
+    if !sibling_sources.is_empty() {
+        let ignored = tools.ignored_go_files(&dir)?;
+        sibling_sources.retain(|name, _| !ignored.contains(name));
+    }
+    if sibling_sources.is_empty() {
         return Err(format!(
             "{}: no non-test .go files beside it — the emitted file must join a Go package (HYB-E9002); add a non-test .go file with a `package <name>` clause first",
             hy.display()
         ));
     }
-    for go in &siblings {
-        let text = std::fs::read_to_string(go)
-            .map_err(|e| format!("reading {}: {}", go.display(), e))?;
-        if let Some(name) = extract_go_package_name(&text) {
+    for (name, read_path) in &sibling_sources {
+        let text = std::fs::read_to_string(read_path)
+            .map_err(|e| format!("reading {}: {}", read_path.display(), e))?;
+        if let Some(pkg_found) = extract_go_package_name(&text) {
             match &pkg {
-                None => pkg = Some(name),
-                Some(p) if p != &name => {
+                None => pkg = Some(pkg_found),
+                Some(p) if p != &pkg_found => {
                     return Err(format!(
                         "{}: sibling .go files disagree on the package ({} vs {} in {})",
                         hy.display(),
                         p,
-                        name,
-                        go.display()
+                        pkg_found,
+                        dir.join(name).display()
                     ));
                 }
                 _ => {}
@@ -2377,6 +2594,24 @@ mod tests {
             extract_go_package_name("package_not_keyword\n"),
             None
         );
+    }
+
+    #[test]
+    fn extract_go_overlay_flag_parses_single_double_dash_and_quoted_paths() {
+        assert_eq!(extract_go_overlay_flag("-p=2").unwrap(), None);
+        assert_eq!(
+            extract_go_overlay_flag("-p=2 -overlay=overlay.json").unwrap(),
+            Some("overlay.json".to_string())
+        );
+        assert_eq!(
+            extract_go_overlay_flag("--overlay='/tmp/my dir/overlay.json' -tags=foo").unwrap(),
+            Some("/tmp/my dir/overlay.json".to_string())
+        );
+        assert_eq!(
+            extract_go_overlay_flag("-overlay=first.json -overlay=second.json").unwrap(),
+            Some("second.json".to_string())
+        );
+        assert!(extract_go_overlay_flag("-overlay='unterminated").is_err());
     }
 
     #[test]
