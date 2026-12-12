@@ -197,6 +197,21 @@ pub(crate) fn package_result(pkg: &str, method: &str) -> TypeShape {
         ) => TypeShape::Unknown,
         ("errors", "new" | "wrap" | "New" | "Wrap") => TypeShape::ForeignOpaque("error".into()),
         ("errors", "is" | "Is") => TypeShape::Primitive,
+        ("bufio", "new_scanner" | "NewScanner") => {
+            TypeShape::ForeignOpaque("bufio.scanner".into())
+        }
+        ("bufio", "new_reader" | "new_reader_size" | "NewReader" | "NewReaderSize") => {
+            TypeShape::ForeignOpaque("bufio.reader".into())
+        }
+        ("bufio", "new_writer" | "new_writer_size" | "NewWriter" | "NewWriterSize") => {
+            TypeShape::ForeignOpaque("bufio.writer".into())
+        }
+        ("strings", "new_reader" | "NewReader") => {
+            TypeShape::ForeignOpaque("strings.reader".into())
+        }
+        ("bytes", "new_reader" | "NewReader" | "new_buffer" | "NewBuffer") => {
+            TypeShape::ForeignOpaque("bytes.buffer".into())
+        }
         ("json" | "encoding/json", "new_decoder" | "NewDecoder") => {
             TypeShape::ForeignOpaque("json.decoder".into())
         }
@@ -323,6 +338,25 @@ pub(crate) fn method_mode(recv_type: &str, method: &str) -> CallMode {
         ("flate2.writer", "write") => CallMode::Mutate,
         ("flate2.writer", "finish") => CallMode::Consume,
         _ => CallMode::Unknown,
+    }
+}
+
+/// The argument index a method call on a foreign receiver retains as internal
+/// storage (aliasing it to the receiver, joining their share groups).
+pub(crate) fn method_retained_arg(recv_type: &str, method: &str) -> Option<usize> {
+    match (recv_type, method) {
+        ("bufio.scanner" | "bufio.Scanner", "buffer" | "Buffer") => Some(0),
+        _ => None,
+    }
+}
+
+/// Whether a foreign method returns receiver-owned internal storage (so the
+/// returned slice/value aliases the receiver's internal buffer).
+pub(crate) fn method_returns_receiver_storage(recv_type: &str, method: &str) -> bool {
+    match (recv_type, method) {
+        ("bufio.writer" | "bufio.Writer", "available_buffer" | "AvailableBuffer") => true,
+        ("bufio.scanner" | "bufio.Scanner", "bytes" | "Bytes") => true,
+        _ => false,
     }
 }
 
