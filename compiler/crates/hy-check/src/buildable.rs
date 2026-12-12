@@ -4703,6 +4703,45 @@ impl<'a> Collector<'a> {
             }
         }
     }
+    /// #4179 — curated `httptest` (`net/http/httptest`) package: reject calls
+    /// on non-callable constants/types and enforce arity on curated functions
+    /// so emitted Go is buildable (Row 13 BUILDABLE, HYB-E1002).
+    fn check_httptest_package_call(&mut self, member: &str, args: &[CallArg], span: Span) {
+        if matches!(member, "server" | "response_recorder" | "default_remote_addr") {
+            self.emit_e1002(
+                span,
+                format!("cannot call `httptest.{member}`: `httptest.{member}` is a constant or type, not a function (HYB-E1002)"),
+                &format!("`httptest.{member}` is a package constant or type, not a callable function"),
+            );
+            return;
+        }
+
+        let expected_arity = match member {
+            "new_recorder" => Some(0),
+            "new_server" | "new_tls_server" | "new_unstarted_server" => Some(1),
+            "get" | "post" => Some(2),
+            "new_request" => Some(3),
+            _ => None,
+        };
+
+        if let Some(expected) = expected_arity {
+            if args.iter().any(|a| a.spread) {
+                self.emit_e1002(
+                    span,
+                    format!("cannot use `...` in call to non-variadic `httptest.{member}` (HYB-E1002)"),
+                    &format!("`httptest.{member}` does not accept variadic spread arguments"),
+                );
+            } else if args.len() != expected {
+                let noun = if expected == 1 { "argument" } else { "arguments" };
+                self.emit_e1002(
+                    span,
+                    format!("`httptest.{member}` takes {expected} {noun}, got {} (HYB-E1002)", args.len()),
+                    &format!("provide exactly {expected} {noun} to `httptest.{member}`"),
+                );
+            }
+        }
+    }
+
     fn emit_e1002(&mut self, span: Span, msg: String, note: &str) {
         self.diags.push(
             Diagnostic::error("HYB-E1002", self.path.clone(), span, msg)
@@ -8445,6 +8484,9 @@ impl<'a> Collector<'a> {
                     }
                     if pkg == "sync" && self.lookup_kind(pkg).is_none() {
                         self.check_sync_package_call(name.as_str(), args, span);
+                    }
+                    if pkg == "httptest" && self.lookup_kind(pkg).is_none() {
+                        self.check_httptest_package_call(name.as_str(), args, span);
                     }
                     if (pkg == "sha3" || pkg == "rust/sha3") && self.lookup_kind(pkg).is_none() {
                         self.check_sha3_package_call(name.as_str(), args, span);
