@@ -644,6 +644,9 @@ pub struct Emitter {
     package_name: String,
     binding_prefix: String,
     export_pub: bool,
+    /// Top-level `pub fn` names declared in this file that `emit_fn` exports
+    /// via `to_go_name` when `export_pub == true` (#4433).
+    exported_pub_fns: BTreeSet<String>,
     /// The current (non-main) fn's per-result RETURN texts when its results
     /// end in `error` — E3 propagates via `return <zeros…, err>`.
     cur_fn_error_returns: Option<Vec<String>>,
@@ -731,6 +734,7 @@ impl Emitter {
             package_name: "main".to_string(),
             binding_prefix: "hybrid.program".to_string(),
             export_pub: false,
+            exported_pub_fns: BTreeSet::new(),
             cur_fn_error_returns: None,
             closure_written: BTreeSet::new(),
             cur_fn_has_named_results: false,
@@ -959,6 +963,14 @@ impl Emitter {
                 (key, (value_count, err, kind, ptr_params))
             })
             .collect();
+        self.exported_pub_fns = if self.export_pub {
+            file.fns()
+                .filter(|f| f.is_pub && f.receiver.is_none() && !f.name.contains('.'))
+                .map(|f| f.name.clone())
+                .collect()
+        } else {
+            BTreeSet::new()
+        };
 
         // Pass 1: render every declaration into the body buffer, collecting
         // used packages as we go. Top-level decls separate with a blank line
