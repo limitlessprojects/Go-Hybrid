@@ -2,7 +2,7 @@
 
 use hy_syntax::*;
 
-use super::{to_go_name, BindingKind, EmitError, Emitter};
+use super::{to_go_name, BindingKind, EmitError, Emitter, FnShape};
 
 use super::expr::ATOM;
 use super::shapes::lookup_conversion;
@@ -1285,10 +1285,20 @@ impl Emitter {
 
     /// Binding hints from the defining values (see `BindingKind`).
     fn hint_from_values(&mut self, names: &[String], values: &[Expr]) {
-        let single_hint = if names.len() == 1 && values.len() == 1 && names[0] != "_" {
-            Some(self.binding_kind_of(&values[0]))
+        // Pairwise `m, n := map[..]{..}, 1`, or `m, err := load()`, where
+        // a user fn call yields its first two results' kinds (fn_shapes).
+        let kinds: Vec<BindingKind> = if names.len() == values.len() {
+            values.iter().map(|v| self.binding_kind_of(v)).collect()
+        } else if values.len() == 1 {
+            let mut kinds = vec![self.binding_kind_of(&values[0])];
+            if let (Expr::Call { callee, .. }, [_, _]) = (Self::peel_parens(&values[0]), names) {
+                if let Some((_, _, [_, Some(k)], _)) = self.user_fn_shape(callee) {
+                    kinds.push(*k);
+                }
+            }
+            kinds
         } else {
-            None
+            Vec::new()
         };
         let ptr_flags: Vec<bool> = if names.len() == values.len() {
             values.iter().map(|v| self.expr_is_pointer(v)).collect()
@@ -1296,10 +1306,12 @@ impl Emitter {
             Vec::new()
         };
         self.shadow_local_names(names);
-        if let Some(kind) = single_hint {
-            if kind != BindingKind::Plain {
-                self.bindings.insert(names[0].clone(), kind);
+        for (name, kind) in names.iter().zip(kinds) {
+            if name != "_" && kind != BindingKind::Plain {
+                self.bindings.insert(name.clone(), kind);
             }
+        }
+        if names.len() == 1 && values.len() == 1 && names[0] != "_" {
             if let Some(Expr::StructLit { ty: Some(t), .. }) = values.first() {
                 self.register_var_ty(&names[0], t);
             } else if let Some(sn) = self.user_struct_name_of(&values[0]).map(str::to_string) {
@@ -1311,6 +1323,33 @@ impl Emitter {
                 self.pointer_vars.insert(name.clone());
             }
         }
+    }
+
+    /// The declared shape of the user fn/method a callee names, if any.
+    fn user_fn_shape(&self, call: &Expr) -> Option<&FnShape> {
+        let callee_base = match Self::peel_parens(call) {
+            Expr::Index { base, .. } => Self::peel_parens(base),
+            other => other,
+        };
+        let fn_name = match callee_base {
+            Expr::Ident { name, .. } => Some(name.split('[').next().unwrap_or(name).to_string()),
+            Expr::Field { base, name, .. } => {
+                let head = name.split('[').next().unwrap_or(name);
+                if let Some(recv_sn) = self.user_struct_name_of(base) {
+                    Some(format!("{recv_sn}.{head}"))
+                } else if matches!(Self::peel_parens(base), Expr::Ident { .. })
+                    && !self.local_vars.contains(&Self::peel_parens(base).render())
+                {
+                    Some(format!("{}.{head}", Self::peel_parens(base).render()))
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
+        fn_name
+            .filter(|h| !self.local_vars.contains(h.as_str()))
+            .and_then(|h| self.fn_shapes.get(&h))
     }
 
     fn binding_kind_of(&self, e: &Expr) -> BindingKind {
@@ -1372,26 +1411,8 @@ impl Emitter {
         // binding resolves through the shape table (Batch I, corpus 13:
         // `s := summary(doc)?` — s.set normalizes like any rust-call
         // result).
-        let callee_base = match Self::peel_parens(call) {
-            Expr::Index { base, .. } => Self::peel_parens(base),
-            other => other,
-        };
-        let fn_name = match callee_base {
-            Expr::Ident { name, .. } => Some(name.split('[').next().unwrap_or(name).to_string()),
-            Expr::Field { base, name, .. } => {
-                let head = name.split('[').next().unwrap_or(name);
-                if let Some(recv_sn) = self.user_struct_name_of(base) {
-                    Some(format!("{recv_sn}.{head}"))
-                } else if matches!(Self::peel_parens(base), Expr::Ident { .. }) && !self.local_vars.contains(&Self::peel_parens(base).render()) {
-                    Some(format!("{}.{head}", Self::peel_parens(base).render()))
-                } else {
-                    None
-                }
-            }
-            _ => None,
-        };
-        if let Some(fn_head) = fn_name.as_deref().filter(|h| !self.local_vars.contains(*h)) {
-            if let Some((_, _, Some(kind), _)) = self.fn_shapes.get(fn_head) { return *kind; }
+        if let Some((_, _, [Some(kind), _], _)) = self.user_fn_shape(call) {
+            return *kind;
         }
         // make(chan …) → Chan (single-var range emits the value directly).
         // Only classify as Chan if the first argument is a channel type.
