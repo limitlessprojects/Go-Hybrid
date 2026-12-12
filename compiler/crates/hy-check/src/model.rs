@@ -713,6 +713,7 @@ pub(crate) struct Checker<'a> {
     pub const_values: HashMap<String, &'a Expr>,
     /// Known foreign package prefixes (imports ∪ the builtin table).
     pub packages: HashSet<String>,
+    pub boundary_packages: HashSet<String>,
     /// Package-scope names (issue #201-C): top-level fns / consts / structs
     /// share one namespace in Go — a second declaration of the same name is
     /// `X redeclared in this block`. Keyed by name, value = declaring kind.
@@ -766,6 +767,7 @@ impl<'a> Checker<'a> {
             consts: HashMap::new(),
             const_values: HashMap::new(),
             packages: HashSet::new(),
+            boundary_packages: HashSet::new(),
             pkg_names: HashMap::new(),
             methods: HashSet::new(),
             diags: Vec::new(),
