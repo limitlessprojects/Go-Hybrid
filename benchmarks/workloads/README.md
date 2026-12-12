@@ -42,9 +42,13 @@ percentiles from the same window means inline.
 ## Running
 
 ```bash
-./run.sh
+./run.sh                  # all three languages
+./run.sh --language go    # or rust / hybrid
 ```
 
 Output: one `workload p50=Xns p99=Yns mean=Zns n=N` line per twin, side by
 side. The Hybrid twins are also checker exercises at realistic scale — a
 workload that stops checking is a red build, not a benchmark.
+
+Use a single-language run to check one workload implementation on a machine
+without the other toolchains. It is not a three-way performance comparison.

@@ -96,6 +96,37 @@ output.chmod(0o755)
         trace = self.trace.read_text().splitlines()
         return result, trace
 
+    def test_single_language_does_not_require_other_toolchains(self):
+        expected = {
+            "go": ["go", "run wl-go"],
+            "rust": ["cargo", "run workloads"],
+            "hybrid": ["hyb check load", "hyb check alloc", "hyb build load",
+                       "run wl-hy-load", "hyb build alloc", "run wl-hy-alloc"],
+        }
+        for language, steps in expected.items():
+            with self.subTest(language=language):
+                self.trace.unlink(missing_ok=True)
+                result = subprocess.run(
+                    ["bash", str(self.runner), "--language", language],
+                    env=self.triplet_env(), cwd=self.root,
+                    capture_output=True, text=True, timeout=10,
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(self.trace.read_text().splitlines(), steps)
+                self.assertIn("single-language run", result.stdout)
+
+    def test_invalid_language_flag_fails_before_any_build(self):
+        for flags in (["--language"], ["--language", "java"],
+                      ["--language", "go", "output.csv"]):
+            with self.subTest(flags=flags):
+                self.trace.unlink(missing_ok=True)
+                result = subprocess.run(
+                    ["bash", str(self.runner), *flags], env=self.triplet_env(),
+                    cwd=self.root, capture_output=True, text=True, timeout=10,
+                )
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertFalse(self.trace.exists())
+
     def test_success_runs_both_hybrid_workloads(self):
         result, trace = self.run_triplet()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
