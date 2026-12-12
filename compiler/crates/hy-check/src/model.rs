@@ -265,7 +265,7 @@ pub(crate) struct FnState {
     >,
     /// Per-scope list of `FnLit` start `(line, col)` positions declared in
     /// that scope (used to snapshot block state right before `scope_pop`).
-    pub fnlit_scopes: Vec<Vec<(usize, usize)>>,
+    pub fnlit_scopes: Vec<Vec<((usize, usize), std::collections::HashSet<String>)>>,
     /// #111 form 4: a local closure binding -> the base paths its body may
     /// MUTATE (map insert/delete targets, transitively via calls it makes).
     /// Captured roots only (the closure's own params are excluded — they
@@ -331,10 +331,34 @@ impl FnState {
                 }
                 let snap_aliases = self.aliases.clone();
                 let snap_share = self.may_share.clone();
-                for pos in fnlits {
-                    self.closure_scoped_envs.entry(pos).or_insert_with(|| {
-                        (snap_env.clone(), snap_aliases.clone(), snap_share.clone())
-                    });
+                for (pos, shadowed) in fnlits {
+                    if let Some((s_env, s_aliases, s_share)) = self.closure_scoped_envs.get_mut(&pos) {
+                        for (k, v) in &snap_env {
+                            if !shadowed.contains(k) {
+                                s_env.insert(k.clone(), v.clone());
+                            }
+                        }
+                        for (k, v) in &snap_aliases {
+                            if !shadowed.contains(k) && !shadowed.contains(v) {
+                                s_aliases.insert(k.clone(), v.clone());
+                            }
+                        }
+                        for (k, peers) in &snap_share {
+                            if !shadowed.contains(k) {
+                                let entry = s_share.entry(k.clone()).or_default();
+                                for p in peers {
+                                    if !shadowed.contains(p) {
+                                        entry.insert(p.clone());
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        self.closure_scoped_envs.insert(
+                            pos,
+                            (snap_env.clone(), snap_aliases.clone(), snap_share.clone()),
+                        );
+                    }
                 }
             }
         }
