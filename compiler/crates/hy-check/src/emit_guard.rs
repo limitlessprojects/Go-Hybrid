@@ -934,6 +934,26 @@ impl<'a> Checker<'a> {
         self.pkg_names.insert(name.to_string(), kind);
     }
 
+    /// `type point = pt` with a non-generic local `struct pt`: Go accepts
+    /// `func (p point) m()` and the method joins `pt`'s method set, so the
+    /// receiver's key is `pt`. Other alias targets (primitive, foreign,
+    /// instantiated generic, and — a known gap Go accepts — a pointer
+    /// alias like `type pp = *pt`) yield None and stay invalid receivers.
+    pub(crate) fn receiver_alias_struct(&self, ty: &TypeExpr) -> Option<String> {
+        match (ty, self.resolve_type_alias(ty)) {
+            (TypeExpr::Named { name: a, .. }, TypeExpr::Named { name, .. })
+                if self.type_aliases.contains_key(a)
+                    && self
+                        .struct_type_params
+                        .get(&name)
+                        .is_some_and(Vec::is_empty) =>
+            {
+                Some(name)
+            }
+            _ => None,
+        }
+    }
+
     /// Register a method: validate the receiver (issue #201-D) and
     /// detect duplicate methods on the same receiver type (issue #201-C).
     pub(crate) fn declare_method(&mut self, f: &FnDecl) {
@@ -945,6 +965,7 @@ impl<'a> Checker<'a> {
         } else {
             r.ty.render()
         };
+        let alias_struct = self.receiver_alias_struct(&r.ty);
         // -- D: receiver validity (Go: `invalid receiver type …`) --
         let recv_problem: Option<&'static str> = match &r.ty {
             // The parser absorbs one `*` into `is_pointer`; a stored
@@ -952,7 +973,9 @@ impl<'a> Checker<'a> {
             TypeExpr::Pointer { .. } => {
                 Some("a pointer receiver may point at most one level (`**T` is not a Go receiver)")
             }
-            TypeExpr::Named { name, .. } if self.type_aliases.contains_key(name) => {
+            TypeExpr::Named { name, .. }
+                if self.type_aliases.contains_key(name) && alias_struct.is_none() =>
+            {
                 Some("a method receiver must be a defined (named) type, not a type alias")
             }
             TypeExpr::Named { name, .. }
@@ -993,7 +1016,8 @@ impl<'a> Checker<'a> {
             );
         }
         // -- C: method-set duplication (`method box.get already declared`) --
-        let base = Self::base_named_type(&r.ty)
+        let base = alias_struct
+            .or_else(|| Self::base_named_type(&r.ty))
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| r.ty.render());
         if !self.methods.insert((base.clone(), f.name.clone())) {
