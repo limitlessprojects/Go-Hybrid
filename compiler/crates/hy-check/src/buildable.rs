@@ -798,6 +798,11 @@ struct Collector<'a> {
     /// element type, so only untyped literals OUTSIDE these slots take their
     /// type from their first item (`infer_slice_head`).
     elided_slots: HashSet<*const Expr>,
+    /// `callee` pointers (after peeling parens) of unshadowed `httptest.get`
+    /// or `httptest.post` calls standing directly inside a valid two-target
+    /// `?` declaration or assignment (`code, body := httptest.get(...)?` /
+    /// `code, body = httptest.get(...)?`).
+    httptest_try_bound_calls: HashSet<*const Expr>,
 }
 
 /// Entry point: `check_file` calls this once per file (after the per-fn
@@ -830,6 +835,7 @@ pub(crate) fn check_buildable(ck: &mut Checker<'_>) {
             diags: Vec::new(),
             path: ck.path.clone(),
             elided_slots: HashSet::new(),
+            httptest_try_bound_calls: HashSet::new(),
         };
         for d in &file.decls {
             if let Decl::Const(cd) = d {
@@ -2091,6 +2097,17 @@ impl<'a> Collector<'a> {
         if let Some(t) = &l.ty {
             self.ty(t);
         }
+        // Row 13 (`httptest.get` / `httptest.post`): only `code, body := ...?` and
+        // `let code, body = ...?` (two targets, untyped, direct `?`) lower cleanly.
+        if matches!(l.kind, LocalKind::Define | LocalKind::Let)
+            && l.ty.is_none()
+            && l.names.len() == 2
+            && l.values.len() == 1
+        {
+            if let Some(callee_ptr) = self.httptest_try_call_ptr(&l.values[0]) {
+                self.httptest_try_bound_calls.insert(callee_ptr);
+            }
+        }
         // RHS first: `x := x` reads the OUTER `x` (Go's scoping).
         for v in &l.values {
             self.expr(v);
@@ -2457,6 +2474,13 @@ impl<'a> Collector<'a> {
                 values,
                 span,
             } => {
+                // Row 13 (`httptest.get` / `httptest.post`): permit two-target
+                // re-assignment with `?` (`code, body = httptest.get(h, p)?`).
+                if *op == AssignOp::Assign && targets.len() == 2 && values.len() == 1 {
+                    if let Some(callee_ptr) = self.httptest_try_call_ptr(&values[0]) {
+                        self.httptest_try_bound_calls.insert(callee_ptr);
+                    }
+                }
                 for t in targets {
                     // #2199: a store whose target is a TYPE NAME cannot build.
                     // The annotated-store spelling `n T = v` parses as the
@@ -8062,6 +8086,28 @@ impl<'a> Collector<'a> {
         }
     }
 
+    /// Returns the unwrapped `Expr::Field` callee pointer when `value` is an
+    /// unshadowed `httptest.get(...)` / `httptest.post(...)` call wrapped
+    /// directly in `?` (`Expr::Try`), peeling outer parentheses.
+    fn httptest_try_call_ptr(&self, value: &Expr) -> Option<*const Expr> {
+        if let Expr::Try { operand, .. } = unwrap_parens(value) {
+            if let Expr::Call { callee, .. } = unwrap_parens(operand) {
+                let bare = unwrap_parens(callee);
+                if let Expr::Field { base, name, .. } = bare {
+                    if let Expr::Ident { name: pkg, .. } = unwrap_parens(base) {
+                        if pkg == "httptest"
+                            && !self.is_pkg_symbol_shadowed(pkg)
+                            && matches!(name.as_str(), "get" | "post")
+                        {
+                            return Some(bare as *const Expr);
+                        }
+                    }
+                }
+            }
+        }
+        None
+    }
+
     /// Family D1 & Family E (#425): non-function call check + binding-shaped builtin arg checks.
     fn check_call_operands(&mut self, callee: &Expr, args: &[CallArg], span: Span) {
         let bare = unwrap_parens(callee);
@@ -8280,9 +8326,31 @@ impl<'a> Collector<'a> {
                         }
                     }
                     if pkg == "httptest"
-                        && self.lookup_kind(pkg).is_none()
+                        && !self.is_pkg_symbol_shadowed(pkg)
                         && matches!(name.as_str(), "get" | "post")
                     {
+                        if args.iter().any(|a| a.spread) || args.len() != 2 {
+                            self.emit_e1002(
+                                span,
+                                format!(
+                                    "`httptest.{}` requires exactly two arguments `(handler, path)` (HYB-E1002)",
+                                    name
+                                ),
+                                "pass the HTTP handler and request path directly without `...` spread: `code, body := httptest.get(mux, \"/path\")?`",
+                            );
+                        } else if !self
+                            .httptest_try_bound_calls
+                            .contains(&(bare as *const Expr))
+                        {
+                            self.emit_e1002(
+                                span,
+                                format!(
+                                    "`httptest.{}` must be bound to two targets with `?` as `code, body := httptest.{}(handler, path)?` or `code, body = httptest.{}(handler, path)?` (HYB-E1002)",
+                                    name, name, name
+                                ),
+                                "`httptest.get` and `httptest.post` are Hybrid smoke-test composites rather than Go `net/http/httptest` functions; bind `(code, body)` with `?` (or `let code, body = ...?`)",
+                            );
+                        }
                         if self.is_pkg_symbol_shadowed("strings") {
                             self.emit_e1002(
                                 span,

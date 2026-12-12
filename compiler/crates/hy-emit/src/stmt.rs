@@ -1152,24 +1152,14 @@ impl Emitter {
         //     httptest.get(mux, path)?` expands to the in-process recorder
         //     dance. The only error source is NewRequest; the `?` shape
         //     (E6 main closure vs E11 handler) governs its propagation. ---
-        if let Expr::Call {
-            callee,
-            args,
-            span: _,
-        } = Self::peel_parens(call)
-        {
-            if let Expr::Field {
-                base,
-                name,
-                span: _,
-            } = Self::peel_parens(callee)
-            {
-                if let Expr::Ident { name: pkg, .. } = Self::peel_parens(base) {
-                    if self.is_unshadowed_pkg_root(pkg) && *pkg == "httptest" && (*name == "get" || *name == "post") {
-                        self.hoist_tries_call(callee, args)?; return self.emit_httptest_get(l, args, name);
-                    }
-                }
-            }
+        if let Some((callee, verb, args)) = self.as_httptest_smoke_call(call) {
+            Self::validate_httptest_smoke(args, verb, l.names.len(), true)?;
+            self.hoist_tries_call(callee, args)?;
+            let targets = l.names.join(", ");
+            self.emit_httptest_smoke_recorder(args, verb, &targets, ":=")?;
+            // The recorder path carries no error — hints ride on the handler.
+            self.shadow_local_names(&l.names);
+            return Ok(());
         }
 
         // --- E11 handler contract: `?` inside a closure converting to a
@@ -1228,23 +1218,60 @@ impl Emitter {
     /// mux.ServeHTTP(hyRec0, hyReq0)
     /// code, body := hyRec0.Code, hyRec0.Body.String()
     /// ```
-    fn emit_httptest_get(
-        &mut self,
-        l: &LocalDecl,
+    /// Matches an unshadowed `httptest.get(...)` or `httptest.post(...)` call,
+    /// returning `(callee, verb, args)` when present.
+    fn as_httptest_smoke_call<'a>(
+        &self,
+        expr: &'a Expr,
+    ) -> Option<(&'a Expr, &'a str, &'a [CallArg])> {
+        if let Expr::Call { callee, args, .. } = Self::peel_parens(expr) {
+            if let Expr::Field { base, name, .. } = Self::peel_parens(callee) {
+                if let Expr::Ident { name: pkg, .. } = Self::peel_parens(base) {
+                    if self.is_unshadowed_pkg_root(pkg)
+                        && *pkg == "httptest"
+                        && (*name == "get" || *name == "post")
+                    {
+                        return Some((callee, name.as_str(), args.as_slice()));
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// Validates arity, no spread arguments, and exact two-target shape for
+    /// `httptest.get/post`.
+    fn validate_httptest_smoke(
         args: &[CallArg],
         verb: &str,
+        target_len: usize,
+        is_decl: bool,
     ) -> Result<(), EmitError> {
-        if args.len() != 2 {
+        if args.len() != 2 || args.iter().any(|a| a.spread) {
             return Err(EmitError::unsupported(format!(
                 "httptest.{} takes (handler, path)",
                 verb
             )));
         }
-        if l.names.len() != 2 {
-            return Err(EmitError::unsupported(
-                "httptest.get/post binds exactly two names: `code, body := httptest.get(…)?`",
-            ));
+        if target_len != 2 {
+            return Err(EmitError::unsupported(if is_decl {
+                "httptest.get/post binds exactly two names: `code, body := httptest.get(…)?`"
+            } else {
+                "httptest.get/post binds exactly two targets: `code, body = httptest.get(…)?`"
+            }));
         }
+        Ok(())
+    }
+
+    /// Emits the in-process `http.NewRequest` + `httptest.NewRecorder` +
+    /// `strings.TrimSuffix` smoke sequence for either `:=` or `=` bindings.
+    fn emit_httptest_smoke_recorder(
+        &mut self,
+        args: &[CallArg],
+        verb: &str,
+        target_list: &str,
+        op: &str,
+    ) -> Result<(), EmitError> {
         let handler = self.emit_expr(&args[0].value, ATOM)?;
         let path = self.emit_expr(&args[1].value, 0)?;
         let req = self.next_temp("hyReq");
@@ -1273,13 +1300,12 @@ impl Emitter {
         // payload). One TrimSuffix — deterministic, never a regexp.
         self.use_package("strings");
         self.push(&format!(
-            "{} := {}.Code, strings.TrimSuffix({}.Body.String(), \"\\n\")",
-            l.names.join(", "),
+            "{} {} {}.Code, strings.TrimSuffix({}.Body.String(), \"\\n\")",
+            target_list,
+            op,
             rec,
             rec
         ));
-        // The recorder path carries no error — hints ride on the handler.
-        self.shadow_local_names(&l.names);
         Ok(())
     }
 
@@ -1474,6 +1500,38 @@ impl Emitter {
         values: &[Expr],
         rest: &[Stmt],
     ) -> Result<(), EmitError> {
+        // --- the httptest composite (Batch E) in assignment form:
+        //     `code, body = httptest.get(mux, path)?` reuses existing bindings
+        //     (for example across sequential requests) and expands to the same
+        //     in-process recorder dance as `:=`. ---
+        if op == AssignOp::Assign && values.len() == 1 {
+            if let Expr::Try { operand, .. } = Self::peel_parens(&values[0]) {
+                if let Some((callee, verb, args)) = self.as_httptest_smoke_call(operand) {
+                    Self::validate_httptest_smoke(args, verb, targets.len(), false)?;
+                    for t in targets {
+                        self.hoist_tries_place(t, true)?;
+                    }
+                    self.hoist_tries_call(callee, args)?;
+                    let ts: Vec<String> = targets
+                        .iter()
+                        .map(|t| self.emit_place(t))
+                        .collect::<Result<Vec<_>, _>>()?;
+                    for t in targets {
+                        if let PlaceKind::Ident(name) = &t.kind {
+                            if name != "_" {
+                                self.flush_loan_for_name(name);
+                                self.pointer_vars.remove(name);
+                                self.loan_aliases.remove(name);
+                                for aliases in self.loan_aliases.values_mut() {
+                                    aliases.remove(name);
+                                }
+                            }
+                        }
+                    }
+                    return self.emit_httptest_smoke_recorder(args, verb, &ts.join(", "), "=");
+                }
+            }
+        }
         // `x = &m[k]` / `x = &s.field` — the O8 map-slot loan (single or parallel).
         // Go cannot take a map-index address; the ownership model's answer (O9: Go-heap
         // reads are copies) lowers to copy-read now + store-back at the loan's last use
