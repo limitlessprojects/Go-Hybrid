@@ -726,8 +726,8 @@ impl<'a> Checker<'a> {
     fn emit_a3_if_live(&mut self, st: &FnState, path: &str, span: Span, idx: usize, verb: &str) {
         let Some(loan) = st.loans.iter().find(|l| {
             let eff_last = self.effective_loan_last(st, l);
-            matches!(&l.target, LoanTarget::MapSlot { path: p, .. }
-                if a3_paths_conflict(st, p, path))
+            matches!(&l.target, LoanTarget::MapSlot { binding, path: p, .. }
+                if path_root(path) != binding && a3_paths_conflict(st, p, path))
                 && l.created <= idx
                 && idx <= eff_last
         }) else {
@@ -4641,7 +4641,7 @@ impl<'a> Checker<'a> {
     /// Extend call-scoped borrow loans opened by the calls inside `value`
     /// to the last use of the view binding `name` (the A2 non-lexical
     /// window for define-stored element views).
-    fn extend_call_loans_to_view(&self, st: &mut FnState, value: &Expr, name: &str, idx: usize) {
+    pub(crate) fn extend_call_loans_to_view(&self, st: &mut FnState, value: &Expr, name: &str, idx: usize) {
         let view_last = st.last_use.get(name).copied().unwrap_or(idx).max(idx);
         let mut calls = Vec::new();
         walk::expr_calls(value, &mut calls);
