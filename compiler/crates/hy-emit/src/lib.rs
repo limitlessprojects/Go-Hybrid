@@ -1841,8 +1841,15 @@ impl Emitter {
 
     /// The conversion-target key of a result type (`http.handler`), if the
     /// type IS one — `return fn(…)` wrapping (Batch E).
+    ///
+    /// #5165: a local type alias (`type handler = http.handler`) must be
+    /// resolved first. Without this the lookup ran on the *alias* name, found
+    /// no entry in `CONVERSIONS`, and returned `None` — so `return fn(…)` in a
+    /// `handler`-returning function emitted a bare `func` and `go build` failed
+    /// with "does not implement http.Handler (missing method ServeHTTP)".
     fn result_conv_key(&self, t: &TypeExpr) -> Option<&'static str> {
-        let name = match t {
+        let resolved = self.n5_resolve_alias(t);
+        let name = match &resolved {
             TypeExpr::Named { name, .. } => name.as_str(),
             _ => return None,
         };
