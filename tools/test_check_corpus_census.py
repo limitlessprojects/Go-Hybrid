@@ -9,6 +9,8 @@ STATUS.md is deliberately outside the surface list (supervisor-only file in
 this pipeline), so no drift test exists for it.
 """
 import importlib.util
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -187,6 +189,27 @@ class FailClosedTests(_ProblemsMixin, unittest.TestCase):
         self.assertEqual(total, 0)
         self.assertTrue(problems)
         self.assertIn("no corpus directory", problems[0])
+
+    def test_unreadable_inputs_name_the_file_and_exit_as_misuse(self):
+        for rel in ("README.md", "tests/checker-corpus/README.md", "Makefile"):
+            with self.subTest(rel=rel):
+                tmp, root = make_tree(consistent_tree())
+                self.addCleanup(tmp.cleanup)
+                path = root / rel
+                if rel == "Makefile":
+                    path.unlink()
+                    path.mkdir()
+                else:
+                    path.write_bytes(b"bad\xff")
+                script = root / "tools/check_corpus_census.py"
+                script.parent.mkdir()
+                script.write_bytes(SCRIPT.read_bytes())
+                result = subprocess.run([sys.executable, str(script)], capture_output=True,
+                                        text=True, encoding="utf-8", errors="replace")
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn(str(Path(rel)), result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
+                self.assertEqual(result.stdout, "")
 
     def test_empty_corpus_refuses_to_certify(self):
         tmp, root = make_tree({"tests/checker-corpus/.keep": ""})
