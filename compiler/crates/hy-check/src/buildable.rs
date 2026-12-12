@@ -8994,6 +8994,29 @@ impl<'a> Collector<'a> {
                 || self.ck.type_aliases.contains_key(ident_name.as_str())
                 || self.ck.struct_type_params.contains_key(ident_name.as_str())
             {
+                // #5198: the selector rule applies to TYPE names that carry
+                // members. An imported package root is a member lookup resolved
+                // elsewhere (`fmt.println`), an enum name legitimately selects a
+                // variant (`color.red`), and a name bound to a value in scope is
+                // an ordinary field selector -- none of those may be refused
+                // here. `method_expr_decl` answers None for all of them as well
+                // as for "no such declaration", so each is excluded explicitly.
+                let type_with_members = self.ck.structs.contains_key(ident_name.as_str())
+                    || self.ck.type_aliases.contains_key(ident_name.as_str());
+                if type_with_members && !self.is_imported_pkg_root(ident_name) {
+                    let shadowed_by_value = self.lookup_kind(ident_name).is_some()
+                        || self.scopes.iter().any(|s| s.contains_key(ident_name));
+                    if !shadowed_by_value && self.method_expr_decl(base, name).is_none() {
+                        self.emit_e1002(
+                            span,
+                            format!(
+                                "{}.{} undefined (type {} has no field or method {}) (HYB-E1002)",
+                                ident_name, name, ident_name, name
+                            ),
+                            "a selector on a type name must refer to a declared method or associated function",
+                        );
+                    }
+                }
                 return;
             }
         }
