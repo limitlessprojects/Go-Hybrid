@@ -9017,13 +9017,19 @@ impl<'a> Collector<'a> {
             return;
         }
 
-        let has_field = self.struct_field_kind(bk, name).is_some();
+        let multi_ptr = matches!(bk, OpKind::Pointer(inner) if matches!(&**inner, OpKind::Pointer(_)));
+        let has_field = !multi_ptr && self.struct_field_kind(bk, name).is_some();
         let sn_opt = self.struct_base_name(bk);
-        let has_method = sn_opt
-            .as_ref()
-            .is_some_and(|sn| self.ck.method_decls.contains_key(&(sn.clone(), name.to_string())));
+        let has_method = !multi_ptr
+            && sn_opt
+                .as_ref()
+                .is_some_and(|sn| self.ck.method_decls.contains_key(&(sn.clone(), name.to_string())));
 
-        let is_struct_like = matches!(bk, OpKind::Struct(_) | OpKind::Pointer(_));
+        let is_struct_like = match bk {
+            OpKind::Struct(_) => true,
+            OpKind::Pointer(inner) => matches!(&**inner, OpKind::Struct(_)),
+            _ => false,
+        };
         let struct_known = if is_struct_like {
             sn_opt.as_ref().is_some_and(|sn| self.ck.structs.contains_key(sn))
         } else {
