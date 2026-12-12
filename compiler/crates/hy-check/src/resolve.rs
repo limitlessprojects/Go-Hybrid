@@ -99,6 +99,12 @@ impl<'a> Scan<'a> {
         // single-ident index expressions before `(`) into `Expr::Ident`
         // (`id[int](42)` -> `Ident("id[int]")`, `m[k](42)` -> `Ident("m[k]")`).
         if let Some((head, rest)) = name.split_once('[') {
+            // A bracketed name is a generic instantiation (`id[int](42)`) or an
+            // index expression folded into an Ident; either way the head is what
+            // has to resolve, and it resolves the same way an unbracketed name
+            // does. Do NOT consult `local_decls` here: it holds every name the
+            // file declares (file-level `fn`s included), so excluding it makes a
+            // declared generic function fall through to the diagnostic.
             if self.allowed.contains(head) {
                 if let Some(inside) = rest.strip_suffix(']') {
                     self.run_bracketed_type_args(inside, span, true);
@@ -254,6 +260,9 @@ impl<'a> Scan<'a> {
                             // builtin packages (`option`) and locally declared
                             // enums pass (issue #4068 — 2-segment patterns
                             // were skipped entirely).
+                            //
+                            // P0 FIX (issue #2913): check the root segment first.
+                            self.ident(&segments[0], arm_span);
                             self.check_type_name(&segments.join("."), arm_span);
                         }
                         if let Some(b) = binding {
@@ -394,6 +403,9 @@ impl<'a> Scan<'a> {
             Expr::Field { base, name, span } => {
                 let unwrapped = crate::model::unwrap_parens(base);
                 if let Expr::Ident { name: root, .. } = unwrapped {
+                    if root.contains('[') {
+                        self.ident(root, *span);
+                    }
                     if !self.local_decls.contains(root) {
                         if self.uncurated_imports.contains(root)
                             || crate::foreign::is_uncurated_go_stdlib_root(root)
@@ -730,7 +742,9 @@ fn collect_file_decl_names(file: &hy_syntax::File) -> HashSet<String> {
                 s.insert(a.name.clone());
             }
             Decl::Fn(f) => {
-                s.insert(f.name.clone());
+                if f.receiver.is_none() {
+                    s.insert(f.name.clone());
+                }
             }
             Decl::Import { .. } | Decl::Const(_) => {}
         }
@@ -765,7 +779,9 @@ fn collect_file_tables(file: &hy_syntax::File) -> HashSet<String> {
                 s.insert(a.name.clone());
             }
             Decl::Fn(f) => {
-                s.insert(f.name.clone());
+                if f.receiver.is_none() {
+                    s.insert(f.name.clone());
+                }
             }
         }
     }
@@ -793,7 +809,9 @@ fn collect_file_local_decls(file: &hy_syntax::File) -> HashSet<String> {
                 s.insert(a.name.clone());
             }
             Decl::Fn(f) => {
-                s.insert(f.name.clone());
+                if f.receiver.is_none() {
+                    s.insert(f.name.clone());
+                }
             }
         }
     }
@@ -882,7 +900,9 @@ fn collect_non_const_decls(file: &hy_syntax::File) -> HashSet<String> {
                 s.insert(a.name.clone());
             }
             Decl::Fn(f) => {
-                s.insert(f.name.clone());
+                if f.receiver.is_none() {
+                    s.insert(f.name.clone());
+                }
             }
             Decl::Import { .. } | Decl::Const(_) => {}
         }
