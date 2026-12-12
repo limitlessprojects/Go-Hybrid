@@ -269,6 +269,18 @@ impl ChannelLivenessChecker {
                             *span,
                             format!("use of moved linear capability '{}'", cap),
                         ));
+                    } else if let Some(p_idx) = self.cap_to_pipe.get(&cap) {
+                        let p = &self.pipes_all[*p_idx];
+                        if p.rx == cap {
+                            self.diags.push(Diagnostic::error(
+                                "HYB-E3001",
+                                &self.file_path,
+                                *span,
+                                format!("invalid operation: cannot send to receive-only linear capability '{}'", cap),
+                            ));
+                        } else {
+                            self.mark_tx_active(&cap);
+                        }
                     }
                 }
                 self.check_expr(value);
@@ -285,8 +297,18 @@ impl ChannelLivenessChecker {
                                         arm.body.span,
                                         format!("use of moved linear capability '{}'", cap),
                                     ));
-                                } else {
-                                    self.mark_rx_active(&cap);
+                                } else if let Some(p_idx) = self.cap_to_pipe.get(&cap) {
+                                    let p = &self.pipes_all[*p_idx];
+                                    if p.tx == cap {
+                                        self.diags.push(Diagnostic::error(
+                                            "HYB-E3001",
+                                            &self.file_path,
+                                            arm.body.span,
+                                            format!("invalid operation: cannot receive from send-only linear capability '{}'", cap),
+                                        ));
+                                    } else {
+                                        self.mark_rx_active(&cap);
+                                    }
                                 }
                             }
                         }
@@ -299,6 +321,18 @@ impl ChannelLivenessChecker {
                                         arm.body.span,
                                         format!("use of moved linear capability '{}'", cap),
                                     ));
+                                } else if let Some(p_idx) = self.cap_to_pipe.get(&cap) {
+                                    let p = &self.pipes_all[*p_idx];
+                                    if p.rx == cap {
+                                        self.diags.push(Diagnostic::error(
+                                            "HYB-E3001",
+                                            &self.file_path,
+                                            arm.body.span,
+                                            format!("invalid operation: cannot send to receive-only linear capability '{}'", cap),
+                                        ));
+                                    } else {
+                                        self.mark_tx_active(&cap);
+                                    }
                                 }
                             }
                             self.check_expr(value);
@@ -418,16 +452,64 @@ impl ChannelLivenessChecker {
 
                         match name.as_str() {
                             "close" => {
-                                self.mark_tx_closed(&cap);
+                                if let Some(p_idx) = self.cap_to_pipe.get(&cap) {
+                                    let p = &self.pipes_all[*p_idx];
+                                    if p.rx == cap {
+                                        self.diags.push(Diagnostic::error(
+                                            "HYB-E3001",
+                                            &self.file_path,
+                                            *span,
+                                            format!("invalid operation: cannot close receive-only linear capability '{}'", cap),
+                                        ));
+                                    } else {
+                                        self.mark_tx_closed(&cap);
+                                    }
+                                }
                             }
                             "drain" => {
-                                self.mark_rx_drained(&cap);
+                                if let Some(p_idx) = self.cap_to_pipe.get(&cap) {
+                                    let p = &self.pipes_all[*p_idx];
+                                    if p.tx == cap {
+                                        self.diags.push(Diagnostic::error(
+                                            "HYB-E3001",
+                                            &self.file_path,
+                                            *span,
+                                            format!("invalid operation: cannot drain send-only linear capability '{}'", cap),
+                                        ));
+                                    } else {
+                                        self.mark_rx_drained(&cap);
+                                    }
+                                }
                             }
                             "send" => {
-                                self.mark_tx_active(&cap);
+                                if let Some(p_idx) = self.cap_to_pipe.get(&cap) {
+                                    let p = &self.pipes_all[*p_idx];
+                                    if p.rx == cap {
+                                        self.diags.push(Diagnostic::error(
+                                            "HYB-E3001",
+                                            &self.file_path,
+                                            *span,
+                                            format!("invalid operation: cannot send to receive-only linear capability '{}'", cap),
+                                        ));
+                                    } else {
+                                        self.mark_tx_active(&cap);
+                                    }
+                                }
                             }
                             "recv" => {
-                                self.mark_rx_active(&cap);
+                                if let Some(p_idx) = self.cap_to_pipe.get(&cap) {
+                                    let p = &self.pipes_all[*p_idx];
+                                    if p.tx == cap {
+                                        self.diags.push(Diagnostic::error(
+                                            "HYB-E3001",
+                                            &self.file_path,
+                                            *span,
+                                            format!("invalid operation: cannot receive from send-only linear capability '{}'", cap),
+                                        ));
+                                    } else {
+                                        self.mark_rx_active(&cap);
+                                    }
+                                }
                             }
                             _ => {}
                         }
@@ -454,8 +536,18 @@ impl ChannelLivenessChecker {
                             *span,
                             format!("use of moved linear capability '{}'", cap),
                         ));
-                    } else {
-                        self.mark_rx_active(&cap);
+                    } else if let Some(p_idx) = self.cap_to_pipe.get(&cap) {
+                        let p = &self.pipes_all[*p_idx];
+                        if p.tx == cap {
+                            self.diags.push(Diagnostic::error(
+                                "HYB-E3001",
+                                &self.file_path,
+                                *span,
+                                format!("invalid operation: cannot receive from send-only linear capability '{}'", cap),
+                            ));
+                        } else {
+                            self.mark_rx_active(&cap);
+                        }
                     }
                 }
             }
