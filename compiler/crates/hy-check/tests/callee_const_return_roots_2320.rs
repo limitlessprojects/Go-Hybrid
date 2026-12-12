@@ -324,7 +324,11 @@ fn worker(m map[string]int, done chan int) {
 }
 
 fn main() {
-    buf := strings.builder()
+    // `strings.builder` is a type in the curated surface, not a callable:
+    // issue_bytes_strings_foreign_surface.rs pins the `var sb strings.builder`
+    // declaration form and foreign.rs lists it among the blessed types, so a
+    // call `strings.builder()` was never legal Hybrid. #4184 now says so.
+    var buf strings.builder
     buf.write_string(\"x\")
     m := map[string]int{\"a\": 1}
     done := make(chan int, 1)
