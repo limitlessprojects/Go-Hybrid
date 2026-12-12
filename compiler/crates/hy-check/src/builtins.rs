@@ -737,6 +737,55 @@ impl<'a> Checker<'a> {
         );
     }
 
+    /// O5.3 (issue #4565, Dual-Polarity Foreign Escape Freeze): the READ-only
+    /// mirror of `check_escape_site`. When a closure that only READS captured
+    /// `may_share` bindings is passed to a foreign Go call, the closure may
+    /// run on a Go goroutine forever — so the enclosing function's LATER
+    /// writes to those captures (or an alias/may-share peer, or a field/index
+    /// projection through them) are a real Read/Write race: HYB-E3014.
+    ///
+    /// The frozen roots are recorded on `st.escape_frozen` (a `FnState` field)
+    /// and enforced by the statement-level check in `check_stmt_escape_freeze`
+    /// (Pass B) — this hook only records; the freeze fires at the write site.
+    /// `writes` marks the escaped closure as ALSO writing a captured binding
+    /// (HYB-E3013's polarity — recorded so the write check stays quiet, the
+    /// escape site already reported). `ops` are the statement's `move`
+    /// operands: a moved value owned by Go cannot be written afterwards.
+    fn record_escape_freeze_reads(
+        &mut self,
+        st: &mut FnState,
+        args: &[hy_syntax::CallArg],
+        writes: bool,
+        ops: &[(&Expr, Span)],
+    ) {
+        let freeze = |st: &mut FnState, name: &str| {
+            if name == "_" {
+                return;
+            }
+            st.escape_frozen.insert(name.to_string());
+            let peers = st.share_group(name);
+            for p in peers.iter() {
+                st.escape_frozen.insert(p.clone());
+            }
+            if writes {
+                st.closure_freeze_escapes.insert(name.to_string());
+                for p in peers.iter() {
+                    st.closure_freeze_escapes.insert(p.clone());
+                }
+            }
+        };
+        for a in args {
+            for c in self.arg_closure_captured_reads(st, &a.value) {
+                freeze(st, &c.name);
+            }
+        }
+        for (op, _) in ops {
+            if let Expr::Ident { name, .. } = op {
+                freeze(st, name);
+            }
+        }
+    }
+
     fn is_foreign_escape_callee(&self, st: &FnState, callee: &Expr) -> bool {
         let Expr::Field { base, .. } = unwrap_parens(callee) else {
             return false;
@@ -758,6 +807,220 @@ impl<'a> Checker<'a> {
             return self.packages.contains(ty.split('.').next().unwrap_or(""));
         }
         false
+    }
+
+    /// O5.3 (issue #4565): does any argument of the escape call carry a
+    /// closure that WRITES a captured binding (HYB-E3013's polarity)? The
+    /// write form is already rejected at the escape site, so the freeze
+    /// record marks those roots read-race-reported and the later write check
+    /// stays quiet instead of double-reporting.
+    fn arg_closure_captured_write_at(&self, st: &FnState, args: &[hy_syntax::CallArg]) -> Option<String> {
+        args.iter().find_map(|a| self.arg_closure_captured_write(st, &a.value))
+    }
+
+    /// O5.3 (issue #4565): the captured `may_share` bindings an escaped
+    /// closure argument READS (a named closure binding resolves through
+    /// `closure_defs`, mirroring `arg_closure_captured_write`). Only the
+    /// top-level closure is walked — a nested closure's captures are
+    /// recorded by its own escape site when it escapes.
+    fn arg_closure_captured_reads(&self, st: &FnState, arg: &Expr) -> Vec<Captured> {
+        match unwrap_parens_and_move(arg) {
+            Expr::FnLit {
+                params,
+                results,
+                body,
+                ..
+            } => self.closure_capture_reads(st, params, results, body),
+            Expr::Ident { name, .. } => {
+                let resolved = crate::freeze::resolve_alias(st, name);
+                if let Some((params, results, body)) =
+                    st.closure_defs.get(name.as_str()).or_else(|| st.closure_defs.get(&resolved))
+                {
+                    return self.closure_capture_reads(st, params, results, body);
+                }
+                Vec::new()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// The captured bindings of a closure body that resolve to enclosing
+    /// `may_share` (or unproven-shape) bindings — the read side of O5.3.
+    /// Closure params/results are the closure's own bindings, not captures.
+    fn closure_capture_reads(
+        &self,
+        st: &FnState,
+        params: &[hy_syntax::Param],
+        results: &[hy_syntax::FnResult],
+        body: &hy_syntax::Block,
+    ) -> Vec<Captured> {
+        let mut bound: HashSet<String> = params.iter().map(|p| p.name.clone()).collect();
+        bound.extend(results.iter().filter_map(|r| r.name.clone()));
+        let mut names = Vec::new();
+        crate::loans::collect_capture_idents_block(body, &mut bound, &mut names);
+        let mut out = Vec::new();
+        let mut seen: HashSet<String> = HashSet::new();
+        for name in names {
+            if !seen.insert(name.clone()) {
+                continue;
+            }
+            if let Some(b) = self.lookup_binding(st, &name) {
+                if b.immutable || b.is_let {
+                    continue;
+                }
+                if self.shape_may_share(&b.shape) || matches!(b.shape, TypeShape::Unknown) {
+                    out.push(Captured { name });
+                }
+            }
+        }
+        out
+    }
+
+    /// Is this call a FOREIGN escape site (the E3013 `direct` witness, O5.3)?
+    /// A foreign callee OR a Hybrid callee that transitively reaches one —
+    /// the same judgement `check_escape_site` uses for its write side.
+    fn escape_call_is_foreign(&self, span: Span, callee: &Expr) -> bool {
+        let site_sa = self
+            .enclosing_fn(span)
+            .map(|f| self.state_at(f, Some(span)));
+        let eff_sa;
+        let sa = match &site_sa {
+            Some(s) => s,
+            None => {
+                eff_sa = StateAt::new(FnState::default());
+                &eff_sa
+            }
+        };
+        self.callee_reaches_foreign(sa, Some(span), callee, &[], &[], 0, &mut HashSet::new())
+    }
+
+    /// O5.3 wiring (issue #4565), one Pass-B call: (a) CHECK — a statement's
+    /// place-target roots that were frozen by a prior read-only foreign-callback
+    /// escape are written by this statement → HYB-E3014; (b) RECORD — this
+    /// statement's foreign-call escapes freeze their captured roots for the
+    /// NEXT statements. `in_managed` is the statement's flattened managed flag
+    /// (a `managed` statement's own payload releases its frozen roots: the
+    /// declared hatch re-writes them).
+    pub(crate) fn check_stmt_escape_freeze(&mut self, st: &mut FnState, stmt: &Stmt, in_managed: bool) {
+        // (a) the write-side check runs first: a write ON the escape statement
+        // (`http.handle_func("/a", cb); m["/"] = 2` is one assign stmt) sees
+        // only the PRIOR escapes.
+        let mut frozen_roots: Vec<(&str, Span)> = Vec::new();
+        match stmt {
+            Stmt::Assign { targets, .. } => {
+                for t in targets {
+                    if let Some(root) = place_root(t) {
+                        frozen_roots.push((root, t.span));
+                    }
+                }
+            }
+            Stmt::Local(l) if matches!(l.kind, LocalKind::Var) => {
+                for name in l.names.iter() {
+                    if name != "_" {
+                        frozen_roots.push((name.as_str(), l.span));
+                    }
+                }
+            }
+            _ => {}
+        }
+        for (root, span) in frozen_roots {
+            if root == "_" {
+                continue;
+            }
+            let resolved = crate::freeze::resolve_alias(st, root);
+            let frozen =
+                st.escape_frozen.contains(root) || st.escape_frozen.contains(&resolved);
+            let write_polarity_reported = st.closure_freeze_escapes.contains(root)
+                || st.closure_freeze_escapes.contains(&resolved);
+            if !frozen || write_polarity_reported {
+                continue;
+            }
+            let target_label = if resolved == root {
+                format!("`{root}`")
+            } else {
+                format!("`{root}` (alias of `{resolved}`)")
+            };
+            self.diags.push(
+                Diagnostic::error(
+                    "HYB-E3014",
+                    self.path.clone(),
+                    span,
+                    format!(
+                        "write to {target_label} after a read-only capture of it escaped into a foreign Go call — the goroutine may still read it (HYB-E3014)"
+                    ),
+                )
+                .with_notes(vec![
+                    "SPEC O5.3 (Dual-Polarity Foreign Escape Freeze): a closure that only READS a \
+                     captured `may_share` binding and is passed to a foreign Go call may run on a \
+                     Go goroutine forever; a later write to the same storage is a real Go \
+                     Read/Write data race (the fatal concurrent map read/write panic class)"
+                        .to_string(),
+                ])
+                .with_rule("A5"),
+            );
+        }
+
+        // (b) the record side.
+        let mut calls: Vec<crate::walk::CallRef<'_>> = Vec::new();
+        if let Stmt::For {
+            kind: ForKind::Iterate { expr, .. },
+            ..
+        } = stmt
+        {
+            crate::walk::expr_calls(expr, &mut calls);
+        } else {
+            crate::walk::own_calls(stmt, &mut calls);
+        }
+        if in_managed && matches!(stmt, Stmt::Managed { .. }) {
+            // The hatch covers the whole block: release every frozen root in
+            // scope — writes inside the region are declared race decisions.
+            let names: Vec<String> = st
+                .env
+                .keys()
+                .chain(st.scopes.iter().flat_map(|s| s.keys()))
+                .cloned()
+                .collect();
+            for n in names {
+                st.escape_frozen.remove(&n);
+                st.closure_freeze_escapes.remove(&n);
+                for p in st.share_group(&n) {
+                    st.escape_frozen.remove(&p);
+                    st.closure_freeze_escapes.remove(&p);
+                }
+            }
+            return;
+        }
+        // A rebind to a fresh closure value replaces the frozen witness: drop
+        // the name's own entry (peers/roots stay — a fresh closure body only
+        // re-freezes what IT captures).
+        if let Stmt::Assign { targets, op, .. } = stmt {
+            if matches!(op, AssignOp::Assign) {
+                for t in targets {
+                    if let PlaceKind::Ident(n) = &t.kind {
+                        if st.closure_defs.contains_key(n) {
+                            st.escape_frozen.remove(n);
+                            st.closure_freeze_escapes.remove(n);
+                        }
+                    }
+                }
+            }
+        }
+        for cr in &calls {
+            if self.in_managed_at(cr.span) {
+                continue;
+            }
+            if !self.escape_call_is_foreign(cr.span, cr.callee) {
+                continue;
+            }
+            let writes = self
+                .arg_closure_captured_write_at(st, cr.args)
+                .is_some();
+            let mut ops = Vec::new();
+            for a in cr.args {
+                crate::model::collect_move_operands(&a.value, &mut ops);
+            }
+            self.record_escape_freeze_reads(st, cr.args, writes, &ops);
+        }
     }
 
     fn collect_block_calls<'b>(b: &'b hy_syntax::Block, out: &mut Vec<crate::walk::CallRef<'b>>) {
@@ -1234,6 +1497,10 @@ type Orig = (String, Span); type Origs = Vec<Orig>; type ScopeMap = HashMap<Stri
 #[derive(Clone)] struct CallerFrame { args: Vec<(String, Expr)>, sa: StateAt, esc_span: Option<Span>, seed_origins: Vec<(Orig, Orig)>, strict: bool, is_decl: bool }
 type Seed = (ScopeMap, usize, Span, Vec<(Orig, Orig)>, bool, StateAt, Vec<CallerFrame>); type OuterCtx<'b> = (&'b [(Orig, Orig)], bool, Option<Span>, &'b [CallerFrame]);
 type LocalFn<'b> = (&'b [hy_syntax::Param], &'b [hy_syntax::FnResult], &'b hy_syntax::Block, Vec<ScopeMap>, StateAt); type EscapeSeen = HashSet<(u32, u32, String, Vec<Proj>)>;
+/// O5.3 (issue #4565): a captured binding an escaped closure reads.
+struct Captured {
+    name: String,
+}
 #[derive(Clone)] struct StateAt { st: FnState, orig: Vec<HashMap<String, (Span, Origs)>> }
 impl StateAt {
     fn new(st: FnState) -> Self { Self { orig: vec![HashMap::new(); st.scopes.len() + 1], st } }

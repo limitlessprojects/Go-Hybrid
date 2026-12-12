@@ -307,6 +307,17 @@ pub(crate) struct FnState {
     /// Active `defer <call>` sites seen prior to the current program point, paired
     /// with eager per-argument borrow flags evaluated at the `defer` statement.
     pub deferred_calls: Vec<(hy_syntax::Expr, Vec<bool>)>,
+    /// O5.3 (issue #4565, Dual-Polarity Foreign Escape Freeze): binding roots
+    /// whose shared storage was frozen by a foreign-callback escape — a
+    /// read-only closure capture handed to a foreign Go call, or a
+    /// move-into-spawn/send transfer. A post-escape write to the root, an
+    /// alias/may-share peer, or a struct-field/index projection through it is
+    /// HYB-E3014 (the read-only mirror of HYB-E3013's captured-write rule).
+    pub escape_frozen: HashSet<String>,
+    /// O5.3 companion set: frozen roots whose escaped closure ALSO writes
+    /// captured bindings — HYB-E3013 already rejected that polarity at the
+    /// escape site, so the post-escape write check stays quiet for them.
+    pub closure_freeze_escapes: HashSet<String>,
 }
 
 impl FnState {

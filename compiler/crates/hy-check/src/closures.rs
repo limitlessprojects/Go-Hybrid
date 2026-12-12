@@ -499,6 +499,12 @@ fn check_stmt_boundaries<'a>(ck: &mut Checker<'_>, st: &mut FnState, stmt: &'a S
         }
         ck.record_callee_param_stores(st, cr);
     }
+    // O5.3 (issue #4565): a nested closure boundary is the same A5 escape
+    // perimeter — an escaped read-only capture frozen inside a closure body
+    // races a later write in that body (HYB-E3014). `managed` is threaded
+    // through the closure walk, so the hatch releases the frozen roots here
+    // exactly like the Pass-B statement flag.
+    ck.check_stmt_escape_freeze(st, stmt, managed);
     // Issue #288 integration: closure bodies sit outside the Tier-0 flat
     // walk, where builtins.rs owns the HYB-E2001 defer-operand rule — so a
     // `defer 3` one scope in passed main with 0 diagnostics and failed late

@@ -629,6 +629,16 @@ fn check_fn(ck: &mut Checker<'_>, f: &FnDecl) {
             ck.check_same_stmt_consumes(&st, &uses, &stmt_consumes);
         }
 
+        // O5.3 (issue #4565, Dual-Polarity Foreign Escape Freeze): CHECK the
+        // statement's writes against the frozen roots recorded by PRIOR
+        // foreign-callback escapes (HYB-E3014), then RECORD this statement's
+        // own escape-freeze witnesses. Placed before the statement-specific
+        // processing so the frozen set the write sees is the PRE-statement
+        // env (a write and its freeze record never race each other), and the
+        // rebind-clear runs before `process_local`/`process_assign` rebind
+        // the binding.
+        ck.check_stmt_escape_freeze(&mut st, stmt, managed);
+
         // Statement-specific processing.
         // Issue #187: defer must be a call (HYB-E2001); literal/arity
         // misuse of make/len/cap/delete/close/new (HYB-E2005).
