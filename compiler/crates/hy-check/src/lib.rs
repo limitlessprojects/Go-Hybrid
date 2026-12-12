@@ -581,9 +581,21 @@ fn check_fn(ck: &mut Checker<'_>, f: &FnDecl) {
         walk::own_fnlits(stmt, &mut fnlits);
         if !fnlits.is_empty() {
             if let Some(top) = st.fnlit_scopes.last_mut() {
+                let mut snap_env = st.env.clone();
+                for layer in &st.scopes {
+                    for (k, v) in layer {
+                        snap_env.insert(k.clone(), v.clone());
+                    }
+                }
+                let snap_aliases = st.aliases.clone();
+                let snap_share = st.may_share.clone();
                 for fl in fnlits {
                     let sp = fl.span();
-                    top.push((sp.start.line as usize, sp.start.col as usize));
+                    let pos = (sp.start.line as usize, sp.start.col as usize);
+                    top.push((pos, std::collections::HashSet::new()));
+                    st.closure_scoped_envs.entry(pos).or_insert_with(|| {
+                        (snap_env.clone(), snap_aliases.clone(), snap_share.clone())
+                    });
                 }
             }
         }
@@ -648,6 +660,15 @@ fn check_fn(ck: &mut Checker<'_>, f: &FnDecl) {
 
         match stmt {
             Stmt::Local(l) => {
+                if let Some(top) = st.fnlit_scopes.last_mut() {
+                    for name in &l.names {
+                        if name != "_" {
+                            for (_, shadowed) in top.iter_mut() {
+                                shadowed.insert(name.clone());
+                            }
+                        }
+                    }
+                }
                 ck.process_local(&mut st, l, idx, managed);
                 ck.record_local_borrow_aliases(&mut st, l);
                 ck.mark_slot_loans_local(&mut st, l);
