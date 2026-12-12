@@ -158,6 +158,28 @@ class CheckClaimsLinksTest(unittest.TestCase):
                 self.assertEqual(report["rows"], 0)
                 self.assertIn("no-claims-rows", [i["kind"] for i in report["issues"]])
 
+    def test_root_level_extensionless_and_script_files_are_checked(self):
+        for target in ("Makefile", "./Makefile", "install.sh", "./install.sh"):
+            with self.subTest(target=target):
+                claims = CLAIMS.replace("[spec](SPEC-LANGUAGE.md)", f"[build]({target})")
+                (self.root / "GUARANTEES.md").write_text(claims, encoding="utf-8")
+
+                # Missing file must be counted and reported under both spellings.
+                result = self.run_tool()
+                report = json.loads(result.stdout)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertEqual(report["links"], 4)
+                self.assertEqual(report["issues"], [{"row": 1, "kind": "missing", "target": target}])
+
+                # Existing file must pass and count the link under both spellings.
+                (self.root / target.lstrip("./")).write_text("#!/bin/sh\n", encoding="utf-8")
+                result = self.run_tool()
+                report = json.loads(result.stdout)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(report["links"], 4)
+                self.assertEqual(report["issues"], [])
+                (self.root / target.lstrip("./")).unlink()
+
 
 if __name__ == "__main__":
     unittest.main()
