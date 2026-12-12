@@ -478,7 +478,10 @@ impl Emitter {
                     },
                     (Some(t), Some(v)) => {
                         self.hoist_tries_expr(v)?;
-                        let mut e = self.emit_expr(v, 0)?;
+                        let mut e = match self.emit_contextual_some(v, l.ty.as_ref().unwrap())? {
+                            Some(call) => call,
+                            None => self.emit_expr(v, 0)?,
+                        };
                         if matches!(alias, Some((_, true))) {
                             e = format!("&{}", e);
                         }
@@ -2383,6 +2386,15 @@ impl Emitter {
     // Return (wrapper-aware)
     // -----------------------------------------------------------------------
 
+    fn emit_contextual_return_value(&mut self, i: usize, value: &Expr) -> Result<String, EmitError> {
+        if let Some(ty) = self.cur_fn_result_types.get(i).cloned() {
+            if let Some(call) = self.emit_contextual_some(value, &ty)? {
+                return Ok(call);
+            }
+        }
+        self.emit_expr(value, 0)
+    }
+
     fn emit_return(&mut self, values: &[Expr]) -> Result<(), EmitError> {
         self.flush_loans_for_return();
         for (idx, v) in values.iter().enumerate() {
@@ -2404,7 +2416,8 @@ impl Emitter {
             }
             let vs = values
                 .iter()
-                .map(|v| self.emit_expr(v, 0))
+                .enumerate()
+                .map(|(i, v)| self.emit_contextual_return_value(i, v))
                 .collect::<Result<Vec<_>, _>>()?;
             self.push(&format!("return {}, nil", vs.join(", ")));
             return Ok(());
@@ -2456,7 +2469,7 @@ impl Emitter {
                     }
                 }
             } else {
-                vs.push(self.emit_expr(v, 0)?);
+                vs.push(self.emit_contextual_return_value(i, v)?);
             }
         }
         // A short return in an error-result fn fills the remaining slots

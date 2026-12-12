@@ -593,6 +593,7 @@ pub struct Emitter {
     /// The enclosing fn's single result type IF it is an option (`option[v]`)
     /// — `return none` lowers to that type's zero value.
     cur_option_result: Option<String>,
+    cur_fn_result_types: Vec<TypeExpr>,
     /// Go label of the loop currently open in THIS function (innermost last).
     /// `hyLoop` is a fixed name, so two sibling loops that each own a labeled
     /// `break loop` would emit two `hyLoop:` declarations and the module would
@@ -719,6 +720,7 @@ impl Emitter {
             for_depth: 0,
             assoc_fns: BTreeSet::new(),
             cur_option_result: None,
+            cur_fn_result_types: Vec::new(),
             loop_labels: Vec::new(),
             loop_label_n: 0,
             loan_frames: Vec::new(),
@@ -1490,6 +1492,7 @@ impl Emitter {
 
         // `return none` lowers to the declared option result's zero value.
         self.cur_option_result = None;
+        self.cur_fn_result_types = f.results.iter().map(|r| r.ty.clone()).collect();
         // Batch E: a single conversion-target result (`fn logging(…) http.handler`)
         // makes `return fn(…)` wrap in the conversion (HandlerFunc).
         self.cur_fn_conv_result = None;
