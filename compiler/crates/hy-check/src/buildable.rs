@@ -3061,6 +3061,24 @@ impl<'a> Collector<'a> {
             // interface is not a struct — so reject the base explicitly.
             Expr::Field { base, name, span } => {
                 self.check_pointer_method_receiver(base, name, *span);
+                // `sort.ints(..)` in a file that declares `fn sort`: the
+                // emitted Go imports `sort` next to the fn, and Go refuses
+                // the pair. A fn has no members, so the dotted use is the
+                // package.
+                if let Expr::Ident { name: root, .. } = unwrap_parens(base) {
+                    if crate::foreign::is_curated_package_root(root)
+                        && self.ck.fns.contains_key(root.as_str())
+                        && !self.scopes.iter().any(|s| s.contains_key(root.as_str()))
+                    {
+                        self.emit_e1002(
+                            *span,
+                            format!(
+                                "`{root}.{name}` uses package `{root}`, but this file declares `fn {root}` — Go refuses `{root} already declared through import of package {root}` (HYB-E1002)"
+                            ),
+                            "rename the fn: one top-level name cannot be both a fn and a package",
+                        );
+                    }
+                }
                 if matches!(self.kind_of_expr(base), OpKind::Interface) {
                     self.emit_e1002(
                         *span,
@@ -9916,6 +9934,16 @@ impl<'a> Collector<'a> {
                 continue;
             }
             let root = path.rsplit('/').next().unwrap_or(path.as_str());
+            if self.ck.fns.contains_key(root) {
+                self.emit_e1002(
+                    *span,
+                    format!(
+                        "import `{root}` collides with `fn {root}` — Go refuses `{root} already declared through import of package {root}` (HYB-E1002)"
+                    ),
+                    "rename the fn: one top-level name cannot be both a fn and a package",
+                );
+                continue;
+            }
             if !self.roots.contains(root) {
                 self.diags.push(
                     Diagnostic::error(

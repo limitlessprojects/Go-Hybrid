@@ -102,8 +102,10 @@ pub(crate) fn foreign_named_type(name: &str) -> Option<TypeShape> {
         "serde_json.view" => Some(TypeShape::BorrowHandle("serde_json.view".into())),
         "flate2.writer" => Some(TypeShape::OwnHandle("flate2.writer".into())),
         _ => {
-            let root = base.split('.').next().unwrap_or("");
-            if is_curated_package_root(root) {
+            // A bare root (`log`, `sort`) is a package, never a type: a user
+            // `fn log(..)` call must not be checked as a conversion to it.
+            let (root, member) = base.split_once('.').unwrap_or((base, ""));
+            if !member.is_empty() && is_curated_package_root(root) {
                 Some(TypeShape::ForeignOpaque(name.to_string()))
             } else {
                 None
