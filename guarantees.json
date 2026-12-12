@@ -391,6 +391,7 @@
     "HYB-E3009": "channel-direction rule (close / range): channel typing, outside the sendability claim of row 2",
     "HYB-E3010": "`break loop` / `continue loop` label rule: lexical, unrelated to Tier-0 ownership",
     "HYB-E3011": "channel element-type rule: typing, not sendability",
-    "HYB-E3012": "channel direction conversion rule: typing, not sendability"
+    "HYB-E3012": "channel direction conversion rule: typing, not sendability",
+    "HYB-E3014": "curated-package-variable write rejection (issue #4930) is enforced and pinned by corpus foreign-package-var-write-at-task plus hy-check/tests/package_var_write.rs, but the claims table carries no row for it — candidate row for the next doc revision"
   }
 }

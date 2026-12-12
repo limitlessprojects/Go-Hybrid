@@ -1608,13 +1608,26 @@ impl<'a> Checker<'a> {
         if self.lookup_binding(st, name).is_some() {
             return false;
         }
-        let Some(fdecl) = self.fns.get(name.as_str()) else {
+        // Generic instantiation folds its type arguments into the
+        // callee name (`wrap[string]`): resolve under the bare head
+        // too, and treat a local binding under the head as shadowing
+        // the file-level function.
+        let head = Self::base_named_type_str(name);
+        if self.lookup_binding(st, head).is_some() {
+            return false;
+        }
+        let Some(fdecl) = self.fns.get(name.as_str()).or_else(|| self.fns.get(head)) else {
             return false;
         };
-        if !fdecl.type_params.is_empty()
-            || fdecl.results.len() != 1
-            || fdecl.results[0].name.is_some()
-        {
+        // Fifth follow-up: a generic instantiation, or a named result,
+        // no longer takes the callee out of the fresh-copy carve-out.
+        // The type-dependent guard below is the result-TYPE shape
+        // (a type-parameter element type fails
+        // `shape_is_proven_pure_value` conservatively), and the body
+        // check judges explicit return values (a bare `return` fails
+        // its value-count check) — so neither the type parameters nor
+        // the result names need a declaration-level bail here.
+        if fdecl.results.len() != 1 {
             return false;
         }
         if self.consts.contains_key("append")
