@@ -1960,7 +1960,8 @@ func main() {
         bDeep := overheadbench.DeepPathCount()
         fmt.Printf("b-floor %.2f ns/call\n", bFloor)
         fmt.Printf("b-raw %.2f ns/call\n", bRaw)
-        fmt.Printf("b-nop %.2f ns/call\n", bNop)
+        // Rust ranks the runs and checks the budget using this value.
+        fmt.Printf("b-nop %g ns/call\n", bNop)
         fmt.Printf("b-deepcount %d\n", bDeep)
         fmt.Printf("b-delta %.2f ns/call\n", bNop-bFloor)
 
@@ -2151,7 +2152,10 @@ fn cmd_bench_overhead() -> ExitCode {
         "    raw fast tramp    {:>7.2} ns/call  (in-trampoline guard, no Go-wrapper retry)",
         r.b_raw
     );
-    println!("    shipping crossing {:>7.2} ns/call  (Cross1; deepcount frozen at {} — fast path proven)", r.b_nop, r.b_deep);
+    println!(
+        "    shipping crossing {:>7} ns/call  (Cross1; deepcount frozen at {} — fast path proven)",
+        r.b_nop, r.b_deep
+    );
     println!(
         "    marginal delta    {:>7.2} ns/call  (the boundary's cost over a Go call)",
         r.b_delta
@@ -2172,16 +2176,16 @@ fn cmd_bench_overhead() -> ExitCode {
     pct("b-nop", r.b_nop_p50, r.b_nop_p99);
     pct("binding-newobject", r.obj_p50, r.obj_p99);
     println!();
-    println!("  reading: the ≤5 ns hypothesis holds on the FAST path (grown stacks) —");
     if r.b_nop <= budget {
+        println!("  reading: the ≤5 ns hypothesis holds on the FAST path (grown stacks) —");
         println!(
-            "  VERDICT: PASS — fast path {:.2} ns ≤ {:.2} ns ({:.0}% of budget). Shallow goroutines take the pooled deep path at {:.2} ns until their stacks grow (the collision-safe pool costs ~{:.0} ns over the spike's fixed-stack prototype).",
+            "  VERDICT: PASS — fast path {} ns ≤ {:.2} ns ({:.0}% of budget). Shallow goroutines take the pooled deep path at {:.2} ns until their stacks grow (the collision-safe pool costs ~{:.0} ns over the spike's fixed-stack prototype).",
             r.b_nop, budget, 100.0 * r.b_nop / budget, r.a_nop, r.a_nop - r.b_nop
         );
         ExitCode::SUCCESS
     } else {
         println!(
-            "  VERDICT: MISS — fast path {:.2} ns > {:.2} ns (see gates/G2.md for the interpretation + the documented fallback)",
+            "  VERDICT: MISS — fast path {} ns > {:.2} ns (see gates/G2.md for the interpretation + the documented fallback)",
             r.b_nop, budget
         );
         ExitCode::FAILURE
@@ -2194,6 +2198,48 @@ mod staticlib_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bench_overhead_preserves_the_gate_measurement() {
+        // Exercise the child process's actual wire format without a bridge or a timer.
+        let report = BENCH_MAIN
+            .lines()
+            .map(str::trim)
+            .find(|line| line.starts_with("fmt.Printf(\"b-nop "))
+            .unwrap();
+        let source = format!(
+            r#"package main
+import "fmt"
+func main() {{
+    for _, elapsed := range []int64{{25020000, 25000000, 25000001}} {{
+        bNop := float64(elapsed) / 5000000
+        {report}
+    }}
+}}
+"#
+        );
+        let dir = std::env::temp_dir().join(format!("hyb-b-nop-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("main.go");
+        std::fs::write(&path, source).unwrap();
+        let run = Command::new(go_bin()).arg("run").arg(&path).output();
+        std::fs::remove_file(&path).unwrap();
+        std::fs::remove_dir(&dir).unwrap();
+        let out = run.unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        let mut samples: Vec<f64> = stdout
+            .lines()
+            .map(|line| line.split_whitespace().nth(1).unwrap().parse().unwrap())
+            .collect();
+        samples.sort_by(f64::total_cmp);
+        // One extra nanosecond over five million calls must still miss the budget.
+        assert_eq!(samples, [5.0, 5.0000002, 5.004]);
+    }
 
     /// lib_arch_matches must accept a matching-arch ELF and reject a
     /// foreign-arch one, garbage, and short files (row 16: the bridge smoke
