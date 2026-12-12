@@ -110,21 +110,61 @@ impl Emitter {
         out
     }
 
+    /// `ty` with `params` replaced by `args`, inside generic names too
+    /// (`holder[t]` → `holder[[]int]`). None when `ty` mentions a param
+    /// whose arg is unknown.
     pub(crate) fn n5_substitute_type_params(
         ty: &TypeExpr,
         params: &[TypeParam],
-        args: &[TypeExpr],
-    ) -> TypeExpr {
-        match ty {
-            TypeExpr::Named { name, .. } => params.iter().zip(args.iter()).find_map(|(p, a)| (p.name == *name).then(|| a.clone())).unwrap_or_else(|| ty.clone()),
-            TypeExpr::Pointer { to, span } => TypeExpr::Pointer { to: Box::new(Self::n5_substitute_type_params(to, params, args)), span: *span },
-            TypeExpr::Slice { elem, span } => TypeExpr::Slice { elem: Box::new(Self::n5_substitute_type_params(elem, params, args)), span: *span },
-            TypeExpr::Array { len, elem, span } => TypeExpr::Array { len: len.clone(), elem: Box::new(Self::n5_substitute_type_params(elem, params, args)), span: *span },
-            TypeExpr::Map { key, value, span } => TypeExpr::Map { key: Box::new(Self::n5_substitute_type_params(key, params, args)), value: Box::new(Self::n5_substitute_type_params(value, params, args)), span: *span },
-            TypeExpr::Chan { dir, elem, span } => TypeExpr::Chan { dir: *dir, elem: Box::new(Self::n5_substitute_type_params(elem, params, args)), span: *span },
-            TypeExpr::Option { elem, span } => TypeExpr::Option { elem: Box::new(Self::n5_substitute_type_params(elem, params, args)), span: *span },
+        args: &[Option<TypeExpr>],
+    ) -> Option<TypeExpr> {
+        let sub = |t: &TypeExpr| Self::n5_substitute_type_params(t, params, args).map(Box::new);
+        Some(match ty {
+            TypeExpr::Named { name, span } => {
+                if let Some(i) = params.iter().position(|p| p.name == *name) {
+                    return args.get(i)?.clone();
+                }
+                let Some(open) = name.find('[') else { return Some(ty.clone()) };
+                let (head, mut rest) = name.split_at(open);
+                let mut out = String::with_capacity(name.len());
+                out.push_str(head);
+                let mut prev_dot = false;
+                while let Some(c) = rest.chars().next() {
+                    let n = if c.is_alphanumeric() || c == '_' {
+                        rest.find(|c: char| !(c.is_alphanumeric() || c == '_')).unwrap_or(rest.len())
+                    } else {
+                        c.len_utf8()
+                    };
+                    let tok = &rest[..n];
+                    match params.iter().position(|p| p.name == tok).filter(|_| !prev_dot) {
+                        Some(p) => out.push_str(&args.get(p)?.as_ref()?.render()),
+                        None => out.push_str(tok),
+                    }
+                    prev_dot = tok == ".";
+                    rest = &rest[n..];
+                }
+                TypeExpr::Named { name: out, span: *span }
+            }
+            TypeExpr::Pointer { to, span } => TypeExpr::Pointer { to: sub(to)?, span: *span },
+            TypeExpr::Slice { elem, span } => TypeExpr::Slice { elem: sub(elem)?, span: *span },
+            TypeExpr::Array { len, elem, span } => TypeExpr::Array { len: len.clone(), elem: sub(elem)?, span: *span },
+            TypeExpr::Map { key, value, span } => TypeExpr::Map { key: sub(key)?, value: sub(value)?, span: *span },
+            TypeExpr::Chan { dir, elem, span } => TypeExpr::Chan { dir: *dir, elem: sub(elem)?, span: *span },
+            TypeExpr::Option { elem, span } => TypeExpr::Option { elem: sub(elem)?, span: *span },
             TypeExpr::Fn { .. } => ty.clone(),
-        }
+        })
+    }
+
+    /// Parse a type-argument list (`[]int, map[k]v`) into types.
+    pub(crate) fn parse_type_args(args: &str) -> Option<Vec<TypeExpr>> {
+        let params: Vec<String> = super::split_type_list(args)
+            .iter()
+            .enumerate()
+            .map(|(idx, a)| format!("_p{idx} {a}"))
+            .collect();
+        let src = format!("fn _f({}) {{}}\n", params.join(", "));
+        let Decl::Fn(func) = parse_file("n5.hy", &src).ok()?.decls.into_iter().next()? else { return None };
+        Some(func.params.into_iter().map(|p| p.ty).collect())
     }
 
     pub(crate) fn struct_lit_field_decls(&self, name: &str) -> Option<Vec<FieldDecl>> {
@@ -138,12 +178,11 @@ impl Emitter {
         }
         let (params, fields) = self.n5_generic_structs.get(head)?;
         let args_str = name.strip_prefix(head)?.strip_prefix('[')?.strip_suffix(']')?;
-        let src = format!("fn _f({}) {{}}\n", args_str.split(',').enumerate().map(|(idx, a)| format!("_p{idx} {}", a.trim())).collect::<Vec<_>>().join(", "));
-        let Decl::Fn(func) = parse_file("n5.hy", &src).ok()?.decls.into_iter().next()? else { return None };
-        (func.params.len() == params.len()).then(|| {
-            let arg_tys: Vec<TypeExpr> = func.params.into_iter().map(|p| p.ty).collect();
-            fields.iter().map(|fd| FieldDecl { name: fd.name.clone(), ty: Self::n5_substitute_type_params(&fd.ty, params, &arg_tys), span: fd.span }).collect()
-        })
+        let arg_tys: Vec<Option<TypeExpr>> = Self::parse_type_args(args_str)?.into_iter().map(Some).collect();
+        if arg_tys.len() != params.len() {
+            return None;
+        }
+        fields.iter().map(|fd| Some(FieldDecl { name: fd.name.clone(), ty: Self::n5_substitute_type_params(&fd.ty, params, &arg_tys)?, span: fd.span })).collect()
     }
 
     /// `new(T)` where T's zero value needs N5 allocation → `&T{…}`. The

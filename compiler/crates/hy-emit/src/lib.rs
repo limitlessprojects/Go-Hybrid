@@ -482,6 +482,34 @@ pub(crate) fn base_ty_name(t: &TypeExpr) -> Option<String> {
     }
 }
 
+/// A fn or method's first value result plus what instantiates it: the
+/// generic params (fn's own, or the receiver's spelled `box[u]`) and, for
+/// fns, the param types that type args infer from.
+pub(crate) struct RetSig {
+    pub(crate) type_params: Vec<TypeParam>,
+    pub(crate) params: Vec<TypeExpr>,
+    pub(crate) ret: TypeExpr,
+}
+
+/// Top-level comma split of a type-argument list: `map[k]v, []t` →
+/// `["map[k]v", "[]t"]`.
+pub(crate) fn split_type_list(s: &str) -> Vec<&str> {
+    let (mut out, mut depth, mut start) = (Vec::new(), 0usize, 0);
+    for (i, c) in s.char_indices() {
+        match c {
+            '[' | '(' | '{' => depth += 1,
+            ']' | ')' | '}' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                out.push(s[start..i].trim());
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    out.push(s[start..].trim());
+    out
+}
+
 /// Is this ident a foreign package root we recognize? (Import collection is
 /// usage-driven: any dotted name's first segment gets an import line.)
 pub(crate) fn is_package_root(name: &str) -> bool {
@@ -672,6 +700,10 @@ pub struct Emitter {
     /// var → user-struct name (value or pointer): `stats := pool_stats{}` /
     /// `worker(..., stats *pool_stats)`.
     var_struct: BTreeMap<String, String>,
+    /// var → its declared or inferred type (`hs := []stack{…}`,
+    /// `x := holder[vs]{…}`, `hs := mk()`): types elements (`hs[0]`) and
+    /// generic fields (`x.arr[0]`) for method calls — see `type_of`.
+    var_type_expr: BTreeMap<String, TypeExpr>,
     /// var → (shape-known dotted type, is_pointer): `var hits atomic.int64`
     /// / `hits *atomic.int64` — the MethodFunc receiver's address-of form.
     var_ty: BTreeMap<String, (String, bool)>,
@@ -683,10 +715,13 @@ pub struct Emitter {
     local_vars: BTreeSet<String>,
     /// Functions whose first result is a pointer type.
     ptr_returning_fns: BTreeSet<String>,
-    /// Functions, associated functions, and user methods whose first value
-    /// result resolves to a user struct (`make_stats` / `box.make_stats` /
-    /// `box.get_stats` → `"pool_stats"`).
-    pub(crate) fn_ret_struct: BTreeMap<String, String>,
+    /// Functions and associated functions (`make_stats`, `box.make_stats`)
+    /// → their first value result, generic params and param types.
+    pub(crate) fn_rets: BTreeMap<String, RetSig>,
+    /// User methods (`box.get_stats`; the receiver's spelled type params)
+    /// → their first value result. Kept apart from `fn_rets`: a method and
+    /// an associated fn may share the dotted name.
+    pub(crate) method_rets: BTreeMap<String, RetSig>,
     /// N5 (zeroinit.rs): non-generic user struct → its declared fields,
     /// generic user struct → (type_params, declared fields) for expected-type
     /// propagation into nested fields, and user type alias → its target.
@@ -703,6 +738,7 @@ pub(crate) struct ScopeSnapshot {
     bindings: BTreeMap<String, BindingKind>,
     var_ty: BTreeMap<String, (String, bool)>,
     var_struct: BTreeMap<String, String>,
+    var_type_expr: BTreeMap<String, TypeExpr>,
     pointer_vars: BTreeSet<String>,
     loan_aliases: BTreeMap<String, BTreeSet<String>>,
 }
@@ -738,12 +774,14 @@ impl Emitter {
             closure_shapes: BTreeMap::new(),
             struct_fields: BTreeMap::new(),
             var_struct: BTreeMap::new(),
+            var_type_expr: BTreeMap::new(),
             var_ty: BTreeMap::new(),
             pointer_vars: BTreeSet::new(),
             loan_aliases: BTreeMap::new(),
             local_vars: BTreeSet::new(),
             ptr_returning_fns: BTreeSet::new(),
-            fn_ret_struct: BTreeMap::new(),
+            fn_rets: BTreeMap::new(),
+            method_rets: BTreeMap::new(),
             explicit_imports: BTreeMap::new(),
             n5_structs: BTreeMap::new(),
             n5_generic_structs: BTreeMap::new(),
@@ -762,6 +800,7 @@ impl Emitter {
             bindings: self.bindings.clone(),
             var_ty: self.var_ty.clone(),
             var_struct: self.var_struct.clone(),
+            var_type_expr: self.var_type_expr.clone(),
             pointer_vars: self.pointer_vars.clone(),
             loan_aliases: self.loan_aliases.clone(),
         }
@@ -772,6 +811,7 @@ impl Emitter {
         self.bindings = saved.bindings;
         self.var_ty = saved.var_ty;
         self.var_struct = saved.var_struct;
+        self.var_type_expr = saved.var_type_expr;
         self.pointer_vars = saved.pointer_vars;
         self.loan_aliases = saved.loan_aliases;
     }
@@ -782,6 +822,7 @@ impl Emitter {
             self.bindings.remove(name);
             self.var_ty.remove(name);
             self.var_struct.remove(name);
+            self.var_type_expr.remove(name);
             self.pointer_vars.remove(name);
             self.loan_aliases.remove(name);
             for aliases in self.loan_aliases.values_mut() {
@@ -852,11 +893,14 @@ impl Emitter {
         // Eager tables (Batch I): user-struct field types + per-fn result
         // shapes. Both are needed BEFORE pass 1 — calls type-resolve against
         // fns declared later in the file.
+        // A blank type (`struct _`, `type _ = …`) declares nothing a program
+        // can name, so it stays out of every type table: `_` is also the
+        // typing-only stand-in for an unknown type arg (expr.rs).
         self.struct_fields = file
             .decls
             .iter()
             .filter_map(|d| match d {
-                Decl::Struct(s) => Some((
+                Decl::Struct(s) if s.name != "_" => Some((
                     s.name.clone(),
                     s.fields
                         .iter()
@@ -870,9 +914,7 @@ impl Emitter {
             .decls
             .iter()
             .filter_map(|d| match d {
-                Decl::Struct(s) => {
-                    Some((s.name.clone(), s.fields.clone()))
-                }
+                Decl::Struct(s) if s.name != "_" => Some((s.name.clone(), s.fields.clone())),
                 _ => None,
             })
             .collect();
@@ -880,7 +922,7 @@ impl Emitter {
             .decls
             .iter()
             .filter_map(|d| match d {
-                Decl::Struct(s) if !s.type_params.is_empty() => {
+                Decl::Struct(s) if s.name != "_" && !s.type_params.is_empty() => {
                     Some((s.name.clone(), (s.type_params.clone(), s.fields.clone())))
                 }
                 _ => None,
@@ -890,7 +932,7 @@ impl Emitter {
             .decls
             .iter()
             .filter_map(|d| match d {
-                Decl::TypeAlias(t) => Some((t.name.clone(), t.ty.clone())),
+                Decl::TypeAlias(t) if t.name != "_" => Some((t.name.clone(), t.ty.clone())),
                 _ => None,
             })
             .collect();
@@ -899,29 +941,45 @@ impl Emitter {
             .filter(|f| f.results.first().is_some_and(|r| self.is_pointer_ty(&r.ty)))
             .map(|f| f.name.clone())
             .collect();
-        self.fn_ret_struct = file
-            .fns()
-            .filter_map(|f| {
-                if result_shape(&f.results).0 == 0 {
-                    return None;
-                }
-                let ret_sn = f
-                    .results
-                    .first()
-                    .and_then(|r| base_ty_name(&r.ty))
-                    .and_then(|n| self.resolve_to_struct_name(&n))
-                    .map(str::to_string)?;
-                let key = match &f.receiver {
-                    None => f.name.clone(),
-                    Some(recv) => {
-                        let recv_sn = base_ty_name(&recv.ty)
-                            .and_then(|n| self.resolve_to_struct_name(&n))?;
-                        format!("{recv_sn}.{}", f.name)
-                    }
+        self.fn_rets.clear();
+        self.method_rets.clear();
+        for f in file.fns() {
+            let Some(r) = f.results.first().filter(|_| result_shape(&f.results).0 > 0) else {
+                continue;
+            };
+            let Some(recv) = &f.receiver else {
+                let sig = RetSig {
+                    type_params: f.type_params.clone(),
+                    params: f.params.iter().map(|p| p.ty.clone()).collect(),
+                    ret: r.ty.clone(),
                 };
-                Some((key, ret_sn))
-            })
-            .collect();
+                self.fn_rets.insert(f.name.clone(), sig);
+                continue;
+            };
+            let Some(recv_ty) = base_ty_name(&recv.ty) else {
+                continue;
+            };
+            let Some(recv_sn) = self.resolve_to_struct_name(&recv_ty) else {
+                continue;
+            };
+            let key = format!("{recv_sn}.{}", f.name);
+            let type_params = recv_ty
+                .split_once('[')
+                .map(|(_, a)| split_type_list(a.strip_suffix(']').unwrap_or(a)))
+                .unwrap_or_default()
+                .into_iter()
+                .map(|a| TypeParam {
+                    name: a.to_string(),
+                    constraint: None,
+                })
+                .collect();
+            let sig = RetSig {
+                type_params,
+                params: Vec::new(),
+                ret: r.ty.clone(),
+            };
+            self.method_rets.insert(key, sig);
+        }
         self.fn_shapes = file
             .fns()
             .map(|f| {
@@ -1456,6 +1514,7 @@ impl Emitter {
     fn emit_fn(&mut self, f: &FnDecl) -> Result<(), EmitError> {
         self.bindings.clear();
         self.var_struct.clear();
+        self.var_type_expr.clear();
         self.closure_shapes.clear();
         self.var_ty.clear();
         self.pointer_vars.clear();
@@ -1789,6 +1848,7 @@ impl Emitter {
     /// whose type is a user struct (`pool_stats`, value or pointer) lands
     /// in var_struct — `stats.mu.lock()` types through struct_fields.
     fn register_var_ty(&mut self, name: &str, ty: &TypeExpr) {
+        self.var_type_expr.insert(name.to_string(), ty.clone());
         let (base, ptr) = match self.resolve_type_alias(ty) {
             TypeExpr::Pointer { to, .. } => (base_ty_name(self.resolve_type_alias(to)), true),
             t => (base_ty_name(t), false),

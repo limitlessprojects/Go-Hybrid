@@ -627,10 +627,15 @@ impl Emitter {
                 self.bindings.insert(loan_name.clone(), BindingKind::Plain);
             }
             for (name, v) in l.names.iter().zip(l.values.iter()) {
-                if name != "_"
-                    && Self::as_slot_loan_operand(v).is_none()
-                    && self.expr_is_pointer(v)
-                {
+                if name == "_" {
+                    continue;
+                }
+                if let Some(operand) = Self::as_slot_loan_operand(v) {
+                    // `w := &hs[0]` loans a struct: `w.pop()` is its method.
+                    if let Some(sn) = self.user_struct_name_of(operand).map(str::to_string) {
+                        self.var_struct.insert(name.clone(), sn);
+                    }
+                } else if self.expr_is_pointer(v) {
                     self.pointer_vars.insert(name.clone());
                 }
             }
@@ -1290,6 +1295,13 @@ impl Emitter {
         } else {
             None
         };
+        // Before shadowing: `hs := hs` types from the outer `hs`. A lone
+        // multi-value (`hs, n := pair()`, `v, ok := m[k]`) types names[0].
+        let tys: Vec<Option<TypeExpr>> = if names.len() == values.len() || values.len() == 1 {
+            values.iter().map(|v| self.type_of(v)).collect()
+        } else {
+            Vec::new()
+        };
         let ptr_flags: Vec<bool> = if names.len() == values.len() {
             values.iter().map(|v| self.expr_is_pointer(v)).collect()
         } else {
@@ -1311,6 +1323,11 @@ impl Emitter {
                 self.pointer_vars.insert(name.clone());
             }
         }
+        for (name, ty) in names.iter().zip(tys) {
+            if let Some(ty) = ty.filter(|_| name != "_") {
+                self.var_type_expr.insert(name.clone(), ty);
+            }
+        }
     }
 
     fn binding_kind_of(&self, e: &Expr) -> BindingKind {
@@ -1319,12 +1336,10 @@ impl Emitter {
         if let Expr::Ident { name, .. } = e {
             return self.bindings.get(name).copied().unwrap_or(BindingKind::Plain);
         }
-        if let Expr::Field { base, name, .. } = e {
+        if let Expr::Field { .. } = e {
             return self
-                .user_struct_name_of(base)
-                .and_then(|sn| self.n5_structs.get(sn))
-                .and_then(|fs| fs.iter().find(|f| &f.name == name))
-                .and_then(|f| self.binding_kind_of_ty(&f.ty))
+                .type_of_in(e, true)
+                .and_then(|t| self.binding_kind_of_ty(&t))
                 .unwrap_or(BindingKind::Plain);
         }
         if matches!(e, Expr::MapLit { .. }) {
@@ -2204,6 +2219,17 @@ impl Emitter {
                 // the try before the loop (Batch G).
                 self.hoist_tries_expr(expr)?;
                 let e = self.emit_expr(expr, 0)?;
+                // A range value over a collection is its element: a struct
+                // (`p.pop()` stays a method call) or a collection (`row[0]`).
+                // Resolved before the range vars shadow it (`for _, vv in vv`).
+                let value_var = match vars.len() {
+                    2 => Some(&vars[1]),
+                    _ if !self.is_map_expr(expr) => Some(&vars[0]),
+                    _ => None,
+                };
+                let range_ty = value_var
+                    .filter(|v| *v != "_")
+                    .and_then(|v| Some((v.clone(), self.elem_ty_of(expr)?)));
                 let core = match vars.len() {
                     1 => {
                         // `for _ in ch` drains without binding (corpus 17);
@@ -2304,6 +2330,12 @@ impl Emitter {
                         )))
                     }
                 };
+                if let Some((v, ty)) = range_ty {
+                    if let Some(sn) = self.ty_struct_name(&ty).map(str::to_string) {
+                        self.var_struct.insert(v.clone(), sn);
+                    }
+                    self.var_type_expr.insert(v, ty);
+                }
                 core
             }
         };
