@@ -4703,6 +4703,104 @@ impl<'a> Collector<'a> {
             }
         }
     }
+    /// #4182 — curated `time` package: reject calls on non-callable
+    /// constants/types and enforce arity on the curated functions so the
+    /// emitted Go call is buildable (Row 13 BUILDABLE, HYB-E1002).
+    fn check_time_package_call(&mut self, member: &str, args: &[CallArg], span: Span) {
+        if matches!(
+            member,
+            "time"
+                | "duration"
+                | "timer"
+                | "ticker"
+                | "location"
+                | "month"
+                | "weekday"
+                | "parse_error"
+                | "nanosecond"
+                | "microsecond"
+                | "millisecond"
+                | "second"
+                | "minute"
+                | "hour"
+                | "layout"
+                | "ansic"
+                | "unix_date"
+                | "ruby_date"
+                | "rfc822"
+                | "rfc822z"
+                | "rfc850"
+                | "rfc1123"
+                | "rfc1123z"
+                | "rfc3339"
+                | "rfc3339_nano"
+                | "kitchen"
+                | "stamp"
+                | "stamp_milli"
+                | "stamp_micro"
+                | "stamp_nano"
+                | "date_time"
+                | "date_only"
+                | "time_only"
+                | "january"
+                | "february"
+                | "march"
+                | "april"
+                | "may"
+                | "june"
+                | "july"
+                | "august"
+                | "september"
+                | "october"
+                | "november"
+                | "december"
+                | "sunday"
+                | "monday"
+                | "tuesday"
+                | "wednesday"
+                | "thursday"
+                | "friday"
+                | "saturday"
+                | "utc"
+                | "local"
+        ) {
+            self.emit_e1002(
+                span,
+                format!("cannot call `time.{member}`: `time.{member}` is a constant, variable, or type, not a function (HYB-E1002)"),
+                &format!("`time.{member}` is a package constant, variable, or type, not a callable function"),
+            );
+            return;
+        }
+
+        let expected_arity = match member {
+            "now" => Some(0),
+            "since" | "until" | "sleep" | "after" | "tick" | "new_timer" | "new_ticker"
+            | "parse_duration" | "unix_milli" | "unix_micro" | "load_location" => Some(1),
+            "parse" | "unix" | "after_func" | "fixed_zone" | "load_location_from_tz_data" => {
+                Some(2)
+            }
+            "parse_in_location" => Some(3),
+            "date" => Some(8),
+            _ => None,
+        };
+
+        if let Some(expected) = expected_arity {
+            if args.iter().any(|a| a.spread) {
+                self.emit_e1002(
+                    span,
+                    format!("cannot use `...` in call to non-variadic `time.{member}` (HYB-E1002)"),
+                    &format!("`time.{member}` does not accept variadic spread arguments"),
+                );
+            } else if args.len() != expected {
+                let noun = if expected == 1 { "argument" } else { "arguments" };
+                self.emit_e1002(
+                    span,
+                    format!("`time.{member}` takes {expected} {noun}, got {} (HYB-E1002)", args.len()),
+                    &format!("provide exactly {expected} {noun} to `time.{member}`"),
+                );
+            }
+        }
+    }
     fn emit_e1002(&mut self, span: Span, msg: String, note: &str) {
         self.diags.push(
             Diagnostic::error("HYB-E1002", self.path.clone(), span, msg)
@@ -8445,6 +8543,9 @@ impl<'a> Collector<'a> {
                     }
                     if pkg == "sync" && self.lookup_kind(pkg).is_none() {
                         self.check_sync_package_call(name.as_str(), args, span);
+                    }
+                    if pkg == "time" && self.lookup_kind(pkg).is_none() {
+                        self.check_time_package_call(name.as_str(), args, span);
                     }
                     if (pkg == "sha3" || pkg == "rust/sha3") && self.lookup_kind(pkg).is_none() {
                         self.check_sha3_package_call(name.as_str(), args, span);
