@@ -1494,7 +1494,9 @@ impl Emitter {
         // makes `return fn(…)` wrap in the conversion (HandlerFunc).
         self.cur_fn_conv_result = None;
         if f.results.len() == 1 && f.results[0].name.is_none() {
-            let rt = self.type_text(&f.results[0].ty);
+            // Through an alias (`type of = option[f64]`): Go aliases are
+            // identical types, so the resolved text serves `return none` too.
+            let rt = self.type_text(&self.n5_resolve_alias(&f.results[0].ty));
             if rt.starts_with("option[") {
                 self.cur_option_result = Some(rt);
             }
