@@ -70,7 +70,8 @@ ISSUE_FAMILY_HINTS = {
 
 def sh(args, cwd=None, timeout=2400, input=None):
     return subprocess.run(args, cwd=cwd or str(ROOT), capture_output=True,
-                          text=True, timeout=timeout, input=input)
+                          text=True, encoding="utf-8", errors="replace",
+                          timeout=timeout, input=input)
 
 
 def head(path: str) -> str:
@@ -83,25 +84,29 @@ def head(path: str) -> str:
 def apply_candidate(cand: dict) -> None:
     for path, old, new, *rest in cand["edits"]:
         p = ROOT / path
-        src = p.read_text()
+        src = p.read_text(encoding="utf-8")
         if rest and rest[0]:  # replace_all
             if src.count(old) < 1:
                 raise RuntimeError(f"anchor missing in {path}: {old[:90]!r}")
-            p.write_text(src.replace(old, new))
+            p.write_text(src.replace(old, new), encoding="utf-8")
         else:
             n = src.count(old)
             if n != 1:
                 raise RuntimeError(f"anchor occurs {n}x in {path}: {old[:90]!r}")
-            p.write_text(src.replace(old, new))
+            p.write_text(src.replace(old, new), encoding="utf-8")
     for path, content in cand["new_files"]:
         np = ROOT / path
         np.parent.mkdir(parents=True, exist_ok=True)
-        np.write_text(content)
+        np.write_text(content, encoding="utf-8")
 
 
 def revert_tree() -> None:
-    sh(["git", "checkout", "--", "."], timeout=180)
-    sh(["git", "clean", "-fd"], timeout=180)
+    r1 = sh(["git", "checkout", "--", "."], timeout=180)
+    if r1.returncode != 0:
+        raise RuntimeError(f"git checkout -- . failed (exit {r1.returncode}): {r1.stderr.strip()}")
+    r2 = sh(["git", "clean", "-fd"], timeout=180)
+    if r2.returncode != 0:
+        raise RuntimeError(f"git clean -fd failed (exit {r2.returncode}): {r2.stderr.strip()}")
 
 
 def _bump(m: re.Match) -> str:
@@ -169,11 +174,25 @@ def surface_edits(issue_no: int, slug: str, why: str) -> list[tuple]:
     return edits
 
 
+def _run_smoke_cmd(args, label: str, cwd=None, timeout: int = 2400):
+    try:
+        return sh(args, cwd=cwd, timeout=timeout), ""
+    except subprocess.TimeoutExpired:
+        return None, f"{label} timed out after {timeout}s"
+    except OSError as exc:
+        return None, f"{label} failed to execute: {exc}"
+
+
 def smoke(repro_rel: str, expected: str, rust_tests: list[str]) -> tuple[bool, str]:
-    b = sh(["cargo", "build", "-p", "hyb", "--quiet"], cwd=str(COMPILER), timeout=3000)
+    b, err = _run_smoke_cmd(["cargo", "build", "-p", "hyb", "--quiet"], "cargo build -p hyb",
+                            cwd=str(COMPILER), timeout=3000)
+    if b is None:
+        return False, err
     if b.returncode != 0:
         return False, "cargo build -p hyb failed:\n" + (b.stderr or "")[-1500:]
-    r = sh([str(HYB), "check", repro_rel], timeout=300)
+    r, err = _run_smoke_cmd([str(HYB), "check", repro_rel], f"hyb check {repro_rel}", timeout=300)
+    if r is None:
+        return False, err
     outp = (r.stdout or "") + (r.stderr or "")
     if r.returncode == 0:
         return False, "repro still ACCEPTs — candidate ineffective"
@@ -187,23 +206,35 @@ def smoke(repro_rel: str, expected: str, rust_tests: list[str]) -> tuple[bool, s
     SMOKE_DIR.mkdir(parents=True, exist_ok=True)
     for c in ACCEPT_CONTROLS:
         tmp = SMOKE_DIR / ("ctl-" + pathlib.Path(c).name)
-        gs = sh(["git", "show", f"HEAD:{c}"], timeout=60)
+        gs, err = _run_smoke_cmd(["git", "show", f"HEAD:{c}"], f"git show HEAD:{c}", timeout=60)
+        if gs is None:
+            return False, err
         if gs.returncode != 0 or not gs.stdout.strip():
             return False, f"accept control {c} missing or empty at HEAD (exit {gs.returncode})"
-        tmp.write_text(gs.stdout)
-        cc = sh([str(HYB), "check", str(tmp.relative_to(ROOT))], timeout=300)
+        tmp.write_text(gs.stdout, encoding="utf-8")
+        cc, err = _run_smoke_cmd([str(HYB), "check", str(tmp.relative_to(ROOT))], f"hyb check {c}", timeout=300)
+        if cc is None:
+            return False, err
         if cc.returncode != 0:
             return False, f"OVER-REACH: accept control {c} now rejects (exit {cc.returncode})"
     if rust_tests:
-        t = sh(["cargo", "test", "-p", "hy-check"] + rust_tests + ["--quiet"],
-               cwd=str(COMPILER), timeout=3000)
+        t, err = _run_smoke_cmd(["cargo", "test", "-p", "hy-check"] + rust_tests + ["--quiet"],
+                                "cargo test -p hy-check", cwd=str(COMPILER), timeout=3000)
+        if t is None:
+            return False, err
         if t.returncode != 0:
             return False, "emitted Rust tests failed:\n" + (t.stdout or "")[-1500:]
-    c2 = sh(["python3", "tools/corpus_harness.py", "--bin", str(HYB)], timeout=1800)
+    c2, err = _run_smoke_cmd(["python3", "tools/corpus_harness.py", "--bin", str(HYB)],
+                             "tools/corpus_harness.py", timeout=1800)
+    if c2 is None:
+        return False, err
     if c2.returncode != 0:
         ev = ((c2.stdout or "") + (c2.stderr or ""))[-1200:]
         return False, "corpus harness failed (exit %d):\n%s" % (c2.returncode, ev)
-    c3 = sh(["python3", "tools/check_corpus_census.py"], timeout=900)
+    c3, err = _run_smoke_cmd(["python3", "tools/check_corpus_census.py"],
+                             "tools/check_corpus_census.py", timeout=900)
+    if c3 is None:
+        return False, err
     if c3.returncode != 0:
         ev = ((c3.stdout or "") + (c3.stderr or ""))[-900:]
         return False, "census check failed (exit %d):\n%s" % (c3.returncode, ev)
@@ -221,14 +252,20 @@ def diff_of(path: str, new_content: str) -> str:
     else:
         d = difflib.unified_diff(old.splitlines(True), new_content.splitlines(True),
                                  fromfile=f"a/{path}", tofile=f"b/{path}", lineterm="\n")
-    return "".join(d)
+    out = []
+    for line in d:
+        if line.endswith("\n"):
+            out.append(line)
+        else:
+            out.append(line + "\n\\ No newline at end of file\n")
+    return "".join(out)
 
 
 def _trace(issue_no: int, rec: dict) -> None:
     import json
     BRAIN_TRACE.mkdir(parents=True, exist_ok=True)
     p = BRAIN_TRACE / f"issue-{issue_no}.jsonl"
-    with open(p, "a") as f:
+    with open(p, "a", encoding="utf-8") as f:
         f.write(json.dumps({"t": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                             **rec}) + "\n")
 
@@ -257,7 +294,7 @@ def propose(issue_no: int, round_no: int, repro_src: str, expected: str,
         cands = mod.candidates()
     repro_rel = "compiler/target/author-stage/repro.hy"
     SMOKE_DIR.mkdir(parents=True, exist_ok=True)
-    (ROOT / repro_rel).write_text(repro_src)
+    (ROOT / repro_rel).write_text(repro_src, encoding="utf-8")
 
     idx = round_no - 1
     if idx < 0 or idx >= len(cands):
@@ -294,7 +331,7 @@ def propose(issue_no: int, round_no: int, repro_src: str, expected: str,
         diffs = []
         touched = {p for p, *_ in cand["edits"]} | {p for p, _ in cand["new_files"]}
         for path in sorted(touched):
-            diffs.append(diff_of(path, (ROOT / path).read_text()))
+            diffs.append(diff_of(path, (ROOT / path).read_text(encoding="utf-8")))
     finally:
         revert_tree()
     rationale = cand["rationale"]
