@@ -78,6 +78,8 @@ struct Scan<'a> {
     path: &'a str,
     packages: &'a HashSet<String>,
     file_decls: &'a HashSet<String>,
+    /// Generic struct names: `box[t].get` indexes a type, not a value (#5195).
+    generic_structs: &'a HashSet<String>,
     allowed: &'a mut HashSet<String>,
     local_decls: &'a mut HashSet<String>,
     type_params: &'a HashSet<String>,
@@ -449,7 +451,21 @@ impl<'a> Scan<'a> {
                     }
                 }
                 self.run_opt_bracket_suffix(name, *span);
-                self.run_expr(base);
+                match unwrapped {
+                    // #5195: `box[t].get` / `box[option[int]].get` — the index
+                    // of a generic struct is a type argument. (`local_decls`
+                    // holds file-level names too, so a shadowing local is not
+                    // visible here: buildable refuses `t`/`option` as values.)
+                    Expr::Index {
+                        base: ib, index, ..
+                    } if matches!(crate::model::unwrap_parens(ib), Expr::Ident { name: n, .. }
+                            if self.generic_structs.contains(n)) =>
+                    {
+                        self.run_expr(ib);
+                        self.run_type_arg_expr(index);
+                    }
+                    _ => self.run_expr(base),
+                }
             }
             Expr::Call { callee, args, .. } => {
                 self.run_expr(callee);
@@ -517,6 +533,7 @@ impl<'a> Scan<'a> {
                     path: self.path,
                     packages: self.packages,
                     file_decls: self.file_decls,
+                    generic_structs: self.generic_structs,
                     allowed: &mut fn_allowed,
                     local_decls: &mut fn_locals,
                     type_params: self.type_params,
@@ -708,6 +725,16 @@ impl<'a> Scan<'a> {
             }
         }
     }
+}
+
+fn collect_generic_struct_names(file: &hy_syntax::File) -> HashSet<String> {
+    file.decls
+        .iter()
+        .filter_map(|d| match d {
+            Decl::Struct(st) if !st.type_params.is_empty() => Some(st.name.clone()),
+            _ => None,
+        })
+        .collect()
 }
 
 /// Top-level declaration names (functions, structs, enums, variants, type
@@ -938,6 +965,7 @@ impl Checker<'_> {
         }
         let mut allowed = collect_file_tables(self.file);
         let file_decls = collect_file_decl_names(self.file);
+        let generic_structs = collect_generic_struct_names(self.file);
         let mut local_decls = collect_file_local_decls(self.file);
         let non_const_decls = collect_non_const_decls(self.file);
         let uncurated_imports = collect_uncurated_imports(self.file);
@@ -1009,6 +1037,7 @@ impl Checker<'_> {
                 path,
                 packages,
                 file_decls: &file_decls,
+                generic_structs: &generic_structs,
                 allowed: &mut const_allowed,
                 local_decls: &mut const_locals,
                 type_params: &empty_tps,
@@ -1025,6 +1054,7 @@ impl Checker<'_> {
                 path,
                 packages,
                 file_decls: &file_decls,
+                generic_structs: &generic_structs,
                 allowed: &mut allowed,
                 local_decls: &mut local_decls,
                 type_params: &empty_tps,
@@ -1044,6 +1074,7 @@ impl Checker<'_> {
                 path,
                 packages,
                 file_decls: &file_decls,
+                generic_structs: &generic_structs,
                 allowed: &mut struct_allowed,
                 local_decls: &mut struct_locals,
                 type_params: &struct_tps,
@@ -1064,6 +1095,7 @@ impl Checker<'_> {
                 path,
                 packages,
                 file_decls: &file_decls,
+                generic_structs: &generic_structs,
                 allowed: &mut fn_allowed,
                 local_decls: &mut fn_locals,
                 type_params: &fn_tps,
@@ -1091,6 +1123,7 @@ impl Checker<'_> {
         let Some(body) = &f.body else { return };
         let mut allowed = collect_file_tables(self.file);
         let file_decls = collect_file_decl_names(self.file);
+        let generic_structs = collect_generic_struct_names(self.file);
         let mut local_decls = collect_file_local_decls(self.file);
         let uncurated_imports = collect_uncurated_imports(self.file);
         let fn_tps = seed_fn_type_params(f);
@@ -1100,6 +1133,7 @@ impl Checker<'_> {
             path: &self.path,
             packages: &self.packages,
             file_decls: &file_decls,
+            generic_structs: &generic_structs,
             allowed: &mut allowed,
             local_decls: &mut local_decls,
             type_params: &fn_tps,
