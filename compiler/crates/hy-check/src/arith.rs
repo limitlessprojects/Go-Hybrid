@@ -249,6 +249,17 @@ impl<'a> Checker<'a> {
                         self.emit_const_zero_divisor(*span, bin_op_txt(*op));
                     }
                 }
+                // Issue #4829: Go caps constant shift results at 512 bits of
+                // magnitude (`constant shift overflow`), even when the result
+                // is later masked or shifted back down. Report the first
+                // shift node whose magnitude reaches 2^512.
+                if matches!(op, BinOp::Shl) {
+                    if let (Some(lb), Some(b)) = (const_shift_bitlen(lhs), const_shift_bitlen(expr)) {
+                        if lb <= GO_CONST_SHIFT_MAX_BITS && b > GO_CONST_SHIFT_MAX_BITS {
+                            self.emit_const_shift_overflow(*span, expr);
+                        }
+                    }
+                }
             }
             Expr::Unary { operand, .. }
             | Expr::AddrOf { operand, .. }
@@ -352,6 +363,19 @@ impl<'a> Checker<'a> {
         );
     }
 
+    fn emit_const_shift_overflow(&mut self, span: Span, expr: &Expr) {
+        let msg = format!(
+            "constant shift `{}` overflows: its magnitude reaches 2^512, which Go rejects (HYB-E6002)",
+            expr.render()
+        );
+        self.diags.push(
+            Diagnostic::error("HYB-E6002", self.path.clone(), span, msg).with_notes(vec![
+                "why: Go limits constant shift results to 512 bits of magnitude and rejects larger ones with `constant shift overflow`, even if the value is later masked or shifted back down, so the emitted module would not build (issue #4829)".to_string(),
+                "fix: keep the constant shift below 2^512 (e.g. `1 << 511`), or shift a run-time value instead".to_string(),
+            ]),
+        );
+    }
+
     fn local_const_divisor_is_zero(&self, e: &Expr, st: &crate::model::FnState) -> bool {
         self.zd_defined.is_empty()
             && !expr_has_shadowed_int_conv(e, st, &self.zd_defined)
@@ -359,6 +383,37 @@ impl<'a> Checker<'a> {
                 self.const_int_fold_expr(e, Some(st)),
                 crate::const_overflow::ConstFold::Val(0)
             )
+    }
+}
+
+/// Go's untyped-constant shift limit: a constant shift result whose
+/// magnitude needs more than 512 bits is `constant shift overflow` (#4829).
+const GO_CONST_SHIFT_MAX_BITS: u64 = 512;
+
+/// Exact bit length of `|e|` for integer constants built from literals,
+/// parentheses, unary minus, and constant left shifts — the shapes that can
+/// exceed i128 without losing exactness. `None` = not tracked (fail open).
+fn const_shift_bitlen(e: &Expr) -> Option<u64> {
+    use crate::const_overflow::{const_int_fold, ConstFold};
+    match unwrap_parens(e) {
+        Expr::Unary { op: UnOp::Neg, operand, .. } => const_shift_bitlen(operand),
+        Expr::Binary { op: BinOp::Shl, lhs, rhs, .. } => {
+            let l = const_shift_bitlen(lhs)?;
+            let ConstFold::Val(n) = const_int_fold(rhs) else {
+                return None;
+            };
+            if n < 0 {
+                return None; // HYB-E6005 owns negative counts
+            }
+            if l == 0 {
+                return Some(0);
+            }
+            Some(l.saturating_add(u64::try_from(n).ok()?))
+        }
+        other => match const_int_fold(other) {
+            ConstFold::Val(v) => Some(u64::from(128 - v.unsigned_abs().leading_zeros())),
+            _ => None,
+        },
     }
 }
 
