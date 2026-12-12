@@ -234,6 +234,30 @@ class RunnerFailureTests(unittest.TestCase):
                 self.assertFalse(summary['ok'])
                 self.assertEqual(summary['steps'][-1]['name'], 'expected-result')
 
+    def test_expected_result_cannot_escape_results_directory(self):
+        for expected in ('results/../artifact.json',
+                         'results/nested/../../artifact.json'):
+            with self.subTest(expected=expected):
+                code, summary = self.run_job([], [step('plant',
+                    "import os,pathlib; "
+                    "(pathlib.Path(os.environ['RESULTS_DIR']).parent/'artifact.json').write_text('{}')")],
+                    [expected])
+                self.assertEqual(code, 1)
+                self.assertFalse(summary['ok'])
+                self.assertEqual(summary['steps'][-1]['name'], 'expected-result')
+                self.assertIn('escapes the results directory', summary['steps'][-1]['out_tail'])
+
+    def test_absolute_remainder_cannot_replace_results_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            outside = pathlib.Path(tmp) / 'outside.json'
+            outside.write_text('{}', encoding='utf-8')
+            expected = 'results/' + str(outside)
+            code, summary = self.run_job([], [step('noop', 'pass')], [expected])
+            self.assertEqual(code, 1)
+            self.assertFalse(summary['ok'])
+            self.assertEqual(summary['steps'][-1]['name'], 'expected-result')
+            self.assertIn('escapes the results directory', summary['steps'][-1]['out_tail'])
+
 
 class RunnerOutputTests(unittest.TestCase):
     def timed(self, code):

@@ -291,8 +291,18 @@ def main():
                    "expected result must be a non-empty file path")
             continue
         # Job specs use results/... independent of the worker's output root.
-        target = (os.path.join(results_dir, expected[len("results/"):])
-                  if expected.startswith("results/") else expected)
+        # The remainder is untrusted: "results/../x" and an absolute remainder
+        # would otherwise certify a file outside the selected output root.
+        if expected.startswith("results/"):
+            target = os.path.join(results_dir, expected[len("results/"):])
+            root = os.path.normcase(os.path.abspath(results_dir))
+            resolved = os.path.normcase(os.path.abspath(target))
+            if resolved != root and not resolved.startswith(root + os.sep):
+                record("expected-result", "check", 1, 0.0,
+                       "expected result escapes the results directory: {}".format(expected))
+                continue
+        else:
+            target = expected
         # This file is generated below, after the final verdict is known.
         if os.path.abspath(target) == os.path.abspath(path):
             continue
