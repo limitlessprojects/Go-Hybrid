@@ -8,7 +8,8 @@ resolve, or that a cited corpus program still carries the verdict the row
 claims it for. This tool closes that gap:
 
   * every relative markdown link in the claims table must resolve to a file
-    (http(s) links and pure anchors are skipped),
+    (http(s) links and pure anchors are skipped; the label may carry balanced
+    brackets, as in `[map[K]V](tests/proof.hy)`),
   * a corpus link followed by `(reject)`, `(accept)` or `(managed)` must point
     at a file whose `EXPECTED-VERDICT` header agrees with the marker,
   * a cited corpus program with no verdict header at all is an error.
@@ -24,7 +25,13 @@ from pathlib import Path
 
 TABLE_HEADING = "## The claims table"
 ROW_RE = re.compile(r"^\|\s*(\d+)\s*\|")
-LINK_RE = re.compile(r"\[([^\]]*)\]\((<[^<>\r\n]*>|[^)\s]+)(?:\s+\"[^\"]*\")?\)")
+# Citation labels may themselves contain balanced square brackets: `map[K]V`,
+# `Pool[T]` and `own[map[K]]` are ordinary type names here. A flat `[^\]]*`
+# label stops at the first `]` and then fails the `(` test, so the whole link,
+# and the `(reject)` / `(accept)` marker behind it, is skipped silently.
+# iter_links() finds the label's closing bracket by depth counting; LINK_DEST_RE
+# matches the destination that follows it.
+LINK_DEST_RE = re.compile(r"\((<[^<>\r\n]*>|[^)\s]+)(?:\s+\"[^\"]*\")?\)")
 INLINE_CORPUS_RE = re.compile(r"`(\d{2}-[a-z0-9][a-z0-9-]*(?:\.hy)?)`")
 CORPUS_NUM_RE = re.compile(r"\bcorpus\s+(\d{1,3})\b")
 MARKER_RE = re.compile(r"^\s*\((reject|accept|managed)\)", re.IGNORECASE)
@@ -52,6 +59,49 @@ def table_rows(text):
         if len(cells) < 6:
             continue
         yield int(match.group(1)), "|".join(cells[5:-1]).strip()
+
+
+def iter_links(text):
+    """Yield (end_offset, label, target) for every markdown link in `text`.
+
+    The label is scanned with a bracket-depth counter (a backslash-escaped
+    character is skipped) instead of stopping at the first `]`, so labels that
+    carry balanced brackets - `[map[K]V](tests/proof.hy)` - keep their link,
+    and the `(reject)` / `(accept)` marker behind it, checked. A label that
+    never closes, or closes without a destination, is skipped the way the flat
+    pattern skipped it: only a `]` that returns the depth to zero and is
+    followed by a destination counts.
+    """
+    index = 0
+    while index < len(text):
+        start = text.find("[", index)
+        if start < 0:
+            return
+        depth = 0
+        pos = start
+        closed = False
+        while pos < len(text):
+            char = text[pos]
+            if char == "\\":
+                pos += 2
+                continue
+            if char == "[":
+                depth += 1
+            elif char == "]":
+                depth -= 1
+                if depth == 0:
+                    closed = True
+                    break
+            pos += 1
+        if not closed:
+            index = start + 1
+            continue
+        match = LINK_DEST_RE.match(text, pos + 1)
+        if not match:
+            index = start + 1
+            continue
+        yield match.end(), text[start + 1:pos], match.group(1)
+        index = match.end()
 
 
 def is_checkable(target):
@@ -96,8 +146,7 @@ def check(root):
     text = claims_file.read_text(encoding="utf-8", errors="replace")
     for row_number, evidence in table_rows(text):
         rows += 1
-        for index, match in enumerate(LINK_RE.finditer(evidence)):
-            target = match.group(2)
+        for end, _label, target in iter_links(evidence):
             # Angle-delimited Markdown destinations may contain spaces or parentheses.
             if target.startswith("<") and target.endswith(">"):
                 target = target[1:-1]
@@ -111,7 +160,7 @@ def check(root):
                 continue
             if resolved.suffix.lower() != ".hy":
                 continue
-            follow = evidence[match.end():]
+            follow = evidence[end:]
             marker_match = MARKER_RE.match(follow)
             if not marker_match:
                 continue

@@ -159,5 +159,49 @@ class CheckClaimsLinksTest(unittest.TestCase):
                 self.assertIn("no-claims-rows", [i["kind"] for i in report["issues"]])
 
 
+    def test_type_shaped_label_keeps_link_and_marker(self):
+        # Regression for #5671: a label that reads like a type name —
+        # `[map[K]V](tests/proof.hy)`, `[Pool[T]](...)` — made the flat label
+        # pattern stop at its first `]` and fail the `(` test, so the link and
+        # the `(reject)` marker behind it were skipped: exit 0, zero links,
+        # zero issues, on every table below.
+        table = ("## The claims table\n\n"
+                 "| # | Surface | Checker | Claim | Evidence |\n"
+                 "|---|---|---|---|---|\n"
+                 "| 1 | task | test | guaranteed | [%s](tests/proof.hy) (reject) |\n")
+        proof = self.root / "tests" / "proof.hy"
+        for label in ("proof", "map[K]V", "Pool[T]", "own[map[K]]"):
+            for verdict, kinds, code in (("missing", ["missing"], 1),
+                                         ("ACCEPT", ["verdict-mismatch"], 1),
+                                         ("REJECT", [], 0)):
+                with self.subTest(label=label, verdict=verdict):
+                    if verdict == "missing":
+                        proof.unlink(missing_ok=True)
+                    else:
+                        proof.write_text("// EXPECTED-VERDICT: %s\n" % verdict,
+                                         encoding="utf-8")
+                    (self.root / "GUARANTEES.md").write_text(table % label, encoding="utf-8")
+                    result = self.run_tool()
+                    self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+                    report = json.loads(result.stdout)
+                    self.assertEqual(report["links"], 1, result.stdout + result.stderr)
+                    self.assertEqual([i["kind"] for i in report["issues"]], kinds,
+                                     result.stdout + result.stderr)
+
+    def test_unclosed_label_does_not_hide_later_links(self):
+        # A label that never closes must not swallow the links after it: the
+        # scan restarts one character later, as the flat pattern did.
+        table = ("## The claims table\n\n"
+                 "| # | Surface | Checker | Claim | Evidence |\n"
+                 "|---|---|---|---|---|\n"
+                 "| 1 | task | test | guaranteed | [broken [note and [proof](tests/proof.hy) |\n")
+        (self.root / "tests" / "proof.hy").write_text(
+            "// EXPECTED-VERDICT: REJECT\n", encoding="utf-8")
+        (self.root / "GUARANTEES.md").write_text(table, encoding="utf-8")
+        result = self.run_tool()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(json.loads(result.stdout)["links"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()
