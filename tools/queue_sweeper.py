@@ -135,6 +135,41 @@ def recently_reopened(pr, cutoff):
     print(f"  skipping #{number}: reopen history exceeds {MAX_EVENT_PAGES} pages")
     return None
 
+def still_due_before_close(number, cutoff, protected_nums):
+    """Recheck a queue snapshot candidate immediately before a close write.
+
+    This is not an atomic compare-and-close: GitHub can still change after
+    the GET. It avoids acting on protections/reopens already visible when
+    a candidate reaches the write loop, and keeps unverifiable PRs open.
+    """
+    st, pr = api(f"/repos/{REPO}/pulls/{number}")
+    if st != 200 or not isinstance(pr, dict):
+        print(f"  skipping #{number}: latest PR unavailable (status {st})")
+        return False
+    if pr.get("number") != number or pr.get("state") != "open" or pr.get("merged_at") is not None:
+        print(f"  skipping #{number}: latest PR is not the expected open candidate")
+        return False
+    labels = pr.get("labels")
+    if not isinstance(labels, list) or any(
+        not isinstance(label, dict) or not isinstance(label.get("name"), str)
+        for label in labels
+    ):
+        print(f"  skipping #{number}: latest labels are unverifiable")
+        return False
+    if number in protected_nums or {label["name"] for label in labels} & PROTECTED_LABELS:
+        print(f"  skipping #{number}: candidate is now protected")
+        return False
+    try:
+        created_at = github_time(pr.get("created_at"))
+    except ValueError:
+        print(f"  skipping #{number}: latest creation timestamp is invalid")
+        return False
+    if created_at >= cutoff or recently_reopened(pr, cutoff) is not False:
+        print(f"  skipping #{number}: latest review window is fresh or unverifiable")
+        return False
+    return True
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry", action="store_true")
@@ -186,6 +221,8 @@ def main():
     n = fails = 0
     t0 = time.time()
     for p in due:
+        if not still_due_before_close(p["number"], cutoff, protected_nums):
+            continue
         st, _ = api(f"/repos/{REPO}/pulls/{p['number']}", "PATCH",
                     {"state": "closed", "state_reason": "not_planned"})
         ok = st in (200, 422)

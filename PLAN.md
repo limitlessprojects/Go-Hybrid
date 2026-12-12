@@ -1,5 +1,12 @@
 # Hybrid Language: Development Plan
 
+## Contributor validation — pre-close queue refresh (2026-12-03)
+
+- On base `c5677fb6`, a PR selected from the initial unprotected snapshot was still patched closed after a protection label was visible in its latest metadata. The sweep now refreshes each candidate before writing, rechecks labels/state/reopen history, and keeps unverifiable candidates open. This narrows the snapshot race; it is not an atomic GitHub compare-and-close operation.
+- Offline API fixtures only: existing queue suite 15/15 passed; expanded baseline 23 tests produced 17 failing assertions/subcases; patched 23/23 passed. The two-candidate test protects each refresh inside the write loop. Independent review found no Critical/Important issue; registration, conflict-marker and whitespace guards pass. No external PR was changed by these tests.
+- Full Windows follow-up: official-checksum-verified portable Go 1.26.9 / Rust 1.99.0 / MinGW-w64 GCC 16.2.0; compiler workspace 3291 passed / 0 failed, checker corpus 139/139 (tripwire not fired), differential 47/47 build-and-run + 92/92 reject, FULL AGREEMENT. Rust used its bundled LLD and self-contained GNU libraries. The first workspace run found checkout CRLF in SPEC-LANGUAGE.md; restoring its canonical Git LF bytes (no content diff) passes the affected test and complete rerun. The first differential run lacked GCC; adding the portable compiler resolves both bridge failures without source/test changes.
+- Public source/test files match the tested local commit. Hosted CI is waiting for first-time-contributor approval; final maintainer review, award/ranking and payment remain pending.
+
 ## Contributor validation — triage board target (2026-11-06)
 
 - Base `973453c5`: an offline `cmd_board` reproduction overwrote an unrelated issue that quoted the board marker and ranked first in search. Posting now validates the configured `board_issue` (940 for this repository), or requires one trusted exact-title/marker candidate from a complete search. Missing, closed, invalid and ambiguous targets fail before a write. Twelve offline tests pass; baseline produced 15 failed subtest assertions and three passing controls. No live GitHub writes or compiler tests were run; hosted CI, review and any bounty award remain pending.
