@@ -2002,6 +2002,13 @@ impl Parser {
                     // embedded expressions parse with literals enabled
                     // (nested strings / struct lits are legal inside)
                     let e = self.parse_expr(true)?;
+                    if matches!(self.cur(), Tok::Punct(":")) {
+                        return self.err(
+                            "format specifiers in interpolation (`{x:.3}`-style) are [TBD] post-MVP \
+                             (SPEC-LANGUAGE.md T4); use `fmt.printf` with a Go verb instead, \
+                             e.g. `fmt.printf(\"%.3f\\n\", x)`",
+                        );
+                    }
                     if !matches!(self.cur(), Tok::InterpClose) {
                         return self.err(format!(
                             "expected '}}' closing interpolation, found {}",
