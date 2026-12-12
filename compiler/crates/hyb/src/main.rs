@@ -2070,6 +2070,13 @@ fn cmd_bench_overhead() -> ExitCode {
         ))
         .to_string_lossy()
         .to_string();
+    struct TempBenchBinary(std::path::PathBuf);
+    impl Drop for TempBenchBinary {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+    let _bench_binary_guard = TempBenchBinary(std::path::PathBuf::from(&out));
     // bench-overhead measures call latency; instrumenting it would
     // invalidate the numbers, so it never builds with -race.
     if let Err(e) = build_with_bridge(
