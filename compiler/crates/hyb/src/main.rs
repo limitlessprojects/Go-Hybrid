@@ -2086,12 +2086,27 @@ fn cmd_bench_overhead() -> ExitCode {
         return ExitCode::FAILURE;
     }
 
+    run_and_remove_benchmark(std::path::Path::new(&out))
+}
+
+fn run_and_remove_benchmark(executable: &std::path::Path) -> ExitCode {
+    let result = run_bench_executable(executable);
+    if let Err(err) = std::fs::remove_file(executable) {
+        eprintln!(
+            "warning: could not remove benchmark {}: {err}",
+            executable.display()
+        );
+    }
+    result
+}
+
+fn run_bench_executable(executable: &std::path::Path) -> ExitCode {
     // Run 3× (separate processes; report the median run's numbers — wall
     // clock is supporting evidence per SPEC §3.4, and the number the gate
     // cites is the process-median of the in-process best-of-3).
     let mut runs: Vec<BenchRun> = Vec::new();
     for _ in 0..3 {
-        let proc_out = Command::new(&out).output();
+        let proc_out = Command::new(executable).output();
         let out = match proc_out {
             Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout).to_string(),
             Ok(o) => {
@@ -2194,6 +2209,37 @@ mod staticlib_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn benchmark_removes_its_executable_and_returns_the_run_status() {
+        use std::fs;
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir().join(format!("hyb-bench-cleanup-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let executable = dir.join("hyb-bench-run");
+        let sentinel = dir.join("hyb-bench-keep");
+        fs::write(&sentinel, b"unrelated").unwrap();
+        for (script, mode, expected) in [
+            ("echo 'b-nop 1.0'", 0o700, ExitCode::SUCCESS),
+            ("echo 'b-nop 6.0'", 0o700, ExitCode::FAILURE),
+            ("exit 7", 0o700, ExitCode::FAILURE),
+            ("exit 0", 0o600, ExitCode::FAILURE),
+        ] {
+            fs::write(&executable, format!("#!/bin/sh\n{script}\n")).unwrap();
+            fs::set_permissions(&executable, fs::Permissions::from_mode(mode)).unwrap();
+            let result = run_and_remove_benchmark(&executable);
+            assert_eq!(result, expected, "{script}");
+            assert!(
+                !executable.try_exists().unwrap(),
+                "{script}: temporary file remains"
+            );
+            assert_eq!(fs::read(&sentinel).unwrap(), b"unrelated");
+        }
+        fs::remove_file(sentinel).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
 
     /// lib_arch_matches must accept a matching-arch ELF and reject a
     /// foreign-arch one, garbage, and short files (row 16: the bridge smoke
