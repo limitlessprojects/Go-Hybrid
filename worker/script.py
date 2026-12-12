@@ -24,6 +24,25 @@ JOB_JSON = None  # INJECTED_BY_tools/job.py
 
 WORK = "/kaggle/working" if os.path.isdir("/kaggle/working") else os.path.abspath("./work")
 
+_GITHUB_HTTPS_RE = re.compile(
+    r"^https://github\.com/([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+?)(?:\.git)?/?$"
+)
+
+
+def codeload_url(repo, sha):
+    """Derive a pinned codeload tarball URL for a GitHub HTTPS repo, or None."""
+    if not isinstance(repo, str) or not isinstance(sha, str):
+        return None
+    if not sha or sha == "HEAD":
+        return None
+    match = _GITHUB_HTTPS_RE.fullmatch(repo.strip())
+    if not match:
+        return None
+    owner, name = match.group(1), match.group(2)
+    if ".." in owner or ".." in name or owner in (".", "..") or name in (".", ".."):
+        return None
+    return "https://codeload.github.com/{}/{}/tar.gz/{}".format(owner, name, sha)
+
 
 def sh(cmd, timeout=600, cwd=None):
     print("$ " + cmd, flush=True)
@@ -85,13 +104,24 @@ def main():
             or sha.startswith("-") or ".." in sha):
         print("FATAL: invalid sha in JOB_JSON: {!r}".format(sha), flush=True)
         sys.exit(2)
-    rc, _ = sh("git clone --quiet {} repo 2>&1".format(shlex.quote(repo)), 300)
+    rc, _ = sh("rm -rf repo && git clone --quiet {} repo 2>&1".format(shlex.quote(repo)), 300)
     if rc == 0:
         rc, _ = sh("cd repo && git checkout --quiet {} 2>&1".format(shlex.quote(sha)), 60)
     if rc != 0:
-        # fall back to codeload tarball (sometimes git is restricted but https works)
-        rc, _ = sh("rm -rf repo && mkdir repo && curl -fsSL --max-time 240 https://codeload.github.com/limitlessprojects/Go-Hybrid/tar.gz/{} | tar xz --strip-components=1 -C repo".format(shlex.quote(sha)), 300)
+        tarball_url = codeload_url(repo, sha)
+        if not tarball_url:
+            print("FATAL: git clone/checkout failed and no safe codeload fallback for repo/sha", flush=True)
+            sys.exit(rc)
+        # Download before extracting so /bin/sh does not mask curl failures behind tar.
+        rc, _ = sh(
+            "rm -rf repo repo.tar.gz && mkdir repo && "
+            "curl -fsSL --max-time 240 {} -o repo.tar.gz && "
+            "tar xzf repo.tar.gz --strip-components=1 -C repo && "
+            "rm -f repo.tar.gz".format(shlex.quote(tarball_url)),
+            300,
+        )
         if rc != 0:
+            sh("rm -f repo.tar.gz", 30)
             sys.exit(rc)
 
     # 3. run the repo's runner
@@ -106,7 +136,8 @@ def main():
         if not isinstance(s, dict):
             raise ValueError("summary.json must be a JSON object")
         print("\n=== JOB SUMMARY (job={}, ok={}, wall={:.0f}s) ===".format(s.get("job"), s.get("ok"), s.get("wall_clock_s") or 0), flush=True)
-        for st in s.get("steps", []):
+        steps = s.get("steps")
+        for st in (steps if isinstance(steps, list) else []):
             if isinstance(st, dict):
                 print("  {} {} exit={} {:.1f}s".format(st.get("kind"), st.get("name"), st.get("exit"), st.get("dur_s") or 0), flush=True)
         if s.get("ok") is not True and rc == 0:
