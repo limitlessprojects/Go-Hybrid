@@ -37,6 +37,16 @@ project is a plain Go module again** — the pitch is literal.
 
     hyb generate --check . && go build ./...
 
+If you commit generated Go files, add this line to your project's root
+`.gitattributes`:
+
+    *.hy.go text eol=lf
+
+Git will check out the sidecars with the same LF line endings that
+`gofmt` writes, including on Windows with `core.autocrlf=true`. You can
+verify a fresh checkout with `git ls-files --eol -- calc.hy.go`; the
+index and working tree should both show `lf`.
+
 A `.hy` edited without regenerating fails `--check` (exit 1) — an untranspiled
 file can never silently skip the checker.
 

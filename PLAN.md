@@ -1,5 +1,9 @@
 # Hybrid Language: Development Plan
 
+## Contributor validation — generated Go checkout on Windows
+
+- On base `a0df9940`, a fresh Git checkout with `core.autocrlf=true` changed the example sidecar to CRLF and `hyb generate --check .` exited 1. Pinning `*.hy.go` to LF restored exit 0 with either autocrlf setting. Changing the Hybrid source still produced exit 1. See #4969 for the original report.
+
 ## Contributor validation — triage board target (2026-11-06)
 
 - Base `973453c5`: an offline `cmd_board` reproduction overwrote an unrelated issue that quoted the board marker and ranked first in search. Posting now validates the configured `board_issue` (940 for this repository), or requires one trusted exact-title/marker candidate from a complete search. Missing, closed, invalid and ambiguous targets fail before a write. Twelve offline tests pass; baseline produced 15 failed subtest assertions and three passing controls. No live GitHub writes or compiler tests were run; hosted CI, review and any bounty award remain pending.
