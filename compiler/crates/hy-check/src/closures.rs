@@ -1306,6 +1306,7 @@ fn check_closure_slot_loans(ck: &mut Checker<'_>, st: &mut FnState, body: &Block
     let saved_loans = std::mem::take(&mut st.loans);
     let saved_aliases = st.aliases.clone();
     let saved_may_share = st.may_share.clone();
+    let saved_skip_let_check = std::mem::replace(&mut st.skip_let_check, true);
     for (stmt, idx) in &flat.stmts {
         let idx = *idx;
         if let Stmt::Break { label: Some(_), span, .. }
@@ -1500,6 +1501,7 @@ fn check_closure_slot_loans(ck: &mut Checker<'_>, st: &mut FnState, body: &Block
             _ => {}
         }
     }
+    st.skip_let_check = saved_skip_let_check;
     st.may_share = saved_may_share;
     st.aliases = saved_aliases;
     st.loans = saved_loans;

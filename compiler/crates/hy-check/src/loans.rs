@@ -9938,6 +9938,14 @@ impl<'a> Checker<'a> {
                     });
                 if let Some(const_name) = recv_const {
                     hits.push((const_name, base.span()));
+                } else if !st.skip_let_check {
+                    if let Expr::Ident { name, .. } = crate::model::unwrap_parens(base) {
+                        if !declared.contains(name)
+                            && self.lookup_binding(st, name).is_some_and(|b| b.is_let)
+                        {
+                            self.emit_let_write_error(name, base.span());
+                        }
+                    }
                 }
             }
         }

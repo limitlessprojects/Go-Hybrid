@@ -307,6 +307,10 @@ pub(crate) struct FnState {
     /// Active `defer <call>` sites seen prior to the current program point, paired
     /// with eager per-argument borrow flags evaluated at the `defer` statement.
     pub deferred_calls: Vec<(hy_syntax::Expr, Vec<bool>)>,
+    /// True inside `closures::check_closure_slot_loans` where closure-local
+    /// `var`/`let` shadowing is not tracked in `st` (handled instead by
+    /// `loans::scan_block_const_writes`).
+    pub skip_let_check: bool,
 }
 
 impl FnState {
