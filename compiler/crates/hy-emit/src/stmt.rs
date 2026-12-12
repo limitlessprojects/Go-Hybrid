@@ -1319,6 +1319,14 @@ impl Emitter {
         if let Expr::Ident { name, .. } = e {
             return self.bindings.get(name).copied().unwrap_or(BindingKind::Plain);
         }
+        // LX13: a single variable takes a map's key, including when the map
+        // came from a channel receive rather than a literal or an annotation.
+        if let Expr::Receive { chan, .. } = e {
+            return match self.binding_kind_of(chan) {
+                BindingKind::ChanMap => BindingKind::Map,
+                _ => BindingKind::Plain,
+            };
+        }
         if let Expr::Field { base, name, .. } = e {
             return self
                 .user_struct_name_of(base)
@@ -1419,7 +1427,7 @@ impl Emitter {
     /// make(chan ...), or a function returning a channel). Channel ranges in
     /// Go permit only one iteration variable and bind the received value directly.
     fn is_channel_expr(&self, e: &Expr) -> bool {
-        self.binding_kind_of(e) == BindingKind::Chan
+        matches!(self.binding_kind_of(e), BindingKind::Chan | BindingKind::ChanMap)
     }
 
     /// Whether an expression evaluates to a map (`map[K]V` local/param,
