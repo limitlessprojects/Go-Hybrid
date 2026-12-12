@@ -24,7 +24,7 @@ use std::fmt;
 // ---------------------------------------------------------------------------
 
 /// A source position (1-based line/column).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct Pos {
     pub line: u32,
     pub col: u32,
@@ -44,7 +44,7 @@ impl fmt::Display for Pos {
 
 /// A source span. `file` is carried on the Diagnostic, not the Span, so AST
 /// spans stay file-independent.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Span {
     pub start: Pos,
     pub end: Pos,

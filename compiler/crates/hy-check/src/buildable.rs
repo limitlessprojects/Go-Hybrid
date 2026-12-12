@@ -6466,6 +6466,12 @@ impl<'a> Collector<'a> {
 
     /// Go spec §Address operators: operand must be addressable or a composite literal.
     fn check_addr_of_operand(&mut self, operand: &Expr, span: Span) {
+        // #5056: the loans pass already diagnosed this `&` as an in-place
+        // package write into a const root (`HYB-E3006`); the address itself is
+        // fine, so drop the E1002 instead of reporting it twice.
+        if self.ck.write_addr_exempt.contains(&span) {
+            return;
+        }
         if !self.is_addressable_expr(operand) {
             self.emit_e1002(
                 span,
