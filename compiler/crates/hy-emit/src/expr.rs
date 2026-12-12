@@ -865,6 +865,9 @@ impl Emitter {
                             if let Some(BindingKind::ForeignTy(t)) = args.first().and_then(|a| Self::assoc_index_type_arg(&a.value)).and_then(|n| self.binding_kind_of_ty(&TypeExpr::Named { name: n, span: *span })) { return Some(t); }
                         }
                         let (fn_head, _) = split_type_args(name);
+                        if let Some(BindingKind::ForeignTy(t)) = self.fn_value_kinds.get(fn_head) {
+                            return Some(t);
+                        }
                         if !self.local_vars.contains(fn_head) {
                             if let Some((_, _, Some(BindingKind::ForeignTy(t)), _)) =
                                 self.fn_shapes.get(fn_head)
