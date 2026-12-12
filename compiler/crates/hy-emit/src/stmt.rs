@@ -2194,9 +2194,17 @@ impl Emitter {
                 {
                     format!("for {} := {}; {} < {}; {}++ {{", v, lo_t, v, hi_t, v)
                 } else {
+                    // #5098: the upper bound is hoisted, so it runs before the
+                    // loop head — but the lower bound was still evaluated inside
+                    // the head, which put `hi` before `lo` and reversed their
+                    // source order (SPEC-LANGUAGE.md E3b: hoists happen in
+                    // evaluation order). Capture `lo` into a temporary *before*
+                    // the `hi` hoist so both bounds keep left-to-right order.
+                    let lo_once = self.next_temp("hyLo");
                     let hi_once = self.next_temp("hyHi");
+                    self.push(&format!("{} := {}", lo_once, lo_t));
                     self.push(&format!("{} := {}", hi_once, hi_t));
-                    format!("for {} := {}; {} < {}; {}++ {{", v, lo_t, v, hi_once, v)
+                    format!("for {} := {}; {} < {}; {}++ {{", v, lo_once, v, hi_once, v)
                 }
             }
             ForKind::Iterate { vars, expr } => {

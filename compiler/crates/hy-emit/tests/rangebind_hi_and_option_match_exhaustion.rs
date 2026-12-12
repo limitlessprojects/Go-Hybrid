@@ -33,9 +33,9 @@ fn main() {
         "outer `x` read by hoisted `hyHi := limit(x)` must not be blanked:\n{go_call}"
     );
     assert!(
-        go_call.contains("hyHi0 := limit(x)")
-            && go_call.contains("for x := 0; x < hyHi0; x++ {"),
-        "expected hoisted `hyHi0 := limit(x)` before inner range loop:\n{go_call}"
+        go_call.contains("hyHi1 := limit(x)")
+            && go_call.contains("for x := hyLo0; x < hyHi1; x++ {"),
+        "expected hoisted `limit(x)` measured once, lower bound captured first (#5098):\n{go_call}"
     );
 
     let go_recv = emit(
@@ -58,9 +58,9 @@ fn run(xs []int, ch chan int) {
         "outer `x` read by hoisted receive bound must not be blanked:\n{go_recv}"
     );
     assert!(
-        go_recv.contains("hyHi0 := (<-ch + x)")
-            && go_recv.contains("for x := 0; x < hyHi0; x++ {"),
-        "expected hoisted receive upper bound before inner range loop:\n{go_recv}"
+        go_recv.contains("hyHi1 := (<-ch + x)")
+            && go_recv.contains("for x := hyLo0; x < hyHi1; x++ {"),
+        "expected hoisted receive upper bound before inner range loop (#5098 order):\n{go_recv}"
     );
 }
 
@@ -113,9 +113,9 @@ fn main() {
     );
     assert!(
         go_used.contains("for i, v := range xs {")
-            && go_used.contains("hyHi0 := v")
-            && go_used.contains("for v := 0; v < hyHi0; v++ {"),
-        "materialized outer `v` must still pre-evaluate `hyHi0 := v` before inner loop:\n{go_used}"
+            && go_used.contains("hyHi1 := v")
+            && go_used.contains("for v := hyLo0; v < hyHi1; v++ {"),
+        "materialized outer `v` must still pre-evaluate the bound, lower captured first (#5098):\n{go_used}"
     );
 }
 

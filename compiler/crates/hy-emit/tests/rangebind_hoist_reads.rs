@@ -40,13 +40,19 @@ fn run(xs []int) error {
         "blanking the outer `x` makes the hoisted `limit(x)` read an undefined name:\n{go}"
     );
     // The hoisted try statement must land inside the outer loop, before the
-    // inner range head, so it reads the still-in-scope outer `x`.
+    // inner range head, so it reads the still-in-scope outer `x`. Since #5098
+    // the inner head also captures its lower bound first (`hyLo*`), so match
+    // the head by the loop variable rather than a literal `x := 0`.
     let outer = go.find("for i, x := range xs {").expect("outer head");
     let hoisted = go.find("limit(x)").expect("hoisted limit(x)");
-    let inner = go.find("for x := 0; x < ").expect("inner range head");
+    let inner = go.find("for x := hyLo").expect("inner range head");
     assert!(
         outer < hoisted && hoisted < inner,
         "expected `limit(x)` hoisted between the outer head and the inner range head:\n{go}"
+    );
+    assert!(
+        go.contains("hyHi") && go.contains("; x++ {"),
+        "inner head still counts up to the hoisted bound:\n{go}"
     );
 }
 
